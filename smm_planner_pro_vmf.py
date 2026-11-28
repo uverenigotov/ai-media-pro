@@ -2,18 +2,25 @@ import os
 import sqlite3
 import pandas as pd
 import datetime
+import calendar as calendar_module
 import urllib.parse
 import streamlit as st
+
+from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip)
 
 # ==========================================
 # 1. DATABASE MANAGEMENT (Единая база SQLite)
 # ==========================================
-DB_FILE = "smm_planner.db"
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(APP_DIR, "smm_planner.db")
 STATUS_OPTIONS = ["💡 Идея", "✍️ В работе", "✅ Готов к публикации", "🚀 Опубликован"]
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
+    table_existed = c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='posts'"
+    ).fetchone() is not None
     c.execute('''
         CREATE TABLE IF NOT EXISTS posts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -29,9 +36,10 @@ def init_db():
             created_at TEXT
         )
     ''')
-    
-    c.execute("SELECT COUNT(*) FROM posts")
-    if c.fetchone()[0] == 0:
+
+    # Демо-записи создаются только при первом создании таблицы.
+    # Если пользователь удалил все свои публикации, они не появятся снова.
+    if not table_existed:
         demo_posts = [
             (
                 "5 проверенных способов повысить конверсию в соцсетях",
@@ -66,6 +74,7 @@ def init_db():
     conn.close()
 
 init_db()
+ensure_media_schema(DB_FILE, APP_DIR)
 
 def get_all_posts():
     conn = sqlite3.connect(DB_FILE)
@@ -87,6 +96,18 @@ def update_post_status(post_id, new_status):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute("UPDATE posts SET status = ? WHERE id = ?", (new_status, post_id))
+    conn.commit()
+    conn.close()
+
+def update_post(post_id, title, channel, rubric, pub_date, status, content, hashtags, media_url, author):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("""
+        UPDATE posts
+        SET title = ?, channel = ?, rubric = ?, pub_date = ?, status = ?,
+            content = ?, hashtags = ?, media_url = ?, author = ?
+        WHERE id = ?
+    """, (title, channel, rubric, str(pub_date), status, content, hashtags, media_url, author, post_id))
     conn.commit()
     conn.close()
 
@@ -147,7 +168,8 @@ menu = st.sidebar.radio(
     [
         "📅 Календарь и Сетка", 
         "✍ PRO Редактор и AI-Генератор", 
-        "📦 Архив и База Сохраненных Постов", 
+        "📦 Архив и База Сохраненных Постов",
+        "🗂 Медиатека и Video Engine",
         "⚙️ Настройки и Инструкция"
     ]
 )
@@ -215,49 +237,116 @@ if menu == "📅 Календарь и Сетка":
                     c_col1, c_col2 = st.columns([3, 1])
                     with c_col1:
                         st.markdown(f"**Рубрика:** {row['rubric']} | **Автор:** {row['author']}")
-                        st.markdown(f"**Текст поста:**\n\n{row['content']}")
+                        st.markdown("**Текст поста:**")
+                        st.text(str(row['content'] or ""))
                         if row['hashtags']:
-                            st.markdown(f"*Хэштеги:* `{row['hashtags']}`")
+                            st.markdown(f"*Хэштеги:* {row['hashtags']}")
                         if row['media_url']:
-                            st.image(row['media_url'], caption="Медиафайл / Обложка", use_container_width=True)
-                    
+                            local_asset = asset_by_relative_path(DB_FILE, str(row['media_url']))
+                            try:
+                                if local_asset:
+                                    st.image(read_media_asset(APP_DIR, local_asset), caption="Медиафайл / Обложка", use_container_width=True)
+                                else:
+                                    st.image(row['media_url'], caption="Медиафайл / Обложка", use_container_width=True)
+                            except Exception:
+                                st.warning("Не удалось загрузить медиафайл. Проверьте ссылку или восстановите файл медиатеки.")
+
                     with c_col2:
-                        st.markdown(f'<span class="{status_class}">{row["status"]}</span>', unsafe_allow_html=True)
-                        st.write("")
-                        
+                        st.markdown(f"**Статус:** {row['status']}")
                         current_status = str(row['status'])
-                        status_index = 0
-                        for i, s_opt in enumerate(STATUS_OPTIONS):
-                            if s_opt.strip() in current_status.strip() or current_status.strip() in s_opt.strip():
-                                status_index = i
-                                break
-                        
+                        status_index = STATUS_OPTIONS.index(current_status) if current_status in STATUS_OPTIONS else 0
                         new_st = st.selectbox(
-                            "Изменить статус:", 
-                            STATUS_OPTIONS, 
+                            "Изменить статус:",
+                            STATUS_OPTIONS,
                             index=status_index,
                             key=f"st_change_{row['id']}"
                         )
-                        
                         if new_st != row['status']:
                             update_post_status(row['id'], new_st)
-                            st.success("Статус обновлен!")
+                            st.success("Статус обновлён!")
                             st.rerun()
-                            
-                        if st.button("🗑 Удалить", key=f"del_{row['id']}"):
-                            delete_post(row['id'])
-                            st.success("Пост удален!")
-                            st.rerun()
+
+                    with st.form(key=f"edit_post_form_{row['id']}"):
+                        st.markdown("**Редактирование публикации**")
+                        edit_title_saved = st.text_input("Заголовок", value=str(row['title'] or ""))
+                        edit_channel_saved = st.selectbox(
+                            "Платформа",
+                            ["Telegram", "VK", "Google Business Profile", "Яндекс Карты", "Instagram"],
+                            index=(["Telegram", "VK", "Google Business Profile", "Яндекс Карты", "Instagram"].index(row['channel'])
+                                   if row['channel'] in ["Telegram", "VK", "Google Business Profile", "Яндекс Карты", "Instagram"] else 0),
+                            key=f"edit_channel_{row['id']}"
+                        )
+                        edit_rubric_saved = st.text_input("Рубрика", value=str(row['rubric'] or ""))
+                        try:
+                            saved_date = datetime.date.fromisoformat(str(row['pub_date']))
+                        except (TypeError, ValueError):
+                            saved_date = datetime.date.today()
+                        edit_date_saved = st.date_input("Дата публикации", value=saved_date, key=f"edit_date_{row['id']}")
+                        edit_status_saved = st.selectbox(
+                            "Статус",
+                            STATUS_OPTIONS,
+                            index=status_index,
+                            key=f"edit_status_{row['id']}"
+                        )
+                        edit_content_saved = st.text_area("Текст публикации", value=str(row['content'] or ""), height=220, key=f"edit_content_{row['id']}")
+                        edit_tags_saved = st.text_input("Хэштеги", value=str(row['hashtags'] or ""), key=f"edit_tags_{row['id']}")
+                        edit_media_saved = st.text_input("Ссылка на медиа (или путь)", value=str(row['media_url'] or ""), key=f"edit_media_{row['id']}")
+                        edit_assets = list_media_assets(DB_FILE)
+                        edit_asset_labels = ["— Оставить ссылку вручную —"] + [f"{a['id']} | {a['original_name']}" for a in edit_assets]
+                        edit_asset_choice = st.selectbox("Прикрепить файл из медиатеки", edit_asset_labels, key=f"edit_asset_{row['id']}")
+                        edit_author_saved = st.text_input("Автор", value=str(row['author'] or ""), key=f"edit_author_{row['id']}")
+                        save_edit = st.form_submit_button("💾 Сохранить изменения", type="primary")
+                        if save_edit:
+                            if not edit_title_saved.strip() or not edit_content_saved.strip():
+                                st.error("Заполни заголовок и текст публикации.")
+                            else:
+                                update_post(
+                                    row['id'], edit_title_saved.strip(), edit_channel_saved,
+                                    edit_rubric_saved.strip(), edit_date_saved, edit_status_saved,
+                                    edit_content_saved, edit_tags_saved,
+                                    (get_media_asset(DB_FILE, edit_asset_choice.split(" | ", 1)[0]) or {}).get("relative_path", edit_media_saved) if edit_asset_choice != "— Оставить ссылку вручную —" else edit_media_saved,
+                                    edit_author_saved
+                                )
+                                st.success("Изменения сохранены.")
+                                st.rerun()
+
+                    if st.button("🗑 Удалить публикацию", key=f"del_{row['id']}"):
+                        delete_post(row['id'])
+                        st.success("Публикация удалена.")
+                        st.rerun()
     else:
-        st.markdown("### 🗓 Расписание публикаций по дням")
+        st.markdown("### 🗓 Календарь публикаций")
+        month_anchor = st.date_input(
+            "Выбери любой день нужного месяца",
+            value=datetime.date.today().replace(day=1),
+            key="calendar_month_anchor"
+        )
         if filtered_df.empty:
             st.info("Нет постов для отображения.")
         else:
-            grouped = filtered_df.groupby('pub_date')
-            for p_date, group in grouped:
-                st.markdown(f"#### 📅 {p_date}")
-                for _, post in group.iterrows():
-                    st.info(f"**[{post['channel']}]** {post['title']} — *Статус: {post['status']}* (Рубрика: {post['rubric']})")
+            month_weeks = calendar_module.monthcalendar(month_anchor.year, month_anchor.month)
+            day_names = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+            header_cols = st.columns(7)
+            for day_col, day_name in zip(header_cols, day_names):
+                day_col.markdown(f"**{day_name}**")
+            for week in month_weeks:
+                day_cols = st.columns(7)
+                for day_col, day_number in zip(day_cols, week):
+                    with day_col:
+                        if day_number == 0:
+                            st.caption(" ")
+                            continue
+                        current_day = datetime.date(month_anchor.year, month_anchor.month, day_number)
+                        day_key = current_day.isoformat()
+                        day_posts = filtered_df[filtered_df["pub_date"] == day_key]
+                        st.markdown(f"**{day_number}**")
+                        if day_posts.empty:
+                            st.caption("—")
+                        else:
+                            for _, post in day_posts.iterrows():
+                                st.markdown(f"**{post['channel']}**")
+                                st.caption(str(post["title"]))
+                                st.caption(str(post["status"]))
 
 # ==========================================
 # MODULE 2: PRO РЕДАКТОР И AI-ГЕНЕРАТОР
@@ -329,38 +418,51 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 "👉 Переходите на наш сайт и получите скидку на первый заказ!", height=200, key="edit_content")
             
             edit_tags = st.text_input("Хэштеги:", "#зож #правильноепитание #продуктивность #здоровье", key="edit_tags")
-            edit_media = st.text_input("Ссылка на медиа/фото:", "https://images.unsplash.com/photo-1498837167922-ddd27525d352", key="edit_media")
+            edit_media = st.text_input("Ссылка на медиа/фото:", "", key="edit_media")
+            editor_assets = list_media_assets(DB_FILE)
+            editor_asset_labels = ["— Использовать ссылку выше —"] + [f"{a['id']} | {a['original_name']}" for a in editor_assets]
+            last_asset_id = st.session_state.get("last_generated_asset_id", "")
+            preferred_asset_label = next((label for label in editor_asset_labels if label.startswith(last_asset_id + " | ")), None)
+            editor_asset_default = editor_asset_labels.index(preferred_asset_label) if preferred_asset_label else 0
+            editor_asset_choice = st.selectbox("Или выбрать изображение из медиатеки", editor_asset_labels, index=editor_asset_default, key=f"editor_asset_choice_{last_asset_id or 'none'}")
             edit_author_name = st.text_input("Автор:", "SMM Менеджер", key="edit_author_name")
             
             if st.button("💾 Сохранить пост в Базу Данных", type="primary", key="save_manual_post"):
-                save_new_post(edit_title, edit_channel, edit_rubric, edit_date, edit_status, edit_content, edit_tags, edit_media, edit_author_name)
+                selected_media_path = edit_media
+                if editor_asset_choice != "— Использовать ссылку выше —":
+                    selected_asset = get_media_asset(DB_FILE, editor_asset_choice.split(" | ", 1)[0])
+                    if selected_asset:
+                        selected_media_path = selected_asset["relative_path"]
+                save_new_post(edit_title, edit_channel, edit_rubric, edit_date, edit_status, edit_content, edit_tags, selected_media_path, edit_author_name)
                 st.balloons()
                 st.success("🎉 Пост успешно сохранен!")
 
         with e_col2:
             st.markdown("##### 👁 Предпросмотр публикации")
-            st.markdown(f"""
-            <div class="preview-box">
-                <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px;">
-                    <div style="background-color: #3B82F6; color: white; width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.1rem;">SMM</div>
-                    <div>
-                        <div style="font-weight: 700; color: #0F172A;">{edit_author_name}</div>
-                        <div style="font-size: 0.8rem; color: #64748B;">{edit_channel} • {edit_date}</div>
-                    </div>
-                </div>
-                <h4 style="margin-top: 0; color: #0F172A; font-size: 1.1rem;">{edit_title}</h4>
-                <p style="white-space: pre-wrap; font-size: 0.95rem; line-height: 1.5; color: #334155;">{edit_content}</p>
-                <div style="color: #2563EB; font-size: 0.85rem; font-weight: 600; margin-top: 12px;">{edit_tags}</div>
-            </div>
-            """, unsafe_allow_html=True)
-            if edit_media:
-                st.image(edit_media, caption="Предпросмотр прикреплённого изображения", use_container_width=True)
+            with st.container(border=True):
+                st.markdown(f"**{edit_author_name}** · {edit_channel} · {edit_date}")
+                st.subheader(edit_title)
+                st.text(edit_content)
+                if edit_tags:
+                    st.caption(edit_tags)
+            preview_asset_id = editor_asset_choice.split(" | ", 1)[0] if editor_asset_choice != "— Использовать ссылку выше —" else ""
+            preview_asset = get_media_asset(DB_FILE, preview_asset_id) if preview_asset_id else None
+            if preview_asset:
+                st.image(read_media_asset(APP_DIR, preview_asset), caption="Изображение из медиатеки", use_container_width=True)
+            elif edit_media:
+                try:
+                    st.image(edit_media, caption="Предпросмотр прикреплённого изображения", use_container_width=True)
+                except Exception:
+                    st.warning("Не удалось загрузить изображение. Проверь ссылку.")
 
     with tab3:
         st.subheader("🤖 Генерация постов через Gemini AI API")
 
-        if "GEMINI_API_KEY" in st.secrets:
-            api_key = st.secrets["GEMINI_API_KEY"].strip()
+        try:
+            api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+        except Exception:
+            api_key = ""
+        if api_key:
             st.success("✅ Gemini API Key подключен из Secrets!")
         else:
             api_key = st.text_input("🔑 Введите Ваш Gemini API Key:", type="password", key="gemini_key_input").strip()
@@ -482,7 +584,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
         with img_col1:
             img_prompt = st.text_area(
                 "Опишите картинку (Промпт):", 
-                "Мастер ремонтирует телевизор в сервисе, микросхемы, паяльник, рабочий стол",
+                "Опишите главный объект, продукт, услугу или сцену для изображения. Укажите важные детали и желаемый результат.",
                 height=110,
                 key="img_gen_prompt"
             )
@@ -496,88 +598,208 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             # Выбор объекта / сюжета
             composition_type = st.selectbox(
                 "Композиция / Акцент:",
-                ["🎬 Сюжетное фото / Рабочий процесс (с людьми)", "🖼 Коллаж / Детали и крупный план", "📦 Только предметы и техника (без людей)"],
+                ["🤖 Автоматически по описанию (рекомендуется)", "🎬 Сюжет с людьми (если нужны по запросу)", "📦 Только предметы / без людей", "🖼 Коллаж / несколько ракурсов"],
                 key="composition_type"
             )
 
-            gen_method = st.radio("Режим генерации:", ["⚡ Быстрый генератор (Instant AI)", "🎯 Imagen 3 (Google Gemini API)"], horizontal=True)
+            gen_method = st.radio(
+                "Движок генерации:",
+                [
+                    "OpenAI GPT Image API",
+                    "Imagen 3 (Google Gemini API)",
+                    "Pollinations (внешний сервис)"
+                ],
+                key="image_engine_choice"
+            )
+
+            approval_nonce = int(st.session_state.get("image_generation_attempt", 0))
+            openai_key = ""
+            gemini_key = ""
+            if gen_method == "OpenAI GPT Image API":
+                try:
+                    openai_key = str(st.secrets.get("OPENAI_API_KEY", "")).strip()
+                except Exception:
+                    openai_key = ""
+                if not openai_key:
+                    openai_key = st.text_input(
+                        "🔑 OpenAI API key (не сохраняется в проекте):",
+                        type="password",
+                        key="openai_image_key"
+                    ).strip()
+                st.caption(
+                    "OpenAI API оплачивается отдельно от подписки ChatGPT. "
+                    "Проверьте актуальные тарифы до запуска."
+                )
+                openai_model = st.selectbox(
+                    "Модель GPT Image",
+                    ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"],
+                    key="openai_image_model"
+                )
+                openai_size = st.selectbox(
+                    "Размер изображения",
+                    ["1024x1024", "1536x1024", "1024x1536"],
+                    key="openai_image_size"
+                )
+                openai_quality = st.selectbox(
+                    "Качество",
+                    ["low", "medium", "high"],
+                    index=1,
+                    key="openai_image_quality"
+                )
+                approve_paid_call = st.checkbox(
+                    "Я понимаю, что запрос к OpenAI API может быть платным, проверил тарифы и разрешаю выполнить ОДНУ генерацию сейчас.",
+                    value=False,
+                    key=f"approve_openai_image_cost_{approval_nonce}"
+                )
+            elif gen_method == "Imagen 3 (Google Gemini API)":
+                try:
+                    gemini_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+                except Exception:
+                    gemini_key = ""
+                if not gemini_key:
+                    gemini_key = st.text_input(
+                        "🔑 Gemini API key:",
+                        type="password",
+                        key="gemini_image_key"
+                    ).strip()
+                approve_gemini_call = st.checkbox(
+                    "Я проверил условия и возможную тарификацию Gemini API и разрешаю один запрос.",
+                    value=False,
+                    key=f"approve_gemini_image_cost_{approval_nonce}"
+                )
+            else:
+                st.warning(
+                    "Pollinations — сторонний внешний сервис. Его доступность, "
+                    "условия и возможная тарификация не контролируются AI MEDIA PRO."
+                )
+                approve_pollinations_call = st.checkbox(
+                    "Я разрешаю отправить промпт во внешний сервис Pollinations.",
+                    value=False,
+                    key=f"approve_pollinations_image_{approval_nonce}"
+                )
 
             if st.button("🖼 Сгенерировать обложку", type="primary", key="start_img_gen"):
-                with st.spinner("Перевод и оптимизация промпта..."):
-                    # 1. Автоматический перевод и составление детального англоязычного промпта через Gemini
-                    final_en_prompt = img_prompt
-                    api_key = st.secrets.get("GEMINI_API_KEY", "").strip()
-                    
-                    if api_key:
-                        try:
-                            import google.generativeai as genai
-                            genai.configure(api_key=api_key)
-                            model = genai.GenerativeModel("gemini-1.5-flash")
-                            
-                            refine_prompt = (
-                                f"Translate and turn this topic into a clear English prompt for an image generator. "
-                                f"Context: SMM post cover for service/business. Topic: '{img_prompt}'. "
-                                f"Keep it descriptive. Output ONLY the English prompt, no explanations."
-                            )
-                            res = model.generate_content(refine_prompt)
-                            if res and res.text:
-                                final_en_prompt = res.text.strip()
-                        except Exception:
-                            pass
-
-                    # 2. Уточнение стилистики и композиции
-                    style_tag = style_preset.split(' ')[0]
-                    full_prompt = f"{final_en_prompt}, {style_tag} style, highly detailed, commercial advertising photo"
-                    
+                if not img_prompt.strip():
+                    st.warning("Сначала опишите изображение.")
+                else:
+                    # Формируем единый универсальный промпт без обязательного Gemini-запроса.
+                    style_tag = style_preset.split(" ")[0]
+                    full_prompt = (
+                        f"Create an image strictly about this requested subject: {img_prompt.strip()}. "
+                        "Make the requested subject the clear main focus. Follow the described industry, "
+                        "product, service, setting, objects, and action accurately. Do not replace the "
+                        "requested subject with a generic stock-photo scene. Do not add people, faces, "
+                        "models, or portraits unless people are explicitly requested in the description. "
+                        "If people are requested, show only the roles and approximate number described; "
+                        "keep them relevant to the scene and do not turn the image into an unrelated portrait. "
+                        f"Composition preference: {composition_type}. "
+                        f"Visual style: {style_tag}. Highly detailed, coherent professional commercial visual."
+                    )
                     if "Только предметы" in composition_type:
-                        full_prompt += ", no humans, no people, product shot"
+                        full_prompt += " No people, no humans, no faces. Focus on the requested objects and environment."
                     elif "Коллаж" in composition_type:
-                        full_prompt += ", grid collage, multiple views, professional banner"
+                        full_prompt += " Clean structured collage, consistent subject, several useful views, balanced layout."
+                    elif "Сюжет с людьми" in composition_type:
+                        full_prompt += " Include people only when relevant to the written prompt; prioritize the described activity and environment over a close-up portrait."
 
-                    # 3. Негативный промпт — убираем ТОЛЬКО случайные дефолтные портреты девушек
-                    neg_prompt = "close-up female portrait, beauty model posing, girl face shot, default beauty render, watermark, text"
+                    neg_prompt = (
+                        "unrequested person, unrelated human face, random portrait, beauty-model close-up, "
+                        "generic stock portrait, unrelated subject, distorted anatomy, extra limbs, "
+                        "watermark, logo artifacts, gibberish text"
+                    )
 
-                # Генерация через Imagen 3
-                if gen_method == "🎯 Imagen 3 (Google Gemini API)":
-                    with st.spinner("Генерация изображения через Imagen 3..."):
-                        try:
-                            import google.generativeai as genai
-                            if api_key:
-                                genai.configure(api_key=api_key)
-                            
-                            imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
-                            result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
-                            
-                            if result and result.images:
-                                image_bytes = result.images[0]._image_bytes
-                                st.session_state["generated_img_url"] = None
+                    if gen_method == "OpenAI GPT Image API":
+                        if not openai_key:
+                            st.error("Добавьте OPENAI_API_KEY в Streamlit Secrets или в поле выше.")
+                        elif not approve_paid_call:
+                            st.warning("Генерация не запущена: требуется отдельное подтверждение платного API-запроса.")
+                        else:
+                            try:
+                                from openai_image_engine import generate_image
+                                with st.spinner("OpenAI GPT Image создаёт изображение..."):
+                                    image_bytes, image_filename, _usage = generate_image(
+                                        api_key=openai_key,
+                                        prompt=full_prompt,
+                                        model=openai_model,
+                                        size=openai_size,
+                                        quality=openai_quality,
+                                        output_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "generated_media")
+                                    )
+                                saved_asset = save_asset_bytes(DB_FILE, APP_DIR, image_bytes, original_name=image_filename, mime_type="image/png", source="OpenAI GPT Image", prompt=img_prompt)
+                                st.session_state["generated_asset_id"] = saved_asset["id"]
+                                st.session_state["last_generated_asset_id"] = saved_asset["id"]
                                 st.session_state["generated_img_bytes"] = image_bytes
-                                st.success("🎉 Картинка успешно сгенерирована!")
-                        except Exception as e:
-                            st.warning(f"Imagen 3 недоступен ({e}). Переключаем на Instant AI...")
+                                st.session_state["generated_img_url"] = None
+                                st.session_state["generated_img_filename"] = image_filename
+                                st.session_state["generated_img_provider"] = "OpenAI GPT Image"
+                                st.success("Изображение получено и автоматически добавлено в медиатеку AI MEDIA PRO.")
+                            except Exception as e:
+                                st.error(f"Ошибка OpenAI Image API: {e}")
+                    elif gen_method == "Imagen 3 (Google Gemini API)":
+                        if not gemini_key:
+                            st.error("Добавьте GEMINI_API_KEY в Streamlit Secrets или в поле выше.")
+                        elif not approve_gemini_call:
+                            st.warning("Запрос не отправлен: требуется подтверждение.")
+                        else:
+                            try:
+                                import google.generativeai as genai
+                                genai.configure(api_key=gemini_key)
+                                with st.spinner("Генерация изображения через Imagen 3..."):
+                                    imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
+                                    result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
+                                if result and result.images:
+                                    imagen_bytes = result.images[0]._image_bytes
+                                    saved_asset = save_asset_bytes(DB_FILE, APP_DIR, imagen_bytes, original_name="imagen3_generated.png", mime_type="image/png", source="Imagen 3", prompt=img_prompt)
+                                    st.session_state["generated_asset_id"] = saved_asset["id"]
+                                    st.session_state["last_generated_asset_id"] = saved_asset["id"]
+                                    st.session_state["generated_img_bytes"] = imagen_bytes
+                                    st.session_state["generated_img_url"] = None
+                                    st.session_state["generated_img_filename"] = "imagen3_generated.png"
+                                    st.session_state["generated_img_provider"] = "Imagen 3"
+                                    st.success("Изображение получено и автоматически добавлено в медиатеку AI MEDIA PRO.")
+                                else:
+                                    st.error("Imagen 3 не вернул файл изображения.")
+                            except Exception as e:
+                                st.error(f"Ошибка Imagen 3: {e}")
+                    else:
+                        if not approve_pollinations_call:
+                            st.warning("Запрос не отправлен: требуется разрешение на передачу промпта внешнему сервису.")
+                        else:
                             encoded = urllib.parse.quote(full_prompt)
                             encoded_neg = urllib.parse.quote(neg_prompt)
-                            st.session_state["generated_img_url"] = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true&negative={encoded_neg}"
+                            st.session_state["generated_img_url"] = (
+                                f"https://image.pollinations.ai/prompt/{encoded}"
+                                f"?width=1024&height=1024&nologo=true&negative={encoded_neg}"
+                            )
                             st.session_state["generated_img_bytes"] = None
-                
-                # Генерация через Pollinations AI (Instant AI)
-                else:
-                    encoded = urllib.parse.quote(full_prompt)
-                    encoded_neg = urllib.parse.quote(neg_prompt)
-                    st.session_state["generated_img_url"] = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true&negative={encoded_neg}"
-                    st.session_state["generated_img_bytes"] = None
-                    st.success("🎉 Изображение готово!")
+                            st.session_state["generated_img_filename"] = None
+                            st.session_state["generated_img_provider"] = "Pollinations"
+                            st.info("Ссылка сформирована. Изображение будет загружено внешним сервисом при отображении.")
+                # Все разрешения одноразовые: следующее нажатие запросит подтверждение заново.
+                st.session_state["image_generation_attempt"] = approval_nonce + 1
 
         with img_col2:
             st.markdown("##### 👁 Сгенерированное изображение")
-            if "generated_img_bytes" in st.session_state and st.session_state["generated_img_bytes"]:
-                st.image(st.session_state["generated_img_bytes"], caption="Сгенерировано via Imagen 3", use_container_width=True)
-            elif "generated_img_url" in st.session_state and st.session_state["generated_img_url"]:
-                st.image(st.session_state["generated_img_url"], caption="Сгенерировано via Instant AI", use_container_width=True)
+            if st.session_state.get("generated_img_bytes"):
+                st.image(
+                    st.session_state["generated_img_bytes"],
+                    caption=f"Результат: {st.session_state.get('generated_img_provider', 'AI MEDIA PRO')}",
+                    use_container_width=True
+                )
+                st.download_button(
+                    "⬇️ Скачать изображение PNG",
+                    data=st.session_state["generated_img_bytes"],
+                    file_name=st.session_state.get("generated_img_filename", "ai_media_pro_image.png"),
+                    mime="image/png",
+                    key="download_generated_image"
+                )
+                st.caption("Скачайте файл на устройство. Для постоянной медиатеки потребуется отдельное хранилище.")
+            elif st.session_state.get("generated_img_url"):
+                st.image(st.session_state["generated_img_url"], caption="Внешний результат Pollinations", use_container_width=True)
                 st.code(st.session_state["generated_img_url"], language="text")
-                st.caption("Скопируйте эту ссылку в поле 'Ссылка на медиа' при сохранении поста.")
+                st.caption("Ссылка на внешний результат; скачайте файл, если хотите сохранить его надолго.")
             else:
-                st.info("Нажмите кнопку «Сгенерировать обложку», чтобы увидеть результат.")
+                st.info("Выберите движок, задайте описание и запустите генерацию с необходимым подтверждением.")
 
 # ==========================================
 # MODULE 3: АРХИВ И БАЗА СОХРАНЕННЫХ ПОСТОВ
@@ -617,15 +839,91 @@ elif menu == "📦 Архив и База Сохраненных Постов":
             )
 
 # ==========================================
-# MODULE 4: НАСТРОЙКИ И ИНСТРУКЦИЯ
+# MODULE 4: МЕДИАТЕКА И VIDEO ENGINE HANDOFF
+# ==========================================
+elif menu == "🗂 Медиатека и Video Engine":
+    st.subheader("🗂 Единая медиатека AI MEDIA PRO")
+    st.caption("Изображения генератора и загруженные файлы доступны редактору публикаций.")
+
+    with st.expander("⬆️ Добавить изображения в медиатеку", expanded=True):
+        uploads = st.file_uploader(
+            "Загрузить PNG, JPG, WEBP или GIF",
+            type=["png", "jpg", "jpeg", "webp", "gif"],
+            accept_multiple_files=True,
+            key="media_library_uploads"
+        )
+        if st.button("Сохранить загруженные файлы", key="save_media_uploads"):
+            if not uploads:
+                st.warning("Сначала выберите файлы.")
+            else:
+                saved_count = 0
+                for uploaded in uploads:
+                    try:
+                        save_asset_bytes(
+                            DB_FILE, APP_DIR, uploaded.getvalue(),
+                            original_name=uploaded.name,
+                            mime_type=uploaded.type or "application/octet-stream",
+                            source="Загрузка пользователя"
+                        )
+                        saved_count += 1
+                    except Exception as exc:
+                        st.error(f"{uploaded.name}: {exc}")
+                if saved_count:
+                    st.success(f"В медиатеку добавлено файлов: {saved_count}")
+                    st.rerun()
+
+    media_assets = list_media_assets(DB_FILE)
+    st.markdown(f"**Файлов в медиатеке: {len(media_assets)}**")
+    if not media_assets:
+        st.info("Пока нет изображений. Создайте обложку в генераторе или загрузите файл выше.")
+    else:
+        asset_labels = [f"{a['id']} | {a['original_name']}" for a in media_assets]
+        selected_labels = st.multiselect(
+            "Выберите изображения для передачи в Video Engine Lite 1.0.3",
+            asset_labels,
+            default=[],
+            key="video_handoff_selection"
+        )
+        if selected_labels:
+            selected_ids = [label.split(" | ", 1)[0] for label in selected_labels]
+            try:
+                handoff_zip = build_video_handoff_zip(DB_FILE, APP_DIR, selected_ids)
+                st.download_button(
+                    "⬇️ Скачать пакет материалов для Video Engine",
+                    data=handoff_zip,
+                    file_name="AI_MEDIA_PRO_Video_Engine_Handoff.zip",
+                    mime="application/zip",
+                    key="download_video_handoff"
+                )
+                st.caption("В архив входят изображения, manifest.json и инструкция. В v1.0.3 добавьте их штатной кнопкой «Добавить изображение».")
+            except Exception as exc:
+                st.error(f"Не удалось собрать пакет: {exc}")
+
+        st.markdown("---")
+        st.markdown("#### Просмотр медиатеки")
+        preview_cols = st.columns(3)
+        for index, asset in enumerate(media_assets):
+            with preview_cols[index % 3]:
+                try:
+                    st.image(read_media_asset(APP_DIR, asset), use_container_width=True)
+                    st.caption(asset["original_name"])
+                    st.caption(f"{asset['source']} · {asset['size_bytes'] // 1024} КБ")
+                except Exception as exc:
+                    st.warning(f"{asset['original_name']}: {exc}")
+
+# ==========================================
+# MODULE 5: НАСТРОЙКИ И ИНСТРУКЦИЯ
 # ==========================================
 elif menu == "⚙️ Настройки и Инструкция":
     st.subheader("⚙ Управление и Инструкция")
     st.markdown("""
     Приложение работает на единой базе данных **SQLite (`smm_planner.db`)**.
     
-    В настройках Streamlit Community Cloud добавьте ваш ключ в **Secrets**:
+    В настройках Streamlit Community Cloud добавьте нужные ключи в **Secrets**:
     ```toml
     GEMINI_API_KEY = "ваш_ключ"
+    OPENAI_API_KEY = "ваш_секретный_api_ключ"
     ```
+
+    OpenAI API оплачивается отдельно от подписки ChatGPT. Перед каждой генерацией через OpenAI проверьте тарифы и подтвердите отдельный запрос в интерфейсе. Подробности — в файле OPENAI_IMAGE_ENGINE.md.
     """)
