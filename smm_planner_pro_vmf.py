@@ -424,7 +424,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             last_asset_id = st.session_state.get("last_generated_asset_id", "")
             preferred_asset_label = next((label for label in editor_asset_labels if label.startswith(last_asset_id + " | ")), None)
             editor_asset_default = editor_asset_labels.index(preferred_asset_label) if preferred_asset_label else 0
-            editor_asset_choice = st.selectbox("Или выбрать изображение из медиатеки", editor_asset_labels, index=editor_asset_default, key="editor_asset_choice")
+            editor_asset_choice = st.selectbox("Или выбрать изображение из медиатеки", editor_asset_labels, index=editor_asset_default, key=f"editor_asset_choice_{last_asset_id or 'none'}")
             edit_author_name = st.text_input("Автор:", "SMM Менеджер", key="edit_author_name")
             
             if st.button("💾 Сохранить пост в Базу Данных", type="primary", key="save_manual_post"):
