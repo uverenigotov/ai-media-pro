@@ -19,7 +19,7 @@ def generate_image(
     *,
     api_key: str,
     prompt: str,
-    model: str = "gpt-image-2.5-flare",
+    model: str = "gpt-image-2.6-flare",
     size: str = "1024x1024",
     quality: str = "medium",
     output_dir: Union[str, Path] = "generated_media",
