@@ -583,6 +583,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 key="image_engine_choice"
             )
 
+            approval_nonce = int(st.session_state.get("image_generation_attempt", 0))
             openai_key = ""
             gemini_key = ""
             if gen_method == "OpenAI GPT Image API":
@@ -616,7 +617,6 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     index=1,
                     key="openai_image_quality"
                 )
-                approval_nonce = int(st.session_state.get("image_generation_attempt", 0))
                 approve_paid_call = st.checkbox(
                     "Я понимаю, что запрос к OpenAI API может быть платным, проверил тарифы и разрешаю выполнить ОДНУ генерацию сейчас.",
                     value=False,
@@ -636,7 +636,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 approve_gemini_call = st.checkbox(
                     "Я проверил условия и возможную тарификацию Gemini API и разрешаю один запрос.",
                     value=False,
-                    key="approve_gemini_image_cost"
+                    key=f"approve_gemini_image_cost_{approval_nonce}"
                 )
             else:
                 st.warning(
@@ -646,7 +646,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 approve_pollinations_call = st.checkbox(
                     "Я разрешаю отправить промпт во внешний сервис Pollinations.",
                     value=False,
-                    key="approve_pollinations_image"
+                    key=f"approve_pollinations_image_{approval_nonce}"
                 )
 
             if st.button("🖼 Сгенерировать обложку", type="primary", key="start_img_gen"):
@@ -703,8 +703,6 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                 st.success("Изображение получено от OpenAI API.")
                             except Exception as e:
                                 st.error(f"Ошибка OpenAI Image API: {e}")
-                        # Следующее нажатие потребует нового явного подтверждения.
-                        st.session_state["image_generation_attempt"] = approval_nonce + 1
                     elif gen_method == "Imagen 3 (Google Gemini API)":
                         if not gemini_key:
                             st.error("Добавьте GEMINI_API_KEY в Streamlit Secrets или в поле выше.")
@@ -741,6 +739,8 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                             st.session_state["generated_img_filename"] = None
                             st.session_state["generated_img_provider"] = "Pollinations"
                             st.info("Ссылка сформирована. Изображение будет загружено внешним сервисом при отображении.")
+                # Все разрешения одноразовые: следующее нажатие запросит подтверждение заново.
+                st.session_state["image_generation_attempt"] = approval_nonce + 1
 
         with img_col2:
             st.markdown("##### 👁 Сгенерированное изображение")
