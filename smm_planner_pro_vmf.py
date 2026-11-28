@@ -603,17 +603,17 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 )
                 openai_model = st.selectbox(
                     "Модель GPT Image",
-                    ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"],
+                    ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"],
                     key="openai_image_model"
                 )
                 openai_size = st.selectbox(
                     "Размер изображения",
-                    ["1024x1024", "1536x1024", "1024x1536"],
+                    ["1024x1024", "1536x1024", "1024x1536", "3840x2160", "2160x3840"],
                     key="openai_image_size"
                 )
                 openai_quality = st.selectbox(
                     "Качество",
-                    ["low", "medium", "high"],
+                    ["low", "medium", "high", "xhigh", "max"],
                     index=1,
                     key="openai_image_quality"
                 )
