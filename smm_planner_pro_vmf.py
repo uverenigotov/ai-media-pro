@@ -570,36 +570,89 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 key="composition_type"
             )
 
-            gen_method = st.radio("Режим генерации:", ["⚡ Быстрый генератор (Instant AI)", "🎯 Imagen 3 (Google Gemini API)"], horizontal=True)
+            gen_method = st.radio(
+                "Движок генерации:",
+                [
+                    "OpenAI GPT Image API",
+                    "Imagen 3 (Google Gemini API)",
+                    "Pollinations (внешний сервис)"
+                ],
+                key="image_engine_choice"
+            )
+
+            openai_key = ""
+            gemini_key = ""
+            if gen_method == "OpenAI GPT Image API":
+                try:
+                    openai_key = str(st.secrets.get("OPENAI_API_KEY", "")).strip()
+                except Exception:
+                    openai_key = ""
+                if not openai_key:
+                    openai_key = st.text_input(
+                        "🔑 OpenAI API key (не сохраняется в проекте):",
+                        type="password",
+                        key="openai_image_key"
+                    ).strip()
+                st.caption(
+                    "OpenAI API оплачивается отдельно от подписки ChatGPT. "
+                    "Проверьте актуальные тарифы до запуска."
+                )
+                openai_model = st.selectbox(
+                    "Модель GPT Image",
+                    ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"],
+                    key="openai_image_model"
+                )
+                openai_size = st.selectbox(
+                    "Размер изображения",
+                    ["1024x1024", "1536x1024", "1024x1536"],
+                    key="openai_image_size"
+                )
+                openai_quality = st.selectbox(
+                    "Качество",
+                    ["low", "medium", "high"],
+                    index=1,
+                    key="openai_image_quality"
+                )
+                approve_paid_call = st.checkbox(
+                    "Я понимаю, что запрос к OpenAI API может быть платным, проверил тарифы и разрешаю выполнить ОДНУ генерацию сейчас.",
+                    value=False,
+                    key="approve_openai_image_cost"
+                )
+            elif gen_method == "Imagen 3 (Google Gemini API)":
+                try:
+                    gemini_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+                except Exception:
+                    gemini_key = ""
+                if not gemini_key:
+                    gemini_key = st.text_input(
+                        "🔑 Gemini API key:",
+                        type="password",
+                        key="gemini_image_key"
+                    ).strip()
+                approve_gemini_call = st.checkbox(
+                    "Я проверил условия и возможную тарификацию Gemini API и разрешаю один запрос.",
+                    value=False,
+                    key="approve_gemini_image_cost"
+                )
+            else:
+                st.warning(
+                    "Pollinations — сторонний внешний сервис. Его доступность, "
+                    "условия и возможная тарификация не контролируются AI MEDIA PRO."
+                )
+                approve_pollinations_call = st.checkbox(
+                    "Я разрешаю отправить промпт во внешний сервис Pollinations.",
+                    value=False,
+                    key="approve_pollinations_image"
+                )
 
             if st.button("🖼 Сгенерировать обложку", type="primary", key="start_img_gen"):
-                with st.spinner("Перевод и оптимизация промпта..."):
-                    # 1. Автоматический перевод и составление детального англоязычного промпта через Gemini
-                    final_en_prompt = img_prompt
-                    api_key = st.secrets.get("GEMINI_API_KEY", "").strip()
-                    
-                    if api_key:
-                        try:
-                            import google.generativeai as genai
-                            genai.configure(api_key=api_key)
-                            model = genai.GenerativeModel("gemini-1.5-flash")
-                            
-                            refine_prompt = (
-                                f"Translate and turn this topic into a clear English prompt for an image generator. "
-                                f"Context: SMM post cover for service/business. Topic: '{img_prompt}'. "
-                                f"Keep it descriptive. Output ONLY the English prompt, no explanations."
-                            )
-                            res = model.generate_content(refine_prompt)
-                            if res and res.text:
-                                final_en_prompt = res.text.strip()
-                        except Exception:
-                            pass
-
-                    # 2. Универсальные правила сюжета и композиции.
-                    # Сначала предмет/сцена из запроса, затем композиция и только потом стиль.
-                    style_tag = style_preset.split(' ')[0]
+                if not img_prompt.strip():
+                    st.warning("Сначала опишите изображение.")
+                else:
+                    # Формируем единый универсальный промпт без обязательного Gemini-запроса.
+                    style_tag = style_preset.split(" ")[0]
                     full_prompt = (
-                        f"Create an image strictly about this requested subject: {final_en_prompt}. "
+                        f"Create an image strictly about this requested subject: {img_prompt.strip()}. "
                         "Make the requested subject the clear main focus. Follow the described industry, "
                         "product, service, setting, objects, and action accurately. Do not replace the "
                         "requested subject with a generic stock-photo scene. Do not add people, faces, "
@@ -609,7 +662,6 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         f"Composition preference: {composition_type}. "
                         f"Visual style: {style_tag}. Highly detailed, coherent professional commercial visual."
                     )
-
                     if "Только предметы" in composition_type:
                         full_prompt += " No people, no humans, no faces. Focus on the requested objects and environment."
                     elif "Коллаж" in composition_type:
@@ -617,55 +669,95 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     elif "Сюжет с людьми" in composition_type:
                         full_prompt += " Include people only when relevant to the written prompt; prioritize the described activity and environment over a close-up portrait."
 
-                    # Негативный промпт универсален: исключает случайные портреты,
-                    # но не запрещает людей, если они прямо запрошены.
                     neg_prompt = (
                         "unrequested person, unrelated human face, random portrait, beauty-model close-up, "
                         "generic stock portrait, unrelated subject, distorted anatomy, extra limbs, "
                         "watermark, logo artifacts, gibberish text"
                     )
 
-                # Генерация через Imagen 3
-                if gen_method == "🎯 Imagen 3 (Google Gemini API)":
-                    with st.spinner("Генерация изображения через Imagen 3..."):
-                        try:
-                            import google.generativeai as genai
-                            if api_key:
-                                genai.configure(api_key=api_key)
-                            
-                            imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
-                            result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
-                            
-                            if result and result.images:
-                                image_bytes = result.images[0]._image_bytes
-                                st.session_state["generated_img_url"] = None
+                    if gen_method == "OpenAI GPT Image API":
+                        if not openai_key:
+                            st.error("Добавьте OPENAI_API_KEY в Streamlit Secrets или в поле выше.")
+                        elif not approve_paid_call:
+                            st.warning("Генерация не запущена: требуется отдельное подтверждение платного API-запроса.")
+                        else:
+                            try:
+                                from openai_image_engine import generate_image
+                                with st.spinner("OpenAI GPT Image создаёт изображение..."):
+                                    image_bytes, image_filename, _usage = generate_image(
+                                        api_key=openai_key,
+                                        prompt=full_prompt,
+                                        model=openai_model,
+                                        size=openai_size,
+                                        quality=openai_quality,
+                                        output_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "generated_media")
+                                    )
                                 st.session_state["generated_img_bytes"] = image_bytes
-                                st.success("🎉 Картинка успешно сгенерирована!")
-                        except Exception as e:
-                            st.warning(f"Imagen 3 недоступен ({e}). Переключаем на Instant AI...")
+                                st.session_state["generated_img_url"] = None
+                                st.session_state["generated_img_filename"] = image_filename
+                                st.session_state["generated_img_provider"] = "OpenAI GPT Image"
+                                st.success("Изображение получено от OpenAI API.")
+                            except Exception as e:
+                                st.error(f"Ошибка OpenAI Image API: {e}")
+                    elif gen_method == "Imagen 3 (Google Gemini API)":
+                        if not gemini_key:
+                            st.error("Добавьте GEMINI_API_KEY в Streamlit Secrets или в поле выше.")
+                        elif not approve_gemini_call:
+                            st.warning("Запрос не отправлен: требуется подтверждение.")
+                        else:
+                            try:
+                                import google.generativeai as genai
+                                genai.configure(api_key=gemini_key)
+                                with st.spinner("Генерация изображения через Imagen 3..."):
+                                    imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
+                                    result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
+                                if result and result.images:
+                                    st.session_state["generated_img_bytes"] = result.images[0]._image_bytes
+                                    st.session_state["generated_img_url"] = None
+                                    st.session_state["generated_img_filename"] = "imagen3_generated.png"
+                                    st.session_state["generated_img_provider"] = "Imagen 3"
+                                    st.success("Изображение получено от Imagen 3.")
+                                else:
+                                    st.error("Imagen 3 не вернул файл изображения.")
+                            except Exception as e:
+                                st.error(f"Ошибка Imagen 3: {e}")
+                    else:
+                        if not approve_pollinations_call:
+                            st.warning("Запрос не отправлен: требуется разрешение на передачу промпта внешнему сервису.")
+                        else:
                             encoded = urllib.parse.quote(full_prompt)
                             encoded_neg = urllib.parse.quote(neg_prompt)
-                            st.session_state["generated_img_url"] = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true&negative={encoded_neg}"
+                            st.session_state["generated_img_url"] = (
+                                f"https://image.pollinations.ai/prompt/{encoded}"
+                                f"?width=1024&height=1024&nologo=true&negative={encoded_neg}"
+                            )
                             st.session_state["generated_img_bytes"] = None
-                
-                # Генерация через Pollinations AI (Instant AI)
-                else:
-                    encoded = urllib.parse.quote(full_prompt)
-                    encoded_neg = urllib.parse.quote(neg_prompt)
-                    st.session_state["generated_img_url"] = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true&negative={encoded_neg}"
-                    st.session_state["generated_img_bytes"] = None
-                    st.success("🎉 Изображение готово!")
+                            st.session_state["generated_img_filename"] = None
+                            st.session_state["generated_img_provider"] = "Pollinations"
+                            st.info("Ссылка сформирована. Изображение будет загружено внешним сервисом при отображении.")
 
         with img_col2:
             st.markdown("##### 👁 Сгенерированное изображение")
-            if "generated_img_bytes" in st.session_state and st.session_state["generated_img_bytes"]:
-                st.image(st.session_state["generated_img_bytes"], caption="Сгенерировано via Imagen 3", use_container_width=True)
-            elif "generated_img_url" in st.session_state and st.session_state["generated_img_url"]:
-                st.image(st.session_state["generated_img_url"], caption="Сгенерировано via Instant AI", use_container_width=True)
+            if st.session_state.get("generated_img_bytes"):
+                st.image(
+                    st.session_state["generated_img_bytes"],
+                    caption=f"Результат: {st.session_state.get('generated_img_provider', 'AI MEDIA PRO')}",
+                    use_container_width=True
+                )
+                st.download_button(
+                    "⬇️ Скачать изображение PNG",
+                    data=st.session_state["generated_img_bytes"],
+                    file_name=st.session_state.get("generated_img_filename", "ai_media_pro_image.png"),
+                    mime="image/png",
+                    key="download_generated_image"
+                )
+                st.caption("Скачайте файл на устройство. Для постоянной медиатеки потребуется отдельное хранилище.")
+            elif st.session_state.get("generated_img_url"):
+                st.image(st.session_state["generated_img_url"], caption="Внешний результат Pollinations", use_container_width=True)
                 st.code(st.session_state["generated_img_url"], language="text")
-                st.caption("Скопируйте эту ссылку в поле 'Ссылка на медиа' при сохранении поста.")
+                st.caption("Ссылка на внешний результат; скачайте файл, если хотите сохранить его надолго.")
             else:
-                st.info("Нажмите кнопку «Сгенерировать обложку», чтобы увидеть результат.")
+                st.info("Выберите движок, задайте описание и запустите генерацию с необходимым подтверждением.")
 
 # ==========================================
 # MODULE 3: АРХИВ И БАЗА СОХРАНЕННЫХ ПОСТОВ
