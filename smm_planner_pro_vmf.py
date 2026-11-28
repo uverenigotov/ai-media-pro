@@ -722,11 +722,13 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                         quality=openai_quality,
                                         output_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "generated_media")
                                     )
+                                saved_asset = save_asset_bytes(DB_FILE, APP_DIR, image_bytes, original_name=image_filename, mime_type="image/png", source="OpenAI GPT Image", prompt=img_prompt)
+                                st.session_state["generated_asset_id"] = saved_asset["id"]
                                 st.session_state["generated_img_bytes"] = image_bytes
                                 st.session_state["generated_img_url"] = None
                                 st.session_state["generated_img_filename"] = image_filename
                                 st.session_state["generated_img_provider"] = "OpenAI GPT Image"
-                                st.success("Изображение получено от OpenAI API.")
+                                st.success("Изображение получено и автоматически добавлено в медиатеку AI MEDIA PRO.")
                             except Exception as e:
                                 st.error(f"Ошибка OpenAI Image API: {e}")
                     elif gen_method == "Imagen 3 (Google Gemini API)":
@@ -742,11 +744,14 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                     imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
                                     result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
                                 if result and result.images:
-                                    st.session_state["generated_img_bytes"] = result.images[0]._image_bytes
+                                    imagen_bytes = result.images[0]._image_bytes
+                                    saved_asset = save_asset_bytes(DB_FILE, APP_DIR, imagen_bytes, original_name="imagen3_generated.png", mime_type="image/png", source="Imagen 3", prompt=img_prompt)
+                                    st.session_state["generated_asset_id"] = saved_asset["id"]
+                                    st.session_state["generated_img_bytes"] = imagen_bytes
                                     st.session_state["generated_img_url"] = None
                                     st.session_state["generated_img_filename"] = "imagen3_generated.png"
                                     st.session_state["generated_img_provider"] = "Imagen 3"
-                                    st.success("Изображение получено от Imagen 3.")
+                                    st.success("Изображение получено и автоматически добавлено в медиатеку AI MEDIA PRO.")
                                 else:
                                     st.error("Imagen 3 не вернул файл изображения.")
                             except Exception as e:
