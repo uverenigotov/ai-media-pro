@@ -834,7 +834,80 @@ elif menu == "📦 Архив и База Сохраненных Постов":
             )
 
 # ==========================================
-# MODULE 4: НАСТРОЙКИ И ИНСТРУКЦИЯ
+# MODULE 4: МЕДИАТЕКА И VIDEO ENGINE HANDOFF
+# ==========================================
+elif menu == "🗂 Медиатека и Video Engine":
+    st.subheader("🗂 Единая медиатека AI MEDIA PRO")
+    st.caption("Изображения генератора и загруженные файлы доступны редактору публикаций.")
+
+    with st.expander("⬆️ Добавить изображения в медиатеку", expanded=True):
+        uploads = st.file_uploader(
+            "Загрузить PNG, JPG, WEBP или GIF",
+            type=["png", "jpg", "jpeg", "webp", "gif"],
+            accept_multiple_files=True,
+            key="media_library_uploads"
+        )
+        if st.button("Сохранить загруженные файлы", key="save_media_uploads"):
+            if not uploads:
+                st.warning("Сначала выберите файлы.")
+            else:
+                saved_count = 0
+                for uploaded in uploads:
+                    try:
+                        save_asset_bytes(
+                            DB_FILE, APP_DIR, uploaded.getvalue(),
+                            original_name=uploaded.name,
+                            mime_type=uploaded.type or "application/octet-stream",
+                            source="Загрузка пользователя"
+                        )
+                        saved_count += 1
+                    except Exception as exc:
+                        st.error(f"{uploaded.name}: {exc}")
+                if saved_count:
+                    st.success(f"В медиатеку добавлено файлов: {saved_count}")
+                    st.rerun()
+
+    media_assets = list_media_assets(DB_FILE)
+    st.markdown(f"**Файлов в медиатеке: {len(media_assets)}**")
+    if not media_assets:
+        st.info("Пока нет изображений. Создайте обложку в генераторе или загрузите файл выше.")
+    else:
+        asset_labels = [f"{a['id']} | {a['original_name']}" for a in media_assets]
+        selected_labels = st.multiselect(
+            "Выберите изображения для передачи в Video Engine Lite 1.0.3",
+            asset_labels,
+            default=[],
+            key="video_handoff_selection"
+        )
+        if selected_labels:
+            selected_ids = [label.split(" | ", 1)[0] for label in selected_labels]
+            try:
+                handoff_zip = build_video_handoff_zip(DB_FILE, APP_DIR, selected_ids)
+                st.download_button(
+                    "⬇️ Скачать пакет материалов для Video Engine",
+                    data=handoff_zip,
+                    file_name="AI_MEDIA_PRO_Video_Engine_Handoff.zip",
+                    mime="application/zip",
+                    key="download_video_handoff"
+                )
+                st.caption("В архив входят изображения, manifest.json и инструкция. В v1.0.3 добавьте их штатной кнопкой «Добавить изображение».")
+            except Exception as exc:
+                st.error(f"Не удалось собрать пакет: {exc}")
+
+        st.markdown("---")
+        st.markdown("#### Просмотр медиатеки")
+        preview_cols = st.columns(3)
+        for index, asset in enumerate(media_assets):
+            with preview_cols[index % 3]:
+                try:
+                    st.image(read_media_asset(APP_DIR, asset), use_container_width=True)
+                    st.caption(asset["original_name"])
+                    st.caption(f"{asset['source']} · {asset['size_bytes'] // 1024} КБ")
+                except Exception as exc:
+                    st.warning(f"{asset['original_name']}: {exc}")
+
+# ==========================================
+# MODULE 5: НАСТРОЙКИ И ИНСТРУКЦИЯ
 # ==========================================
 elif menu == "⚙️ Настройки и Инструкция":
     st.subheader("⚙ Управление и Инструкция")
