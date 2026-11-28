@@ -2,18 +2,22 @@ import os
 import sqlite3
 import pandas as pd
 import datetime
+import calendar as calendar_module
 import urllib.parse
 import streamlit as st
 
 # ==========================================
 # 1. DATABASE MANAGEMENT (Единая база SQLite)
 # ==========================================
-DB_FILE = "smm_planner.db"
+DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smm_planner.db")
 STATUS_OPTIONS = ["💡 Идея", "✍️ В работе", "✅ Готов к публикации", "🚀 Опубликован"]
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
+    table_existed = c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='posts'"
+    ).fetchone() is not None
     c.execute('''
         CREATE TABLE IF NOT EXISTS posts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -29,9 +33,10 @@ def init_db():
             created_at TEXT
         )
     ''')
-    
-    c.execute("SELECT COUNT(*) FROM posts")
-    if c.fetchone()[0] == 0:
+
+    # Демо-записи создаются только при первом создании таблицы.
+    # Если пользователь удалил все свои публикации, они не появятся снова.
+    if not table_existed:
         demo_posts = [
             (
                 "5 проверенных способов повысить конверсию в соцсетях",
@@ -87,6 +92,18 @@ def update_post_status(post_id, new_status):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute("UPDATE posts SET status = ? WHERE id = ?", (new_status, post_id))
+    conn.commit()
+    conn.close()
+
+def update_post(post_id, title, channel, rubric, pub_date, status, content, hashtags, media_url, author):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("""
+        UPDATE posts
+        SET title = ?, channel = ?, rubric = ?, pub_date = ?, status = ?,
+            content = ?, hashtags = ?, media_url = ?, author = ?
+        WHERE id = ?
+    """, (title, channel, rubric, str(pub_date), status, content, hashtags, media_url, author, post_id))
     conn.commit()
     conn.close()
 
@@ -215,49 +232,107 @@ if menu == "📅 Календарь и Сетка":
                     c_col1, c_col2 = st.columns([3, 1])
                     with c_col1:
                         st.markdown(f"**Рубрика:** {row['rubric']} | **Автор:** {row['author']}")
-                        st.markdown(f"**Текст поста:**\n\n{row['content']}")
+                        st.markdown("**Текст поста:**")
+                        st.text(str(row['content'] or ""))
                         if row['hashtags']:
-                            st.markdown(f"*Хэштеги:* `{row['hashtags']}`")
+                            st.markdown(f"*Хэштеги:* {row['hashtags']}")
                         if row['media_url']:
-                            st.image(row['media_url'], caption="Медиафайл / Обложка", use_container_width=True)
-                    
+                            try:
+                                st.image(row['media_url'], caption="Медиафайл / Обложка", use_container_width=True)
+                            except Exception:
+                                st.warning("Не удалось загрузить изображение по указанной ссылке.")
+
                     with c_col2:
-                        st.markdown(f'<span class="{status_class}">{row["status"]}</span>', unsafe_allow_html=True)
-                        st.write("")
-                        
+                        st.markdown(f"**Статус:** {row['status']}")
                         current_status = str(row['status'])
-                        status_index = 0
-                        for i, s_opt in enumerate(STATUS_OPTIONS):
-                            if s_opt.strip() in current_status.strip() or current_status.strip() in s_opt.strip():
-                                status_index = i
-                                break
-                        
+                        status_index = STATUS_OPTIONS.index(current_status) if current_status in STATUS_OPTIONS else 0
                         new_st = st.selectbox(
-                            "Изменить статус:", 
-                            STATUS_OPTIONS, 
+                            "Изменить статус:",
+                            STATUS_OPTIONS,
                             index=status_index,
                             key=f"st_change_{row['id']}"
                         )
-                        
                         if new_st != row['status']:
                             update_post_status(row['id'], new_st)
-                            st.success("Статус обновлен!")
+                            st.success("Статус обновлён!")
                             st.rerun()
-                            
-                        if st.button("🗑 Удалить", key=f"del_{row['id']}"):
-                            delete_post(row['id'])
-                            st.success("Пост удален!")
-                            st.rerun()
+
+                    with st.form(key=f"edit_post_form_{row['id']}"):
+                        st.markdown("**Редактирование публикации**")
+                        edit_title_saved = st.text_input("Заголовок", value=str(row['title'] or ""))
+                        edit_channel_saved = st.selectbox(
+                            "Платформа",
+                            ["Telegram", "VK", "Google Business Profile", "Яндекс Карты", "Instagram"],
+                            index=(["Telegram", "VK", "Google Business Profile", "Яндекс Карты", "Instagram"].index(row['channel'])
+                                   if row['channel'] in ["Telegram", "VK", "Google Business Profile", "Яндекс Карты", "Instagram"] else 0),
+                            key=f"edit_channel_{row['id']}"
+                        )
+                        edit_rubric_saved = st.text_input("Рубрика", value=str(row['rubric'] or ""))
+                        try:
+                            saved_date = datetime.date.fromisoformat(str(row['pub_date']))
+                        except (TypeError, ValueError):
+                            saved_date = datetime.date.today()
+                        edit_date_saved = st.date_input("Дата публикации", value=saved_date, key=f"edit_date_{row['id']}")
+                        edit_status_saved = st.selectbox(
+                            "Статус",
+                            STATUS_OPTIONS,
+                            index=status_index,
+                            key=f"edit_status_{row['id']}"
+                        )
+                        edit_content_saved = st.text_area("Текст публикации", value=str(row['content'] or ""), height=220, key=f"edit_content_{row['id']}")
+                        edit_tags_saved = st.text_input("Хэштеги", value=str(row['hashtags'] or ""), key=f"edit_tags_{row['id']}")
+                        edit_media_saved = st.text_input("Ссылка на медиа", value=str(row['media_url'] or ""), key=f"edit_media_{row['id']}")
+                        edit_author_saved = st.text_input("Автор", value=str(row['author'] or ""), key=f"edit_author_{row['id']}")
+                        save_edit = st.form_submit_button("💾 Сохранить изменения", type="primary")
+                        if save_edit:
+                            if not edit_title_saved.strip() or not edit_content_saved.strip():
+                                st.error("Заполни заголовок и текст публикации.")
+                            else:
+                                update_post(
+                                    row['id'], edit_title_saved.strip(), edit_channel_saved,
+                                    edit_rubric_saved.strip(), edit_date_saved, edit_status_saved,
+                                    edit_content_saved, edit_tags_saved, edit_media_saved, edit_author_saved
+                                )
+                                st.success("Изменения сохранены.")
+                                st.rerun()
+
+                    if st.button("🗑 Удалить публикацию", key=f"del_{row['id']}"):
+                        delete_post(row['id'])
+                        st.success("Публикация удалена.")
+                        st.rerun()
     else:
-        st.markdown("### 🗓 Расписание публикаций по дням")
+        st.markdown("### 🗓 Календарь публикаций")
+        month_anchor = st.date_input(
+            "Выбери любой день нужного месяца",
+            value=datetime.date.today().replace(day=1),
+            key="calendar_month_anchor"
+        )
         if filtered_df.empty:
             st.info("Нет постов для отображения.")
         else:
-            grouped = filtered_df.groupby('pub_date')
-            for p_date, group in grouped:
-                st.markdown(f"#### 📅 {p_date}")
-                for _, post in group.iterrows():
-                    st.info(f"**[{post['channel']}]** {post['title']} — *Статус: {post['status']}* (Рубрика: {post['rubric']})")
+            month_weeks = calendar_module.monthcalendar(month_anchor.year, month_anchor.month)
+            day_names = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+            header_cols = st.columns(7)
+            for day_col, day_name in zip(header_cols, day_names):
+                day_col.markdown(f"**{day_name}**")
+            for week in month_weeks:
+                day_cols = st.columns(7)
+                for day_col, day_number in zip(day_cols, week):
+                    with day_col:
+                        if day_number == 0:
+                            st.caption(" ")
+                            continue
+                        current_day = datetime.date(month_anchor.year, month_anchor.month, day_number)
+                        day_key = current_day.isoformat()
+                        day_posts = filtered_df[filtered_df["pub_date"] == day_key]
+                        st.markdown(f"**{day_number}**")
+                        if day_posts.empty:
+                            st.caption("—")
+                        else:
+                            for _, post in day_posts.iterrows():
+                                st.markdown(f"**{post['channel']}**")
+                                st.caption(str(post["title"]))
+                                st.caption(str(post["status"]))
 
 # ==========================================
 # MODULE 2: PRO РЕДАКТОР И AI-ГЕНЕРАТОР
@@ -339,22 +414,17 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
 
         with e_col2:
             st.markdown("##### 👁 Предпросмотр публикации")
-            st.markdown(f"""
-            <div class="preview-box">
-                <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px;">
-                    <div style="background-color: #3B82F6; color: white; width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.1rem;">SMM</div>
-                    <div>
-                        <div style="font-weight: 700; color: #0F172A;">{edit_author_name}</div>
-                        <div style="font-size: 0.8rem; color: #64748B;">{edit_channel} • {edit_date}</div>
-                    </div>
-                </div>
-                <h4 style="margin-top: 0; color: #0F172A; font-size: 1.1rem;">{edit_title}</h4>
-                <p style="white-space: pre-wrap; font-size: 0.95rem; line-height: 1.5; color: #334155;">{edit_content}</p>
-                <div style="color: #2563EB; font-size: 0.85rem; font-weight: 600; margin-top: 12px;">{edit_tags}</div>
-            </div>
-            """, unsafe_allow_html=True)
+            with st.container(border=True):
+                st.markdown(f"**{edit_author_name}** · {edit_channel} · {edit_date}")
+                st.subheader(edit_title)
+                st.text(edit_content)
+                if edit_tags:
+                    st.caption(edit_tags)
             if edit_media:
-                st.image(edit_media, caption="Предпросмотр прикреплённого изображения", use_container_width=True)
+                try:
+                    st.image(edit_media, caption="Предпросмотр прикреплённого изображения", use_container_width=True)
+                except Exception:
+                    st.warning("Не удалось загрузить изображение. Проверь ссылку.")
 
     with tab3:
         st.subheader("🤖 Генерация постов через Gemini AI API")
