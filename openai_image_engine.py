@@ -9,7 +9,8 @@ from __future__ import annotations
 import base64
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Union
+from uuid import uuid4
 
 from openai import OpenAI
 
@@ -21,7 +22,7 @@ def generate_image(
     model: str = "gpt-image-2.5-flare",
     size: str = "1024x1024",
     quality: str = "medium",
-    output_dir: str | Path = "generated_media",
+    output_dir: Union[str, Path] = "generated_media",
 ) -> tuple[bytes, str, Any]:
     """Generate one image and save a local copy. Returns (bytes, filename, usage)."""
     if not api_key or not api_key.strip():
@@ -46,6 +47,6 @@ def generate_image(
     target_dir = Path(output_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"ai_media_pro_{timestamp}.png"
+    filename = f"ai_media_pro_{timestamp}_{uuid4().hex[:8]}.png"
     (target_dir / filename).write_bytes(image_bytes)
     return image_bytes, filename, getattr(result, "usage", None)
