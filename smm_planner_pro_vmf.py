@@ -613,10 +613,11 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     index=1,
                     key="openai_image_quality"
                 )
+                approval_nonce = int(st.session_state.get("image_generation_attempt", 0))
                 approve_paid_call = st.checkbox(
                     "Я понимаю, что запрос к OpenAI API может быть платным, проверил тарифы и разрешаю выполнить ОДНУ генерацию сейчас.",
                     value=False,
-                    key="approve_openai_image_cost"
+                    key=f"approve_openai_image_cost_{approval_nonce}"
                 )
             elif gen_method == "Imagen 3 (Google Gemini API)":
                 try:
@@ -699,6 +700,8 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                 st.success("Изображение получено от OpenAI API.")
                             except Exception as e:
                                 st.error(f"Ошибка OpenAI Image API: {e}")
+                        # Следующее нажатие потребует нового явного подтверждения.
+                        st.session_state["image_generation_attempt"] = approval_nonce + 1
                     elif gen_method == "Imagen 3 (Google Gemini API)":
                         if not gemini_key:
                             st.error("Добавьте GEMINI_API_KEY в Streamlit Secrets или в поле выше.")
@@ -804,8 +807,11 @@ elif menu == "⚙️ Настройки и Инструкция":
     st.markdown("""
     Приложение работает на единой базе данных **SQLite (`smm_planner.db`)**.
     
-    В настройках Streamlit Community Cloud добавьте ваш ключ в **Secrets**:
+    В настройках Streamlit Community Cloud добавьте нужные ключи в **Secrets**:
     ```toml
     GEMINI_API_KEY = "ваш_ключ"
+    OPENAI_API_KEY = "ваш_секретный_api_ключ"
     ```
+
+    OpenAI API оплачивается отдельно от подписки ChatGPT. Перед каждой генерацией через OpenAI проверьте тарифы и подтвердите отдельный запрос в интерфейсе. Подробности — в файле OPENAI_IMAGE_ENGINE.md.
     """)
