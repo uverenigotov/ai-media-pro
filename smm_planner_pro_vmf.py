@@ -429,8 +429,11 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
     with tab3:
         st.subheader("🤖 Генерация постов через Gemini AI API")
 
-        if "GEMINI_API_KEY" in st.secrets:
-            api_key = st.secrets["GEMINI_API_KEY"].strip()
+        try:
+            api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+        except Exception:
+            api_key = ""
+        if api_key:
             st.success("✅ Gemini API Key подключен из Secrets!")
         else:
             api_key = st.text_input("🔑 Введите Ваш Gemini API Key:", type="password", key="gemini_key_input").strip()
