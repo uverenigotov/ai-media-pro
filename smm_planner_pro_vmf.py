@@ -552,7 +552,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
         with img_col1:
             img_prompt = st.text_area(
                 "Опишите картинку (Промпт):", 
-                "Мастер ремонтирует телевизор в сервисе, микросхемы, паяльник, рабочий стол",
+                "Опишите главный объект, продукт, услугу или сцену для изображения. Укажите важные детали и желаемый результат.",
                 height=110,
                 key="img_gen_prompt"
             )
@@ -566,7 +566,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             # Выбор объекта / сюжета
             composition_type = st.selectbox(
                 "Композиция / Акцент:",
-                ["🎬 Сюжетное фото / Рабочий процесс (с людьми)", "🖼 Коллаж / Детали и крупный план", "📦 Только предметы и техника (без людей)"],
+                ["🤖 Автоматически по описанию (рекомендуется)", "🎬 Сюжет с людьми (если нужны по запросу)", "📦 Только предметы / без людей", "🖼 Коллаж / несколько ракурсов"],
                 key="composition_type"
             )
 
@@ -595,17 +595,35 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         except Exception:
                             pass
 
-                    # 2. Уточнение стилистики и композиции
+                    # 2. Универсальные правила сюжета и композиции.
+                    # Сначала предмет/сцена из запроса, затем композиция и только потом стиль.
                     style_tag = style_preset.split(' ')[0]
-                    full_prompt = f"{final_en_prompt}, {style_tag} style, highly detailed, commercial advertising photo"
-                    
-                    if "Только предметы" in composition_type:
-                        full_prompt += ", no humans, no people, product shot"
-                    elif "Коллаж" in composition_type:
-                        full_prompt += ", grid collage, multiple views, professional banner"
+                    full_prompt = (
+                        f"Create an image strictly about this requested subject: {final_en_prompt}. "
+                        "Make the requested subject the clear main focus. Follow the described industry, "
+                        "product, service, setting, objects, and action accurately. Do not replace the "
+                        "requested subject with a generic stock-photo scene. Do not add people, faces, "
+                        "models, or portraits unless people are explicitly requested in the description. "
+                        "If people are requested, show only the roles and approximate number described; "
+                        "keep them relevant to the scene and do not turn the image into an unrelated portrait. "
+                        f"Composition preference: {composition_type}. "
+                        f"Visual style: {style_tag}. Highly detailed, coherent professional commercial visual."
+                    )
 
-                    # 3. Негативный промпт — убираем ТОЛЬКО случайные дефолтные портреты девушек
-                    neg_prompt = "close-up female portrait, beauty model posing, girl face shot, default beauty render, watermark, text"
+                    if "Только предметы" in composition_type:
+                        full_prompt += " No people, no humans, no faces. Focus on the requested objects and environment."
+                    elif "Коллаж" in composition_type:
+                        full_prompt += " Clean structured collage, consistent subject, several useful views, balanced layout."
+                    elif "Сюжет с людьми" in composition_type:
+                        full_prompt += " Include people only when relevant to the written prompt; prioritize the described activity and environment over a close-up portrait."
+
+                    # Негативный промпт универсален: исключает случайные портреты,
+                    # но не запрещает людей, если они прямо запрошены.
+                    neg_prompt = (
+                        "unrequested person, unrelated human face, random portrait, beauty-model close-up, "
+                        "generic stock portrait, unrelated subject, distorted anatomy, extra limbs, "
+                        "watermark, logo artifacts, gibberish text"
+                    )
 
                 # Генерация через Imagen 3
                 if gen_method == "🎯 Imagen 3 (Google Gemini API)":
