@@ -13,6 +13,7 @@ import re
 import sqlite3
 import uuid
 import zipfile
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ ALLOWED_IMAGE_TYPES = {
 def ensure_media_schema(db_file: str | Path, app_dir: str | Path) -> None:
     root = Path(app_dir)
     (root / "media_library" / "assets").mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_file)) as conn:
+    with closing(sqlite3.connect(str(db_file))) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS media_assets (
@@ -99,7 +100,7 @@ def save_asset_bytes(
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     try:
-        with sqlite3.connect(str(db_file)) as conn:
+        with closing(sqlite3.connect(str(db_file))) as conn:
             conn.execute(
                 """
                 INSERT INTO media_assets
@@ -121,7 +122,7 @@ def save_asset_bytes(
 
 
 def list_media_assets(db_file: str | Path) -> list[dict[str, Any]]:
-    with sqlite3.connect(str(db_file)) as conn:
+    with closing(sqlite3.connect(str(db_file))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM media_assets ORDER BY created_at DESC, id DESC"
@@ -130,7 +131,7 @@ def list_media_assets(db_file: str | Path) -> list[dict[str, Any]]:
 
 
 def get_media_asset(db_file: str | Path, asset_id: str) -> dict[str, Any] | None:
-    with sqlite3.connect(str(db_file)) as conn:
+    with closing(sqlite3.connect(str(db_file))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute("SELECT * FROM media_assets WHERE id = ?", (asset_id,)).fetchone()
     return dict(row) if row else None
@@ -147,7 +148,7 @@ def read_media_asset(app_dir: str | Path, asset: dict[str, Any]) -> bytes:
 def asset_by_relative_path(db_file: str | Path, relative_path: str) -> dict[str, Any] | None:
     if not relative_path or relative_path.startswith(("http://", "https://")):
         return None
-    with sqlite3.connect(str(db_file)) as conn:
+    with closing(sqlite3.connect(str(db_file))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM media_assets WHERE relative_path = ?",
