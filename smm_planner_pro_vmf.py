@@ -6,10 +6,13 @@ import calendar as calendar_module
 import urllib.parse
 import streamlit as st
 
+from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip)
+
 # ==========================================
 # 1. DATABASE MANAGEMENT (Единая база SQLite)
 # ==========================================
-DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smm_planner.db")
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(APP_DIR, "smm_planner.db")
 STATUS_OPTIONS = ["💡 Идея", "✍️ В работе", "✅ Готов к публикации", "🚀 Опубликован"]
 
 def init_db():
@@ -71,6 +74,7 @@ def init_db():
     conn.close()
 
 init_db()
+ensure_media_schema(DB_FILE, APP_DIR)
 
 def get_all_posts():
     conn = sqlite3.connect(DB_FILE)
@@ -164,7 +168,8 @@ menu = st.sidebar.radio(
     [
         "📅 Календарь и Сетка", 
         "✍ PRO Редактор и AI-Генератор", 
-        "📦 Архив и База Сохраненных Постов", 
+        "📦 Архив и База Сохраненных Постов",
+        "🗂 Медиатека и Video Engine",
         "⚙️ Настройки и Инструкция"
     ]
 )
@@ -237,10 +242,14 @@ if menu == "📅 Календарь и Сетка":
                         if row['hashtags']:
                             st.markdown(f"*Хэштеги:* {row['hashtags']}")
                         if row['media_url']:
+                            local_asset = asset_by_relative_path(DB_FILE, str(row['media_url']))
                             try:
-                                st.image(row['media_url'], caption="Медиафайл / Обложка", use_container_width=True)
+                                if local_asset:
+                                    st.image(read_media_asset(APP_DIR, local_asset), caption="Медиафайл / Обложка", use_container_width=True)
+                                else:
+                                    st.image(row['media_url'], caption="Медиафайл / Обложка", use_container_width=True)
                             except Exception:
-                                st.warning("Не удалось загрузить изображение по указанной ссылке.")
+                                st.warning("Не удалось загрузить медиафайл. Проверьте ссылку или восстановите файл медиатеки.")
 
                     with c_col2:
                         st.markdown(f"**Статус:** {row['status']}")
@@ -281,7 +290,10 @@ if menu == "📅 Календарь и Сетка":
                         )
                         edit_content_saved = st.text_area("Текст публикации", value=str(row['content'] or ""), height=220, key=f"edit_content_{row['id']}")
                         edit_tags_saved = st.text_input("Хэштеги", value=str(row['hashtags'] or ""), key=f"edit_tags_{row['id']}")
-                        edit_media_saved = st.text_input("Ссылка на медиа", value=str(row['media_url'] or ""), key=f"edit_media_{row['id']}")
+                        edit_media_saved = st.text_input("Ссылка на медиа (или путь)", value=str(row['media_url'] or ""), key=f"edit_media_{row['id']}")
+                        edit_assets = list_media_assets(DB_FILE)
+                        edit_asset_labels = ["— Оставить ссылку вручную —"] + [f"{a['id']} | {a['original_name']}" for a in edit_assets]
+                        edit_asset_choice = st.selectbox("Прикрепить файл из медиатеки", edit_asset_labels, key=f"edit_asset_{row['id']}")
                         edit_author_saved = st.text_input("Автор", value=str(row['author'] or ""), key=f"edit_author_{row['id']}")
                         save_edit = st.form_submit_button("💾 Сохранить изменения", type="primary")
                         if save_edit:
@@ -291,7 +303,9 @@ if menu == "📅 Календарь и Сетка":
                                 update_post(
                                     row['id'], edit_title_saved.strip(), edit_channel_saved,
                                     edit_rubric_saved.strip(), edit_date_saved, edit_status_saved,
-                                    edit_content_saved, edit_tags_saved, edit_media_saved, edit_author_saved
+                                    edit_content_saved, edit_tags_saved,
+                                    (get_media_asset(DB_FILE, edit_asset_choice.split(" | ", 1)[0]) or {}).get("relative_path", edit_media_saved) if edit_asset_choice != "— Оставить ссылку вручную —" else edit_media_saved,
+                                    edit_author_saved
                                 )
                                 st.success("Изменения сохранены.")
                                 st.rerun()
@@ -404,11 +418,19 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 "👉 Переходите на наш сайт и получите скидку на первый заказ!", height=200, key="edit_content")
             
             edit_tags = st.text_input("Хэштеги:", "#зож #правильноепитание #продуктивность #здоровье", key="edit_tags")
-            edit_media = st.text_input("Ссылка на медиа/фото:", "https://images.unsplash.com/photo-1498837167922-ddd27525d352", key="edit_media")
+            edit_media = st.text_input("Ссылка на медиа/фото:", "", key="edit_media")
+            editor_assets = list_media_assets(DB_FILE)
+            editor_asset_labels = ["— Использовать ссылку выше —"] + [f"{a['id']} | {a['original_name']}" for a in editor_assets]
+            editor_asset_choice = st.selectbox("Или выбрать изображение из медиатеки", editor_asset_labels, key="editor_asset_choice")
             edit_author_name = st.text_input("Автор:", "SMM Менеджер", key="edit_author_name")
             
             if st.button("💾 Сохранить пост в Базу Данных", type="primary", key="save_manual_post"):
-                save_new_post(edit_title, edit_channel, edit_rubric, edit_date, edit_status, edit_content, edit_tags, edit_media, edit_author_name)
+                selected_media_path = edit_media
+                if editor_asset_choice != "— Использовать ссылку выше —":
+                    selected_asset = get_media_asset(DB_FILE, editor_asset_choice.split(" | ", 1)[0])
+                    if selected_asset:
+                        selected_media_path = selected_asset["relative_path"]
+                save_new_post(edit_title, edit_channel, edit_rubric, edit_date, edit_status, edit_content, edit_tags, selected_media_path, edit_author_name)
                 st.balloons()
                 st.success("🎉 Пост успешно сохранен!")
 
@@ -420,7 +442,11 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 st.text(edit_content)
                 if edit_tags:
                     st.caption(edit_tags)
-            if edit_media:
+            preview_asset_id = editor_asset_choice.split(" | ", 1)[0] if editor_asset_choice != "— Использовать ссылку выше —" else ""
+            preview_asset = get_media_asset(DB_FILE, preview_asset_id) if preview_asset_id else None
+            if preview_asset:
+                st.image(read_media_asset(APP_DIR, preview_asset), caption="Изображение из медиатеки", use_container_width=True)
+            elif edit_media:
                 try:
                     st.image(edit_media, caption="Предпросмотр прикреплённого изображения", use_container_width=True)
                 except Exception:
