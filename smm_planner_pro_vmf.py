@@ -421,7 +421,10 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             edit_media = st.text_input("Ссылка на медиа/фото:", "", key="edit_media")
             editor_assets = list_media_assets(DB_FILE)
             editor_asset_labels = ["— Использовать ссылку выше —"] + [f"{a['id']} | {a['original_name']}" for a in editor_assets]
-            editor_asset_choice = st.selectbox("Или выбрать изображение из медиатеки", editor_asset_labels, key="editor_asset_choice")
+            last_asset_id = st.session_state.get("last_generated_asset_id", "")
+            preferred_asset_label = next((label for label in editor_asset_labels if label.startswith(last_asset_id + " | ")), None)
+            editor_asset_default = editor_asset_labels.index(preferred_asset_label) if preferred_asset_label else 0
+            editor_asset_choice = st.selectbox("Или выбрать изображение из медиатеки", editor_asset_labels, index=editor_asset_default, key="editor_asset_choice")
             edit_author_name = st.text_input("Автор:", "SMM Менеджер", key="edit_author_name")
             
             if st.button("💾 Сохранить пост в Базу Данных", type="primary", key="save_manual_post"):
@@ -634,12 +637,12 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 )
                 openai_size = st.selectbox(
                     "Размер изображения",
-                    ["1024x1024", "1536x1024", "1024x1536", "3840x2160", "2160x3840"],
+                    ["1024x1024", "1536x1024", "1024x1536"],
                     key="openai_image_size"
                 )
                 openai_quality = st.selectbox(
                     "Качество",
-                    ["low", "medium", "high", "xhigh", "max"],
+                    ["low", "medium", "high"],
                     index=1,
                     key="openai_image_quality"
                 )
@@ -724,6 +727,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                     )
                                 saved_asset = save_asset_bytes(DB_FILE, APP_DIR, image_bytes, original_name=image_filename, mime_type="image/png", source="OpenAI GPT Image", prompt=img_prompt)
                                 st.session_state["generated_asset_id"] = saved_asset["id"]
+                                st.session_state["last_generated_asset_id"] = saved_asset["id"]
                                 st.session_state["generated_img_bytes"] = image_bytes
                                 st.session_state["generated_img_url"] = None
                                 st.session_state["generated_img_filename"] = image_filename
@@ -747,6 +751,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                     imagen_bytes = result.images[0]._image_bytes
                                     saved_asset = save_asset_bytes(DB_FILE, APP_DIR, imagen_bytes, original_name="imagen3_generated.png", mime_type="image/png", source="Imagen 3", prompt=img_prompt)
                                     st.session_state["generated_asset_id"] = saved_asset["id"]
+                                    st.session_state["last_generated_asset_id"] = saved_asset["id"]
                                     st.session_state["generated_img_bytes"] = imagen_bytes
                                     st.session_state["generated_img_url"] = None
                                     st.session_state["generated_img_filename"] = "imagen3_generated.png"
