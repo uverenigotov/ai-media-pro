@@ -4,6 +4,7 @@ import pandas as pd
 import datetime
 import calendar as calendar_module
 import urllib.parse
+import urllib.request
 import streamlit as st
 
 from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip)
@@ -605,9 +606,9 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             gen_method = st.radio(
                 "Движок генерации:",
                 [
-                    "OpenAI GPT Image API",
+                    "Pollinations (основной, внешний сервис)",
                     "Imagen 3 (Google Gemini API)",
-                    "Pollinations (внешний сервис)"
+                    "OpenAI GPT Image API"
                 ],
                 key="image_engine_choice"
             )
@@ -667,13 +668,14 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     value=False,
                     key=f"approve_gemini_image_cost_{approval_nonce}"
                 )
-            else:
-                st.warning(
-                    "Pollinations — сторонний внешний сервис. Его доступность, "
-                    "условия и возможная тарификация не контролируются AI MEDIA PRO."
+            elif gen_method == "Pollinations (основной, внешний сервис)":
+                st.caption(
+                    "Основной маршрут без Gemini API-ключа. Промпт отправляется "
+                    "во внешний сервис Pollinations; доступность и возможные ограничения "
+                    "определяются самим сервисом."
                 )
                 approve_pollinations_call = st.checkbox(
-                    "Я разрешаю отправить промпт во внешний сервис Pollinations.",
+                    "Я разрешаю отправить промпт во внешний сервис Pollinations и получить изображение.",
                     value=False,
                     key=f"approve_pollinations_image_{approval_nonce}"
                 )
@@ -761,20 +763,63 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                     st.error("Imagen 3 не вернул файл изображения.")
                             except Exception as e:
                                 st.error(f"Ошибка Imagen 3: {e}")
-                    else:
+                    elif gen_method == "Pollinations (основной, внешний сервис)":
                         if not approve_pollinations_call:
                             st.warning("Запрос не отправлен: требуется разрешение на передачу промпта внешнему сервису.")
                         else:
                             encoded = urllib.parse.quote(full_prompt)
                             encoded_neg = urllib.parse.quote(neg_prompt)
-                            st.session_state["generated_img_url"] = (
+                            pollinations_url = (
                                 f"https://image.pollinations.ai/prompt/{encoded}"
                                 f"?width=1024&height=1024&nologo=true&negative={encoded_neg}"
                             )
-                            st.session_state["generated_img_bytes"] = None
-                            st.session_state["generated_img_filename"] = None
-                            st.session_state["generated_img_provider"] = "Pollinations"
-                            st.info("Ссылка сформирована. Изображение будет загружено внешним сервисом при отображении.")
+                            try:
+                                request = urllib.request.Request(
+                                    pollinations_url,
+                                    headers={"User-Agent": "AI-MEDIA-PRO/1.0"}
+                                )
+                                with st.spinner("Pollinations создаёт изображение и передаёт его в медиатеку..."):
+                                    with urllib.request.urlopen(request, timeout=120) as response:
+                                        image_bytes = response.read()
+                                        content_type = response.headers.get_content_type()
+
+                                if not image_bytes:
+                                    raise RuntimeError("Pollinations вернула пустой файл.")
+                                if content_type not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+                                    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+                                        content_type = "image/png"
+                                    elif image_bytes.startswith(b"\xff\xd8\xff"):
+                                        content_type = "image/jpeg"
+                                    elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+                                        content_type = "image/webp"
+                                    else:
+                                        raise RuntimeError(
+                                            f"Сервис вернул не изображение (Content-Type: {content_type})."
+                                        )
+
+                                extension = {
+                                    "image/png": "png",
+                                    "image/jpeg": "jpg",
+                                    "image/webp": "webp",
+                                    "image/gif": "gif",
+                                }[content_type]
+                                image_filename = f"pollinations_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.{extension}"
+                                saved_asset = save_asset_bytes(
+                                    DB_FILE, APP_DIR, image_bytes,
+                                    original_name=image_filename,
+                                    mime_type=content_type,
+                                    source="Pollinations",
+                                    prompt=img_prompt
+                                )
+                                st.session_state["generated_asset_id"] = saved_asset["id"]
+                                st.session_state["last_generated_asset_id"] = saved_asset["id"]
+                                st.session_state["generated_img_bytes"] = image_bytes
+                                st.session_state["generated_img_url"] = None
+                                st.session_state["generated_img_filename"] = image_filename
+                                st.session_state["generated_img_provider"] = "Pollinations"
+                                st.success("Изображение получено и автоматически сохранено в медиатеку AI MEDIA PRO.")
+                            except Exception as e:
+                                st.error(f"Ошибка Pollinations: {e}")
                 # Все разрешения одноразовые: следующее нажатие запросит подтверждение заново.
                 st.session_state["image_generation_attempt"] = approval_nonce + 1
 
