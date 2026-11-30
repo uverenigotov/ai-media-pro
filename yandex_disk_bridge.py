@@ -101,8 +101,8 @@ def get_image_from_yandex_disk(
 
     # Verify the actual file signature instead of trusting only the response header.
     signatures = {
-        "image/png": image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
-        "image/jpeg": image_bytes.startswith(b"\\xff\\xd8\\xff"),
+        "image/png": image_bytes.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10))),
+        "image/jpeg": image_bytes.startswith(bytes((255, 216, 255))),
         "image/webp": image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP",
         "image/gif": image_bytes.startswith((b"GIF87a", b"GIF89a")),
     }
