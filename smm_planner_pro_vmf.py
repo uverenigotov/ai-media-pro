@@ -8,6 +8,7 @@ import urllib.request
 import streamlit as st
 
 from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip)
+from yandex_disk_bridge import import_yandex_disk_image
 
 # ==========================================
 # 1. DATABASE MANAGEMENT (Единая база SQLite)
@@ -889,6 +890,58 @@ elif menu == "📦 Архив и База Сохраненных Постов":
 elif menu == "🗂 Медиатека и Video Engine":
     st.subheader("🗂 Единая медиатека AI MEDIA PRO")
     st.caption("Изображения генератора и загруженные файлы доступны редактору публикаций.")
+
+    # Импорт из Yandex Disk выполняется через общий защищённый bridge.
+    with st.expander("☁️ Импорт с Яндекс Диска", expanded=True):
+        st.caption(
+            "Получение одного файла по имени через защищённый мост. "
+            "Список файлов и папок появится после отдельной проверки операции list."
+        )
+        yandex_filename = st.text_input(
+            "Имя изображения в папке «Скрины»",
+            value="верх.png",
+            key="yandex_disk_import_filename",
+        )
+        try:
+            yandex_api_key = str(st.secrets.get("YANDEX_DISK_BRIDGE_API_KEY", "")).strip()
+            yandex_bridge_url = str(
+                st.secrets.get(
+                    "YANDEX_DISK_BRIDGE_URL",
+                    "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg",
+                )
+            ).strip()
+        except Exception:
+            yandex_api_key = ""
+            yandex_bridge_url = "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg"
+
+        if not yandex_api_key:
+            st.warning(
+                "Для подключения добавьте YANDEX_DISK_BRIDGE_API_KEY в Streamlit Secrets. "
+                "Не вставляйте ключ в исходный код или GitHub."
+            )
+        if st.button("📥 Импортировать с Яндекс Диска", key="import_yandex_disk_image"):
+            if not yandex_filename.strip():
+                st.warning("Укажите имя файла.")
+            elif not yandex_api_key:
+                st.error("Не настроен секрет YANDEX_DISK_BRIDGE_API_KEY.")
+            else:
+                try:
+                    with st.spinner(f"Получаем «{yandex_filename.strip()}» с Яндекс Диска..."):
+                        imported_asset = import_yandex_disk_image(
+                            DB_FILE,
+                            APP_DIR,
+                            yandex_filename.strip(),
+                            api_key=yandex_api_key,
+                            bridge_url=yandex_bridge_url,
+                        )
+                    st.session_state["last_yandex_import_id"] = imported_asset["id"]
+                    st.success(
+                        f"Файл «{imported_asset['original_name']}» добавлен в медиатеку "
+                        f"({imported_asset['size_bytes'] // 1024} КБ)."
+                    )
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Не удалось импортировать файл: {exc}")
 
     with st.expander("⬆️ Добавить изображения в медиатеку", expanded=True):
         uploads = st.file_uploader(
