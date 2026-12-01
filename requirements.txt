@@ -3,4 +3,3 @@ pandas
 openpyxl
 google-generativeai
 openai
-google-genai
