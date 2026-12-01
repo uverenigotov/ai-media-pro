@@ -745,13 +745,24 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                             st.warning("Запрос не отправлен: требуется подтверждение.")
                         else:
                             try:
-                                import google.generativeai as genai
-                                genai.configure(api_key=gemini_key)
+                                # Keep the legacy google.generativeai SDK untouched for text generation.
+                                # Imagen image generation uses the current google-genai SDK.
+                                from google import genai as google_genai
+                                from google.genai import types as google_genai_types
+
+                                client = google_genai.Client(api_key=gemini_key)
                                 with st.spinner("Генерация изображения через Imagen 3..."):
-                                    imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
-                                    result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
-                                if result and result.images:
-                                    imagen_bytes = result.images[0]._image_bytes
+                                    result = client.models.generate_images(
+                                        model="imagen-3.0-generate-002",
+                                        prompt=full_prompt,
+                                        config=google_genai_types.GenerateImagesConfig(
+                                            number_of_images=1
+                                        ),
+                                    )
+                                if result and result.generated_images:
+                                    imagen_bytes = result.generated_images[0].image.image_bytes
+                                    if not imagen_bytes:
+                                        raise RuntimeError("Google Gen AI вернул пустой файл изображения.")
                                     saved_asset = save_asset_bytes(DB_FILE, APP_DIR, imagen_bytes, original_name="imagen3_generated.png", mime_type="image/png", source="Imagen 3", prompt=img_prompt)
                                     st.session_state["generated_asset_id"] = saved_asset["id"]
                                     st.session_state["last_generated_asset_id"] = saved_asset["id"]
