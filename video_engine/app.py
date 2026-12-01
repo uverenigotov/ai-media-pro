@@ -43,26 +43,39 @@ section[data-testid="stSidebar"] {background:#101827;}
   -webkit-text-fill-color:#ffffff !important; caret-color:#ffffff !important;
   border-color:#668bb8 !important;
 }
-/* Отдельно фиксируем многострочное поле «Описание»: Streamlit/BaseWeb может
-   применять к нему собственные стили поверх общих правил textarea. */
+/* Поле «Описание»: тёмный текст на светлом фоне для гарантированной читаемости. */
+.stApp [data-testid="stTextArea"] div[data-baseweb="textarea"],
+.stApp [data-baseweb="textarea"] {
+  background:#f3f6fb !important;
+  border:1px solid #8bb5e5 !important;
+}
 .stApp [data-testid="stTextArea"] textarea,
 .stApp [data-baseweb="textarea"] textarea,
 .stApp textarea {
-  background-color:#192a43 !important;
-  color:#ffffff !important;
-  -webkit-text-fill-color:#ffffff !important;
-  caret-color:#ffffff !important;
+  background:#f3f6fb !important;
+  color:#17243a !important;
+  -webkit-text-fill-color:#17243a !important;
+  caret-color:#17243a !important;
   opacity:1 !important;
-  border:1px solid #8bb5e5 !important;
   font-size:16px !important;
+  visibility:visible !important;
+}
+.stApp [data-testid="stTextArea"] textarea::placeholder,
+.stApp [data-baseweb="textarea"] textarea::placeholder,
+.stApp textarea::placeholder {
+  color:#52647c !important;
+  -webkit-text-fill-color:#52647c !important;
+  opacity:1 !important;
 }
 .stApp [data-testid="stTextArea"] textarea:focus,
 .stApp [data-baseweb="textarea"] textarea:focus {
-  border:2px solid #b7d8ff !important;
+  background:#ffffff !important;
+  color:#17243a !important;
+  -webkit-text-fill-color:#17243a !important;
+  border-color:#3979bd !important;
   outline:none !important;
-  box-shadow:0 0 0 2px rgba(125,190,255,.22) !important;
+  box-shadow:0 0 0 2px rgba(57,121,189,.2) !important;
 }
-.stApp input::placeholder, .stApp textarea::placeholder {color:#c1cee0 !important;opacity:1 !important;}
 .stApp [data-testid="stFileUploader"] section {background:#172840 !important;border:1px dashed #7da7d5 !important;}
 .stApp [data-testid="stFileUploader"] small, .stApp [data-testid="stFileUploader"] span {color:#e5edfb !important;}
 .stApp [data-testid="stCaption"] {color:#c5d3e8 !important;}
