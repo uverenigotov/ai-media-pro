@@ -29,14 +29,25 @@ jobs:
           import subprocess
           import tempfile
           from pathlib import Path
-          from PIL import Image
-          from app import VideoRenderer
+          from PIL import Image, ImageChops
+          from app import VideoRenderer, cover_image
           import imageio_ffmpeg
 
           with tempfile.TemporaryDirectory() as tmp:
               root = Path(tmp)
               image = root / "frame.jpg"
               Image.new("RGB", (320, 240), (35, 90, 150)).save(image)
+              # Two-frame animated GIF: verify that different timestamps produce different frames.
+              animated = root / "animated.gif"
+              Image.new("RGB", (160, 120), (220, 30, 30)).save(
+                  animated, save_all=True,
+                  append_images=[Image.new("RGB", (160, 120), (20, 210, 70))],
+                  duration=[100, 100], loop=0, optimize=False,
+              )
+              gif_a = cover_image(str(animated), (160, 120), frame_time=0.05)
+              gif_b = cover_image(str(animated), (160, 120), frame_time=0.15)
+              if ImageChops.difference(gif_a, gif_b).getbbox() is None:
+                  raise AssertionError("Animated GIF frame selection did not change over time")
               ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
               wav = root / "tone.wav"
               made = subprocess.run(
@@ -49,7 +60,7 @@ jobs:
                   raise RuntimeError(made.stderr.decode(errors="replace"))
               output = root / "smoke.mp4"
               cfg = {
-                  "images": [str(image)], "logo": "", "music": str(wav),
+                  "images": [str(animated), str(image)], "logo": "", "music": str(wav),
                   "title": "AI MEDIA PRO", "subtitle": "Smoke test", "tag": "MP4 + AUDIO",
                   "duration": 2, "size": (360, 640), "fps": 10,
                   "output": str(output), "transition": 0.3, "crf": 27,
