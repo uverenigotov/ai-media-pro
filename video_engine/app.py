@@ -427,8 +427,9 @@ def main():
         try:
             status.info("Подготовка кадров и запуск FFmpeg…")
             def update(value):
-                progress.progress(min(100,max(0,int(value))))
-                status.info(f"Сборка MP4… {value}%")
+                percent = min(100, max(0, int(value)))
+                progress.progress(percent, text=f"Сборка MP4… {percent}%")
+                status.info(f"Сборка MP4… {percent}%")
             result = VideoRenderer(cfg,update).render()
             status.success("Готово: MP4 создан и проверен декодированием FFmpeg.")
             st.video(str(result))
