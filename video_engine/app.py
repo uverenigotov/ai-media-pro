@@ -101,19 +101,33 @@ div.stButton > button:hover, div.stDownloadButton > button:hover {border-color:#
 """, unsafe_allow_html=True)
 
 def get_font(size: int, bold: bool = False):
+    # Ищем шрифт с полноценной кириллицей в Windows и Linux/Streamlit Cloud.
+    filename = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     candidates = []
     if os.name == "nt":
-        candidates += [r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
-                       r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf"]
-    candidates += ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else
-                   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+        candidates += [
+            r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf",
+        ]
+    candidates += [
+        f"/usr/share/fonts/truetype/dejavu/{filename}",
+        f"/usr/share/fonts/dejavu/{filename}",
+        f"/usr/share/fonts/truetype/liberation2/{'LiberationSans-Bold.ttf' if bold else 'LiberationSans-Regular.ttf'}",
+        str(Path(ImageFont.__file__).resolve().parent / "fonts" / filename),
+    ]
     for path in candidates:
         if os.path.isfile(path):
             try:
                 return ImageFont.truetype(path, max(10, int(size)))
             except Exception:
                 pass
-    return ImageFont.load_default()
+    # Последняя попытка: Pillow может найти DejaVuSans по имени в окружении.
+    try:
+        return ImageFont.truetype(filename, max(10, int(size)))
+    except Exception as exc:
+        raise RuntimeError(
+            "Не найден шрифт с поддержкой кириллицы. Добавьте DejaVu Sans в окружение."
+        ) from exc
 
 def wrap_text(draw, text, font, max_width):
     result = []
@@ -201,7 +215,8 @@ class VideoRenderer:
             except Exception:
                 pass
         maxw = int(w*.84)
-        title_size, sub_size, tag_size = int(w*.073), int(w*.034), int(w*.024)
+        # Крупная типографика, чтобы текст читался на мобильном экране.
+        title_size, sub_size, tag_size = int(w*.09), int(w*.052), int(w*.034)
         title, sub, tag = str(c["title"]).strip(), str(c["subtitle"]).strip(), str(c["tag"]).strip()
         tf = get_font(title_size, True)
         while title_size > 18 and max((d.textbbox((0,0),s,font=tf)[2] for s in wrap_text(d,title,tf,maxw)), default=0) > maxw:
