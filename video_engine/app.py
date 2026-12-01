@@ -79,18 +79,25 @@ section[data-testid="stSidebar"] {background:#101827;}
 .stApp [data-testid="stFileUploader"] section {background:#172840 !important;border:1px dashed #7da7d5 !important;}
 .stApp [data-testid="stFileUploader"] small, .stApp [data-testid="stFileUploader"] span {color:#e5edfb !important;}
 /* Информационный блок st.info под заголовком: светлый фон и тёмно-синий текст. */
-.stApp [data-testid="stAlert"] {
-  background:#edf4ff !important;
-  border:1px solid #9bbce3 !important;
+/* Единый контраст для всех информационных сообщений Streamlit: info, success, warning, error. */
+.stApp div[data-testid="stAlert"] {
+  background:#eaf2ff !important;
+  border:1px solid #8fb4e2 !important;
+  color:#17365d !important;
 }
-.stApp [data-testid="stAlert"] *,
-.stApp [data-testid="stAlertContent"],
-.stApp [data-testid="stAlertContent"] p,
-.stApp [data-testid="stAlertContent"] span,
-.stApp [data-testid="stAlertContent"] div {
+.stApp div[data-testid="stAlert"] *,
+.stApp div[data-testid="stAlert"] p,
+.stApp div[data-testid="stAlert"] span,
+.stApp div[data-testid="stAlert"] div,
+.stApp div[data-testid="stAlert"] [data-testid="stMarkdownContainer"],
+.stApp div[data-testid="stAlert"] [data-testid="stMarkdownContainer"] p {
   color:#17365d !important;
   -webkit-text-fill-color:#17365d !important;
   opacity:1 !important;
+}
+.stApp div[data-testid="stAlert"] svg {
+  color:#245b91 !important;
+  fill:#245b91 !important;
 }
 .stApp [data-testid="stCaption"] {color:#c5d3e8 !important;}
 .stApp [data-testid="stMarkdown"] code {color:#fff !important;background:#263a58 !important;}
