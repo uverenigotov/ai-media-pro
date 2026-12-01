@@ -234,7 +234,7 @@ class VideoRenderer:
 
 def save_upload(upload, folder, prefix):
     suffix = Path(upload.name).suffix.lower()
-    target = Path(folder) / f"{prefix}_{int(time.time()*1000)}{suffix}"
+    target = Path(folder) / f"{prefix}_{time.time_ns()}{suffix}"
     target.write_bytes(upload.getbuffer())
     return str(target)
 
