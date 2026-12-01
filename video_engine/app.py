@@ -141,7 +141,7 @@ class VideoRenderer:
         title_size, sub_size, tag_size = int(w*.073), int(w*.034), int(w*.024)
         title, sub, tag = str(c["title"]).strip(), str(c["subtitle"]).strip(), str(c["tag"]).strip()
         tf = get_font(title_size, True)
-        while title_size > 18 and max((d.textbbox((0,0,s), font=tf)[2] for s in wrap_text(d,title,tf,maxw)), default=0) > maxw:
+        while title_size > 18 and max((d.textbbox((0,0),s,font=tf)[2] for s in wrap_text(d,title,tf,maxw)), default=0) > maxw:
             title_size -= 2
             tf = get_font(title_size, True)
         sf, bf = get_font(sub_size), get_font(tag_size, True)
@@ -169,7 +169,7 @@ class VideoRenderer:
             tag_lines = wrap_text(d,tag,bf,int(w*.76))
             yy, line_h = int(h*.82), int(bf.size*1.35)
             box_h = line_h*len(tag_lines)+int(h*.025)
-            widths = [d.textbbox((0,0,s),font=bf)[2] for s in tag_lines]
+            widths = [d.textbbox((0,0),s,font=bf)[2] for s in tag_lines]
             box_w = min(int(w*.84),max(widths,default=0)+int(w*.07))
             x0 = (w-box_w)//2
             d.rounded_rectangle((x0,yy,x0+box_w,yy+box_h),radius=max(8,int(w*.018)),
