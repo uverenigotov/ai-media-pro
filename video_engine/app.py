@@ -162,9 +162,31 @@ def wrap_text(draw, text, font, max_width):
             result.append(line)
     return result
 
-def cover_image(path, size, zoom=1.0, panx=0.0, pany=0.0):
+def cover_image(path, size, zoom=1.0, panx=0.0, pany=0.0, frame_time=0.0):
     with Image.open(path) as source:
-        im = ImageOps.exif_transpose(source).convert("RGB")
+        if source.format == "GIF" and getattr(source, "n_frames", 1) > 1:
+            # Воспроизводим нужный кадр GIF по времени; длительность кадров берём из метаданных.
+            frame_durations = []
+            for frame_no in range(source.n_frames):
+                source.seek(frame_no)
+                frame_durations.append(max(20, int(source.info.get("duration", 100) or 100)))
+            total_ms = sum(frame_durations)
+            target_ms = int(max(0.0, frame_time) * 1000) % max(1, total_ms)
+            elapsed = 0
+            selected = 0
+            for frame_no, frame_ms in enumerate(frame_durations):
+                if target_ms < elapsed + frame_ms:
+                    selected = frame_no
+                    break
+                elapsed += frame_ms
+            source.seek(selected)
+            rgba = source.convert("RGBA")
+            # Прозрачные области GIF компонуем на фирменный тёмный фон.
+            background = Image.new("RGBA", rgba.size, (7, 13, 29, 255))
+            background.alpha_composite(rgba)
+            im = background.convert("RGB")
+        else:
+            im = ImageOps.exif_transpose(source).convert("RGB")
     w, h = size
     scale = max(w / im.width, h / im.height) * zoom
     nw, nh = max(w, int(im.width * scale)), max(h, int(im.height * scale))
@@ -192,12 +214,15 @@ class VideoRenderer:
             local = (t - idx * seg) / seg
             try:
                 a = cover_image(images[idx], (w, h), 1.0 + .07 * local,
-                                math.sin(t * .35 + idx), math.cos(t * .27 + idx))
+                                math.sin(t * .35 + idx), math.cos(t * .27 + idx),
+                                frame_time=local * seg)
                 base = a
                 if trans > 0 and idx < n - 1 and local > 1 - trans / seg:
                     alpha = min(1, max(0, (local - (1 - trans / seg)) / (trans / seg)))
+                    transition_elapsed = max(0.0, (local - (1 - trans / seg)) * seg)
                     b = cover_image(images[idx + 1], (w, h), 1.0 + .07 * alpha,
-                                    math.sin(t * .35 + idx + 1), math.cos(t * .27 + idx + 1))
+                                    math.sin(t * .35 + idx + 1), math.cos(t * .27 + idx + 1),
+                                    frame_time=transition_elapsed)
                     base = Image.blend(a, b, alpha)
                 base = Image.blend(base, Image.new("RGB", (w, h), (0, 0, 0)), .34)
             except Exception as exc:
@@ -327,13 +352,13 @@ def main():
     st.title("🎬 AI MEDIA PRO")
     st.subheader(f"VIDEO ENGINE LITE {APP_VERSION}")
     st.caption("Локальный motion design в браузере · без платных AI-генераций")
-    st.info("Это монтаж ваших изображений, текста, логотипа и музыки. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
+    st.info("Монтаж фотографий и анимированных GIF, текста, логотипа и музыки. GIF сохраняют движение в итоговом MP4. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
     if "workdir" not in st.session_state:
         st.session_state.workdir = tempfile.mkdtemp(prefix="aimediapro_video_")
     workdir = st.session_state.workdir
 
     st.header("1. Материалы")
-    uploads = st.file_uploader("Добавить изображения (PNG, JPG, WEBP, BMP, TIFF)", type=["png","jpg","jpeg","webp","bmp","tif","tiff"], accept_multiple_files=True, key="images_upload")
+    uploads = st.file_uploader("Добавить изображения и анимированные GIF", type=["png","jpg","jpeg","webp","bmp","tif","tiff","gif"], accept_multiple_files=True, key="images_upload")
     if "image_paths" not in st.session_state:
         st.session_state.image_paths = []
     if "loaded_image_signatures" not in st.session_state:
@@ -351,7 +376,7 @@ def main():
                     st.warning(f"{item.name}: файл пропущен — {exc}")
     paths = st.session_state.image_paths
     if paths:
-        st.write(f"Изображений в проекте: **{len(paths)}**")
+        st.write(f"Материалов в проекте (фото и GIF): **{len(paths)}**")
         for idx, path in enumerate(paths):
             cols = st.columns([6,1,1,1])
             cols[0].write(f"{idx+1}. {Path(path).name}")
@@ -368,7 +393,7 @@ def main():
             st.session_state.image_paths = []
             st.rerun()
     else:
-        st.caption("Пока нет изображений — можно собрать текстовую заставку на тёмном фоне.")
+        st.caption("Пока нет материалов — можно загрузить фотографии и GIF. Анимация GIF будет воспроизводиться в готовом MP4.")
 
     c1,c2 = st.columns(2)
     with c1:
