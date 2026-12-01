@@ -604,79 +604,26 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 key="composition_type"
             )
 
+            st.info(
+                "OpenAI Images и платный Imagen API отключены. Gemini и Leonardo открываются "
+                "в браузере: генерация выполняется в вашем аккаунте по доступным бесплатным лимитам. "
+                "AI MEDIA PRO не использует их API и не списывает кредиты автоматически."
+            )
             gen_method = st.radio(
                 "Движок генерации:",
                 [
-                    "Pollinations (основной, внешний сервис)",
-                    "Imagen 3 (Google Gemini API)",
-                    "OpenAI GPT Image API"
+                    "Gemini (бесплатный веб-интерфейс)",
+                    "Leonardo.Ai (ежедневные бесплатные кредиты)",
+                    "Pollinations (внешний сервис)"
                 ],
                 key="image_engine_choice"
             )
 
             approval_nonce = int(st.session_state.get("image_generation_attempt", 0))
-            openai_key = ""
-            gemini_key = ""
-            if gen_method == "OpenAI GPT Image API":
-                try:
-                    openai_key = str(st.secrets.get("OPENAI_API_KEY", "")).strip()
-                except Exception:
-                    openai_key = ""
-                if not openai_key:
-                    openai_key = st.text_input(
-                        "🔑 OpenAI API key (не сохраняется в проекте):",
-                        type="password",
-                        key="openai_image_key"
-                    ).strip()
-                st.caption(
-                    "OpenAI API оплачивается отдельно от подписки ChatGPT. "
-                    "Проверьте актуальные тарифы до запуска."
-                )
-                openai_model = st.selectbox(
-                    "Модель GPT Image",
-                    ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"],
-                    key="openai_image_model"
-                )
-                openai_size = st.selectbox(
-                    "Размер изображения",
-                    ["1024x1024", "1536x1024", "1024x1536"],
-                    key="openai_image_size"
-                )
-                openai_quality = st.selectbox(
-                    "Качество",
-                    ["low", "medium", "high"],
-                    index=1,
-                    key="openai_image_quality"
-                )
-                approve_paid_call = st.checkbox(
-                    "Я понимаю, что запрос к OpenAI API может быть платным, проверил тарифы и разрешаю выполнить ОДНУ генерацию сейчас.",
-                    value=False,
-                    key=f"approve_openai_image_cost_{approval_nonce}"
-                )
-            elif gen_method == "Imagen 3 (Google Gemini API)":
-                try:
-                    gemini_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
-                except Exception:
-                    gemini_key = ""
-                if not gemini_key:
-                    gemini_key = st.text_input(
-                        "🔑 Gemini API key:",
-                        type="password",
-                        key="gemini_image_key"
-                    ).strip()
-                approve_gemini_call = st.checkbox(
-                    "Я проверил условия и возможную тарификацию Gemini API и разрешаю один запрос.",
-                    value=False,
-                    key=f"approve_gemini_image_cost_{approval_nonce}"
-                )
-            elif gen_method == "Pollinations (основной, внешний сервис)":
-                st.caption(
-                    "Основной маршрут без Gemini API-ключа. Промпт отправляется "
-                    "во внешний сервис Pollinations; доступность и возможные ограничения "
-                    "определяются самим сервисом."
-                )
+            approve_pollinations_call = False
+            if gen_method == "Pollinations (внешний сервис)":
                 approve_pollinations_call = st.checkbox(
-                    "Я разрешаю отправить промпт во внешний сервис Pollinations и получить изображение.",
+                    "Я разрешаю отправить промпт во внешний сервис Pollinations.",
                     value=False,
                     key=f"approve_pollinations_image_{approval_nonce}"
                 )
@@ -711,60 +658,19 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         "watermark, logo artifacts, gibberish text"
                     )
 
-                    if gen_method == "OpenAI GPT Image API":
-                        if not openai_key:
-                            st.error("Добавьте OPENAI_API_KEY в Streamlit Secrets или в поле выше.")
-                        elif not approve_paid_call:
-                            st.warning("Генерация не запущена: требуется отдельное подтверждение платного API-запроса.")
-                        else:
-                            try:
-                                from openai_image_engine import generate_image
-                                with st.spinner("OpenAI GPT Image создаёт изображение..."):
-                                    image_bytes, image_filename, _usage = generate_image(
-                                        api_key=openai_key,
-                                        prompt=full_prompt,
-                                        model=openai_model,
-                                        size=openai_size,
-                                        quality=openai_quality,
-                                        output_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "generated_media")
-                                    )
-                                saved_asset = save_asset_bytes(DB_FILE, APP_DIR, image_bytes, original_name=image_filename, mime_type="image/png", source="OpenAI GPT Image", prompt=img_prompt)
-                                st.session_state["generated_asset_id"] = saved_asset["id"]
-                                st.session_state["last_generated_asset_id"] = saved_asset["id"]
-                                st.session_state["generated_img_bytes"] = image_bytes
-                                st.session_state["generated_img_url"] = None
-                                st.session_state["generated_img_filename"] = image_filename
-                                st.session_state["generated_img_provider"] = "OpenAI GPT Image"
-                                st.success("Изображение получено и автоматически добавлено в медиатеку AI MEDIA PRO.")
-                            except Exception as e:
-                                st.error(f"Ошибка OpenAI Image API: {e}")
-                    elif gen_method == "Imagen 3 (Google Gemini API)":
-                        if not gemini_key:
-                            st.error("Добавьте GEMINI_API_KEY в Streamlit Secrets или в поле выше.")
-                        elif not approve_gemini_call:
-                            st.warning("Запрос не отправлен: требуется подтверждение.")
-                        else:
-                            try:
-                                import google.generativeai as genai
-                                genai.configure(api_key=gemini_key)
-                                with st.spinner("Генерация изображения через Imagen 3..."):
-                                    imagen = genai.ImageGenerationModel("imagen-3.0-generate-002")
-                                    result = imagen.generate_images(prompt=full_prompt, number_of_images=1)
-                                if result and result.images:
-                                    imagen_bytes = result.images[0]._image_bytes
-                                    saved_asset = save_asset_bytes(DB_FILE, APP_DIR, imagen_bytes, original_name="imagen3_generated.png", mime_type="image/png", source="Imagen 3", prompt=img_prompt)
-                                    st.session_state["generated_asset_id"] = saved_asset["id"]
-                                    st.session_state["last_generated_asset_id"] = saved_asset["id"]
-                                    st.session_state["generated_img_bytes"] = imagen_bytes
-                                    st.session_state["generated_img_url"] = None
-                                    st.session_state["generated_img_filename"] = "imagen3_generated.png"
-                                    st.session_state["generated_img_provider"] = "Imagen 3"
-                                    st.success("Изображение получено и автоматически добавлено в медиатеку AI MEDIA PRO.")
-                                else:
-                                    st.error("Imagen 3 не вернул файл изображения.")
-                            except Exception as e:
-                                st.error(f"Ошибка Imagen 3: {e}")
-                    elif gen_method == "Pollinations (основной, внешний сервис)":
+                    if gen_method in ("OpenAI GPT Image API", "Imagen 3 (Google Gemini API)"):
+                        # Hard stop: paid image-generation routes are disabled in this build.
+                        st.error("Платная генерация отключена. Запрос к OpenAI/Imagen не отправлялся.")
+                    elif gen_method in ("Gemini (бесплатный веб-интерфейс)", "Leonardo.Ai (ежедневные бесплатные кредиты)"):
+                        provider = "Gemini" if gen_method.startswith("Gemini") else "Leonardo.Ai"
+                        st.session_state["external_image_prompt"] = full_prompt
+                        st.session_state["external_image_provider"] = provider
+                        st.session_state["external_image_original_prompt"] = img_prompt.strip()
+                        st.success(
+                            f"Промпт подготовлен для {provider}. Откройте сервис, выполните генерацию "
+                            "в своём аккаунте и загрузите готовое изображение ниже."
+                        )
+                    elif gen_method == "Pollinations (внешний сервис)":
                         if not approve_pollinations_call:
                             st.warning("Запрос не отправлен: требуется разрешение на передачу промпта внешнему сервису.")
                         else:
@@ -825,7 +731,44 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                 st.session_state["image_generation_attempt"] = approval_nonce + 1
 
         with img_col2:
-            st.markdown("##### 👁 Сгенерированное изображение")
+            st.markdown("##### 👁 Результат генерации")
+            external_provider = st.session_state.get("external_image_provider")
+            external_prompt = st.session_state.get("external_image_prompt")
+            if external_provider and external_prompt:
+                external_url = "https://gemini.google.com/app" if external_provider == "Gemini" else "https://app.leonardo.ai/"
+                st.markdown(f"**Шаг 1.** [Открыть {external_provider}]({external_url})")
+                st.caption("Шаг 2. Скопируйте подготовленный промпт и вставьте его в поле запроса сервиса.")
+                st.code(external_prompt, language="text")
+                st.caption("Шаг 3. После генерации сохраните изображение на устройство и загрузите его сюда.")
+                returned_image = st.file_uploader(
+                    f"Изображение, полученное в {external_provider}",
+                    type=["png", "jpg", "jpeg", "webp"],
+                    key="external_generated_image_upload"
+                )
+                if st.button("📥 Сохранить результат в медиатеку", key="save_external_generated_image"):
+                    if not returned_image:
+                        st.warning("Сначала загрузите изображение из сервиса.")
+                    else:
+                        try:
+                            uploaded_bytes = returned_image.getvalue()
+                            saved = save_asset_bytes(
+                                DB_FILE,
+                                APP_DIR,
+                                uploaded_bytes,
+                                original_name=returned_image.name,
+                                mime_type=returned_image.type or "image/png",
+                                source=external_provider,
+                                prompt=st.session_state.get("external_image_original_prompt", "")
+                            )
+                            st.session_state["generated_asset_id"] = saved["id"]
+                            st.session_state["last_generated_asset_id"] = saved["id"]
+                            st.session_state["generated_img_bytes"] = uploaded_bytes
+                            st.session_state["generated_img_filename"] = returned_image.name
+                            st.session_state["generated_img_provider"] = external_provider
+                            st.session_state["generated_img_url"] = None
+                            st.success("Изображение сохранено в медиатеку AI MEDIA PRO.")
+                        except Exception as exc:
+                            st.error(f"Не удалось сохранить изображение: {exc}")
             if st.session_state.get("generated_img_bytes"):
                 st.image(
                     st.session_state["generated_img_bytes"],
@@ -1017,11 +960,9 @@ elif menu == "⚙️ Настройки и Инструкция":
     st.markdown("""
     Приложение работает на единой базе данных **SQLite (`smm_planner.db`)**.
     
-    Основной генератор изображений Pollinations работает без Gemini API-ключа. Перед отправкой промпта во внешний сервис приложение запросит отдельное подтверждение.
+    Для изображений доступны внешние веб-интерфейсы Gemini и Leonardo.Ai. AI MEDIA PRO подготавливает промпт, а пользователь самостоятельно выполняет генерацию в своём аккаунте и загружает результат обратно в медиатеку. Бесплатные лимиты и доступность определяются самим сервисом.
 
-    Дополнительные ключи необязательны и нужны только для выбранных пользователем провайдеров:
-    - GEMINI_API_KEY — для генерации текста Gemini и изображений Imagen 3.
-    - OPENAI_API_KEY — для отдельного маршрута OpenAI Images API.
+    Pollinations остаётся отдельным внешним маршрутом с подтверждением отправки промпта. Платные API OpenAI Images и Imagen заблокированы и не вызываются.
 
-    OpenAI API оплачивается отдельно от подписки ChatGPT. Перед каждой генерацией через OpenAI проверьте тарифы и подтвердите отдельный запрос в интерфейсе. Подробности — в файле OPENAI_IMAGE_ENGINE.md.
+    GEMINI_API_KEY используется только для существующей генерации текста Gemini. Он не используется для генерации изображений.
     """)
