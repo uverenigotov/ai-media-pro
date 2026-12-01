@@ -1,0 +1,376 @@
+# -*- coding: utf-8 -*-
+"""AI MEDIA PRO Video Engine Lite 1.0.3 — Streamlit edition, free local-style montage."""
+from __future__ import annotations
+
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+import imageio_ffmpeg
+import streamlit as st
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+APP_VERSION = "1.0.3"
+FORMATS = {
+    "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
+    "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
+    "Горизонтальный 16:9 — HD (1280×720)": (1280, 720),
+    "Горизонтальный 16:9 — Full HD (1920×1080)": (1920, 1080),
+    "Квадрат 1:1 — HD (720×720)": (720, 720),
+    "Квадрат 1:1 — Full HD (1080×1080)": (1080, 1080),
+    "Вертикальный 9:16 — 4K UHD (2160×3840)": (2160, 3840),
+    "Горизонтальный 16:9 — 4K UHD (3840×2160)": (3840, 2160),
+}
+st.set_page_config(page_title="AI MEDIA PRO — Video Engine Lite", page_icon="🎬", layout="wide")
+st.markdown("""
+<style>
+.stApp {background: linear-gradient(145deg,#0b1222 0%,#111d35 55%,#17132f 100%); color:#edf4ff;}
+[data-testid="stHeader"] {background:transparent;}
+section[data-testid="stSidebar"] {background:#101827;}
+div.stButton > button, div.stDownloadButton > button {border-radius:9px;border:1px solid #4779ad;}
+.small-note {color:#a9bdd8;font-size:.9rem;}
+</style>
+""", unsafe_allow_html=True)
+
+def get_font(size: int, bold: bool = False):
+    candidates = []
+    if os.name == "nt":
+        candidates += [r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
+                       r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf"]
+    candidates += ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else
+                   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, max(10, int(size)))
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+def wrap_text(draw, text, font, max_width):
+    result = []
+    for paragraph in str(text).splitlines() or [""]:
+        words, line = paragraph.split(), ""
+        for word in words:
+            test = (line + " " + word).strip()
+            if draw.textbbox((0, 0), test, font=font)[2] <= max_width:
+                line = test
+            else:
+                if line:
+                    result.append(line)
+                if draw.textbbox((0, 0), word, font=font)[2] > max_width:
+                    part = ""
+                    for char in word:
+                        if draw.textbbox((0, 0), part + char, font=font)[2] > max_width and part:
+                            result.append(part)
+                            part = char
+                        else:
+                            part += char
+                    line = part
+                else:
+                    line = word
+        if line:
+            result.append(line)
+    return result
+
+def cover_image(path, size, zoom=1.0, panx=0.0, pany=0.0):
+    with Image.open(path) as source:
+        im = ImageOps.exif_transpose(source).convert("RGB")
+    w, h = size
+    scale = max(w / im.width, h / im.height) * zoom
+    nw, nh = max(w, int(im.width * scale)), max(h, int(im.height * scale))
+    im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+    extra_x, extra_y = max(0, nw - w), max(0, nh - h)
+    x = int(extra_x * min(1, max(0, .5 + .42 * panx)))
+    y = int(extra_y * min(1, max(0, .5 + .42 * pany)))
+    return im.crop((x, y, x + w, y + h))
+
+class VideoRenderer:
+    """Pillow frame compositor + FFmpeg H.264 exporter; no paid AI services."""
+    def __init__(self, cfg, progress=lambda n: None):
+        self.c, self.progress = cfg, progress
+
+    def frame(self, t):
+        c = self.c
+        w, h = c["size"]
+        duration, images = c["duration"], c["images"]
+        trans = min(.7, max(0.0, c["transition"]))
+        base = Image.new("RGB", (w, h), (7, 13, 29))
+        if images:
+            n = len(images)
+            seg = duration / n
+            idx = min(n - 1, int(t / seg))
+            local = (t - idx * seg) / seg
+            try:
+                a = cover_image(images[idx], (w, h), 1.0 + .07 * local,
+                                math.sin(t * .35 + idx), math.cos(t * .27 + idx))
+                base = a
+                if trans > 0 and idx < n - 1 and local > 1 - trans / seg:
+                    alpha = min(1, max(0, (local - (1 - trans / seg)) / (trans / seg)))
+                    b = cover_image(images[idx + 1], (w, h), 1.0 + .07 * alpha,
+                                    math.sin(t * .35 + idx + 1), math.cos(t * .27 + idx + 1))
+                    base = Image.blend(a, b, alpha)
+                base = Image.blend(base, Image.new("RGB", (w, h), (0, 0, 0)), .34)
+            except Exception as exc:
+                st.warning(f"Не удалось обработать один из кадров: {exc}")
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        margin = max(18, int(w * .045))
+        d.rounded_rectangle((margin, margin, w-margin, h-margin),
+                            radius=max(12, int(w*.025)), outline=(125,190,255,110),
+                            width=max(1, w//700))
+        for i in range(12):
+            x, y = int((i*149+t*38) % w), int((i*239+t*23) % h)
+            r = max(2, w//450)
+            d.ellipse((x-r, y-r, x+r, y+r), fill=(115,190,255,75))
+        fade = max(0, min(1, t/.45, (duration-t)/.45))
+        if c["logo"] and os.path.isfile(c["logo"]):
+            try:
+                with Image.open(c["logo"]) as source:
+                    logo = ImageOps.exif_transpose(source).convert("RGBA")
+                logo.thumbnail((int(w*.38), int(h*.13)), Image.Resampling.LANCZOS)
+                layer.alpha_composite(logo, ((w-logo.width)//2, int(h*.065)))
+            except Exception:
+                pass
+        maxw = int(w*.84)
+        title_size, sub_size, tag_size = int(w*.073), int(w*.034), int(w*.024)
+        title, sub, tag = str(c["title"]).strip(), str(c["subtitle"]).strip(), str(c["tag"]).strip()
+        tf = get_font(title_size, True)
+        while title_size > 18 and max((d.textbbox((0,0,s), font=tf)[2] for s in wrap_text(d,title,tf,maxw)), default=0) > maxw:
+            title_size -= 2
+            tf = get_font(title_size, True)
+        sf, bf = get_font(sub_size), get_font(tag_size, True)
+        title_lines, sub_lines = wrap_text(d,title,tf,maxw), wrap_text(d,sub,sf,maxw)
+        title_h, sub_h = int(tf.size*1.22)*len(title_lines), int(sf.size*1.4)*len(sub_lines)
+        content_h = title_h + sub_h + int(h*.035)
+        y = max(int(h*.27), min(int(h*.48), (h-content_h)//2))
+        for line in title_lines:
+            tw = d.textbbox((0,0),line,font=tf)[2]
+            x = (w-tw)//2
+            d.text((x+2,y+3),line,font=tf,fill=(0,0,0,int(180*fade)),
+                   stroke_width=max(1,w//900),stroke_fill=(0,0,0,int(100*fade)))
+            d.text((x,y),line,font=tf,fill=(255,255,255,int(255*fade)),
+                   stroke_width=max(1,w//1200),stroke_fill=(25,60,100,int(130*fade)))
+            y += int(tf.size*1.22)
+        y += int(h*.025)
+        for line in sub_lines:
+            tw = d.textbbox((0,0),line,font=sf)[2]
+            d.text(((w-tw)//2,y),line,font=sf,fill=(130,205,255,int(255*fade)))
+            y += int(sf.size*1.4)
+        if tag:
+            while tag_size > 12 and d.textbbox((0,0),tag,font=bf)[2] > int(w*.78):
+                tag_size -= 1
+                bf = get_font(tag_size, True)
+            tag_lines = wrap_text(d,tag,bf,int(w*.76))
+            yy, line_h = int(h*.82), int(bf.size*1.35)
+            box_h = line_h*len(tag_lines)+int(h*.025)
+            widths = [d.textbbox((0,0,s),font=bf)[2] for s in tag_lines]
+            box_w = min(int(w*.84),max(widths,default=0)+int(w*.07))
+            x0 = (w-box_w)//2
+            d.rounded_rectangle((x0,yy,x0+box_w,yy+box_h),radius=max(8,int(w*.018)),
+                                fill=(8,25,48,int(205*fade)),outline=(100,180,255,int(170*fade)),
+                                width=max(1,w//700))
+            for i,line in enumerate(tag_lines):
+                d.text(((w-widths[i])//2,yy+int(h*.012)+i*line_h),line,font=bf,
+                       fill=(255,255,255,int(255*fade)))
+        return Image.alpha_composite(base.convert("RGBA"),layer).convert("RGB")
+
+    def render(self):
+        c, = (self.c,)
+        w, h = c["size"]
+        out = Path(c["output"])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+        temp = out.with_name(out.stem + "_rendering.mp4")
+        cmd = [ff,"-y","-hide_banner","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24",
+               "-s",f"{w}x{h}","-r",str(c["fps"]),"-i","-","-an","-c:v","libx264",
+               "-preset",c["preset"],"-crf",str(c["crf"]),"-pix_fmt","yuv420p",
+               "-movflags","+faststart",str(temp)]
+        process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.PIPE)
+        total = int(c["duration"] * c["fps"])
+        try:
+            for n in range(total):
+                process.stdin.write(self.frame(n/c["fps"]).tobytes())
+                if n % max(1,c["fps"]//2) == 0:
+                    self.progress(int(n*85/total))
+            process.stdin.close()
+            err = process.stderr.read().decode("utf-8","replace")
+            code = process.wait()
+            if code:
+                raise RuntimeError("Ошибка кодирования видео: " + err[-2500:])
+        except Exception:
+            try: process.kill()
+            except Exception: pass
+            temp.unlink(missing_ok=True)
+            raise
+        if c["music"]:
+            mux = out.with_name(out.stem + "_audio.mp4")
+            acmd = [ff,"-y","-hide_banner","-loglevel","error","-i",str(temp),
+                    "-stream_loop","-1","-i",c["music"],"-t",str(c["duration"]),
+                    "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac",
+                    "-b:a","192k","-shortest","-movflags","+faststart",str(mux)]
+            result = subprocess.run(acmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            if result.returncode:
+                raise RuntimeError("Не удалось добавить музыку: " +
+                                   result.stderr.decode("utf-8","replace")[-1800:])
+            temp.unlink(missing_ok=True)
+            shutil.move(str(mux),str(out))
+        else:
+            shutil.move(str(temp),str(out))
+        self.progress(95)
+        verify = subprocess.run([ff,"-v","error","-i",str(out),"-f","null","-"],
+                                stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if verify.returncode:
+            raise RuntimeError("Проверка MP4 не пройдена: " +
+                               verify.stderr.decode("utf-8","replace")[-1500:])
+        self.progress(100)
+        return out
+
+def save_upload(upload, folder, prefix):
+    suffix = Path(upload.name).suffix.lower()
+    target = Path(folder) / f"{prefix}_{int(time.time()*1000)}{suffix}"
+    target.write_bytes(upload.getbuffer())
+    return str(target)
+
+def main():
+    st.title("🎬 AI MEDIA PRO")
+    st.subheader(f"VIDEO ENGINE LITE {APP_VERSION}")
+    st.caption("Локальный motion design в браузере · без платных AI-генераций")
+    st.info("Это монтаж ваших изображений, текста, логотипа и музыки. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
+    if "workdir" not in st.session_state:
+        st.session_state.workdir = tempfile.mkdtemp(prefix="aimediapro_video_")
+    workdir = st.session_state.workdir
+
+    st.header("1. Материалы")
+    uploads = st.file_uploader("Добавить изображения (PNG, JPG, WEBP, BMP, TIFF)", type=["png","jpg","jpeg","webp","bmp","tif","tiff"], accept_multiple_files=True, key="images_upload")
+    if "image_paths" not in st.session_state:
+        st.session_state.image_paths = []
+    if uploads:
+        known = {Path(p).name for p in st.session_state.image_paths}
+        for item in uploads:
+            if item.name not in known:
+                try:
+                    with Image.open(item) as im:
+                        im.verify()
+                    st.session_state.image_paths.append(save_upload(item, workdir, "image"))
+                except Exception as exc:
+                    st.warning(f"{item.name}: файл пропущен — {exc}")
+    paths = st.session_state.image_paths
+    if paths:
+        st.write(f"Изображений в проекте: **{len(paths)}**")
+        for idx, path in enumerate(paths):
+            cols = st.columns([6,1,1,1])
+            cols[0].write(f"{idx+1}. {Path(path).name}")
+            if cols[1].button("↑", key=f"up_{idx}", disabled=idx == 0):
+                paths[idx-1], paths[idx] = paths[idx], paths[idx-1]
+                st.rerun()
+            if cols[2].button("↓", key=f"down_{idx}", disabled=idx == len(paths)-1):
+                paths[idx+1], paths[idx] = paths[idx], paths[idx+1]
+                st.rerun()
+            if cols[3].button("Удалить", key=f"del_{idx}"):
+                paths.pop(idx)
+                st.rerun()
+        if st.button("Очистить список изображений"):
+            st.session_state.image_paths = []
+            st.rerun()
+    else:
+        st.caption("Пока нет изображений — можно собрать текстовую заставку на тёмном фоне.")
+
+    c1,c2 = st.columns(2)
+    with c1:
+        logo_upload = st.file_uploader("Логотип (необязательно)", type=["png","jpg","jpeg","webp"], key="logo_upload")
+        if logo_upload:
+            st.session_state.logo_path = save_upload(logo_upload,workdir,"logo")
+        logo_path = st.session_state.get("logo_path","")
+        if logo_path:
+            st.caption("Логотип загружен: " + Path(logo_path).name)
+    with c2:
+        music_upload = st.file_uploader("Музыка (необязательно)", type=["mp3","wav","m4a","aac","ogg","flac"], key="music_upload")
+        if music_upload:
+            st.session_state.music_path = save_upload(music_upload,workdir,"music")
+        music_path = st.session_state.get("music_path","")
+        if music_path:
+            st.caption("Аудио загружено: " + Path(music_path).name)
+
+    st.header("2. Задача и текст ролика")
+    brief = st.text_area("Описание замысла / сценарий", height=110,
+                         placeholder="Вставьте или напишите сценарий. Ctrl+V, Ctrl+C, Ctrl+X и контекстное меню браузера работают стандартно.")
+    title = st.text_input("Заголовок", "AI MEDIA PRO")
+    subtitle = st.text_input("Подзаголовок", "Создавай • Генерируй • Продвигай")
+    tag = st.text_input("Нижняя плашка", "ТВОЯ AI-СТУДИЯ ДЛЯ КРЕАТИВА И РОСТА")
+
+    st.header("3. Формат, качество и экспорт")
+    left,right = st.columns(2)
+    with left:
+        fmt = st.selectbox("Формат",list(FORMATS),index=1)
+        duration = st.select_slider("Длительность, секунд",options=[6,8,10,12,15,20,30,45,60],value=10)
+        fps = st.selectbox("FPS",[24,25,30],index=0)
+    with right:
+        quality_label = st.selectbox("Качество",["Экономное (CRF 27)","Стандарт (CRF 23)","Высокое (CRF 19)"],index=1)
+        transition = st.selectbox("Переход между фото, секунд",[0.0,0.3,0.5,0.7],index=2)
+        output_name = st.text_input("Имя MP4-файла","AI_MEDIA_PRO_promo.mp4")
+    size = FORMATS[fmt]
+    if "4K" in fmt:
+        st.warning("4K требует значительно больше памяти и времени. На бесплатном облачном тарифе возможна нехватка ресурсов. Это экспортный размер, а не AI-улучшение исходников.")
+    if size[0]*size[1] >= 3840*2160:
+        st.caption("Совет: сначала проверьте ролик в Full HD, затем запускайте 4K.")
+    st.caption("Справка: 9:16 Full HD · 24 FPS · CRF 23 — стандартный вариант для вертикальных публикаций.")
+    preview_col, render_col = st.columns(2)
+    if preview_col.button("Предпросмотр первого кадра"):
+        try:
+            cfg = {"images":paths,"logo":st.session_state.get("logo_path",""),"music":st.session_state.get("music_path",""),
+                   "title":title,"subtitle":subtitle,"tag":tag,"duration":duration,"size":size,
+                   "fps":fps,"output":str(Path(workdir)/"preview.mp4"),"transition":transition,
+                   "crf":23,"preset":"ultrafast"}
+            image = VideoRenderer(cfg).frame(0)
+            image.thumbnail((480,600),Image.Resampling.LANCZOS)
+            st.image(image,caption="Первый кадр")
+        except Exception as exc:
+            st.error(f"Предпросмотр не удался: {exc}")
+
+    if render_col.button("СОБРАТЬ РОЛИК",type="primary",use_container_width=True):
+        if not title.strip() and not subtitle.strip():
+            st.error("Укажите заголовок или подзаголовок.")
+            st.stop()
+        if len(paths)>80:
+            st.error("Для одной сборки используйте не более 80 изображений.")
+            st.stop()
+        safe_name = Path(output_name.strip() or "AI_MEDIA_PRO_promo.mp4").name
+        if not safe_name.lower().endswith(".mp4"):
+            safe_name += ".mp4"
+        output = str(Path(workdir)/safe_name)
+        cfg = {"images":paths[:],"logo":st.session_state.get("logo_path",""),
+               "music":st.session_state.get("music_path",""),"title":title,"subtitle":subtitle,
+               "tag":tag,"brief":brief,"duration":int(duration),"size":size,"fps":int(fps),
+               "output":output,"transition":float(transition),
+               "crf":int(quality_label.split()[-1].strip(")")),"preset":"ultrafast"}
+        progress = st.progress(0)
+        status = st.empty()
+        try:
+            status.info("Подготовка кадров и запуск FFmpeg…")
+            def update(value):
+                progress.progress(min(100,max(0,int(value))))
+                status.info(f"Сборка MP4… {value}%")
+            result = VideoRenderer(cfg,update).render()
+            status.success("Готово: MP4 создан и проверен декодированием FFmpeg.")
+            st.video(str(result))
+            st.download_button("Скачать готовый MP4",data=result.read_bytes(),
+                               file_name=safe_name,mime="video/mp4",type="primary")
+            st.caption(f"Размер файла: {result.stat().st_size/1024/1024:.2f} МБ")
+            st.session_state.last_output = str(result)
+        except Exception as exc:
+            status.error("Ошибка экспорта.")
+            st.exception(exc)
+            st.code(traceback.format_exc())
+    st.divider()
+    st.markdown('<p class="small-note">Важно: файлы в бесплатном облачном окружении не являются постоянным хранилищем. Сразу скачивайте готовый MP4 и храните исходники у себя или в медиатеке.</p>',unsafe_allow_html=True)
+    st.caption("AI MEDIA PRO · Video Engine Lite · без платных API и без автоматической публикации")
+
+if __name__ == "__main__":
+    main()
