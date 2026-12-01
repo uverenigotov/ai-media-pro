@@ -2,6 +2,7 @@
 """AI MEDIA PRO Video Engine Lite 1.0.3 — Streamlit edition, free local-style montage."""
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import shutil
@@ -29,11 +30,27 @@ FORMATS = {
 st.set_page_config(page_title="AI MEDIA PRO — Video Engine Lite", page_icon="🎬", layout="wide")
 st.markdown("""
 <style>
-.stApp {background: linear-gradient(145deg,#0b1222 0%,#111d35 55%,#17132f 100%); color:#edf4ff;}
+.stApp {background: linear-gradient(145deg,#08101f 0%,#101d35 55%,#17132f 100%); color:#f4f7ff;}
 [data-testid="stHeader"] {background:transparent;}
 section[data-testid="stSidebar"] {background:#101827;}
-div.stButton > button, div.stDownloadButton > button {border-radius:9px;border:1px solid #4779ad;}
-.small-note {color:#a9bdd8;font-size:.9rem;}
+/* Высокий контраст для полей, подписей и списка файлов */
+.stApp, .stApp p, .stApp label, .stApp [data-testid="stMarkdown"],
+.stApp [data-testid="stCaption"], .stApp [data-testid="stFileUploader"],
+.stApp [data-testid="stWidgetLabel"] {color:#f1f5ff !important;}
+.stApp input, .stApp textarea, .stApp [data-baseweb="select"] > div,
+.stApp [data-baseweb="input"] > div, .stApp [data-baseweb="textarea"] > div {
+  background:#192a43 !important; color:#ffffff !important;
+  -webkit-text-fill-color:#ffffff !important; caret-color:#ffffff !important;
+  border-color:#668bb8 !important;
+}
+.stApp input::placeholder, .stApp textarea::placeholder {color:#c1cee0 !important;opacity:1 !important;}
+.stApp [data-testid="stFileUploader"] section {background:#172840 !important;border:1px dashed #7da7d5 !important;}
+.stApp [data-testid="stFileUploader"] small, .stApp [data-testid="stFileUploader"] span {color:#e5edfb !important;}
+.stApp [data-testid="stCaption"] {color:#c5d3e8 !important;}
+.stApp [data-testid="stMarkdown"] code {color:#fff !important;background:#263a58 !important;}
+div.stButton > button, div.stDownloadButton > button {border-radius:9px;border:1px solid #78a9dc;color:#ffffff;background:#203b60;}
+div.stButton > button:hover, div.stDownloadButton > button:hover {border-color:#b7d8ff;background:#2c507b;color:#ffffff;}
+.small-note {color:#c5d3e8;font-size:.95rem;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -255,7 +272,7 @@ def main():
         st.session_state.loaded_image_signatures = set()
     if uploads:
         for item in uploads:
-            signature = (item.name, item.size)
+            signature = hashlib.sha256(item.getbuffer()).hexdigest()
             if signature not in st.session_state.loaded_image_signatures:
                 try:
                     with Image.open(item) as im:
