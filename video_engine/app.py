@@ -251,14 +251,17 @@ def main():
     uploads = st.file_uploader("Добавить изображения (PNG, JPG, WEBP, BMP, TIFF)", type=["png","jpg","jpeg","webp","bmp","tif","tiff"], accept_multiple_files=True, key="images_upload")
     if "image_paths" not in st.session_state:
         st.session_state.image_paths = []
+    if "loaded_image_signatures" not in st.session_state:
+        st.session_state.loaded_image_signatures = set()
     if uploads:
-        known = {Path(p).name for p in st.session_state.image_paths}
         for item in uploads:
-            if item.name not in known:
+            signature = (item.name, item.size)
+            if signature not in st.session_state.loaded_image_signatures:
                 try:
                     with Image.open(item) as im:
                         im.verify()
                     st.session_state.image_paths.append(save_upload(item, workdir, "image"))
+                    st.session_state.loaded_image_signatures.add(signature)
                 except Exception as exc:
                     st.warning(f"{item.name}: файл пропущен — {exc}")
     paths = st.session_state.image_paths
@@ -286,14 +289,20 @@ def main():
     with c1:
         logo_upload = st.file_uploader("Логотип (необязательно)", type=["png","jpg","jpeg","webp"], key="logo_upload")
         if logo_upload:
-            st.session_state.logo_path = save_upload(logo_upload,workdir,"logo")
+            signature = (logo_upload.name, logo_upload.size)
+            if st.session_state.get("logo_signature") != signature:
+                st.session_state.logo_path = save_upload(logo_upload,workdir,"logo")
+                st.session_state.logo_signature = signature
         logo_path = st.session_state.get("logo_path","")
         if logo_path:
             st.caption("Логотип загружен: " + Path(logo_path).name)
     with c2:
         music_upload = st.file_uploader("Музыка (необязательно)", type=["mp3","wav","m4a","aac","ogg","flac"], key="music_upload")
         if music_upload:
-            st.session_state.music_path = save_upload(music_upload,workdir,"music")
+            signature = (music_upload.name, music_upload.size)
+            if st.session_state.get("music_signature") != signature:
+                st.session_state.music_path = save_upload(music_upload,workdir,"music")
+                st.session_state.music_signature = signature
         music_path = st.session_state.get("music_path","")
         if music_path:
             st.caption("Аудио загружено: " + Path(music_path).name)
