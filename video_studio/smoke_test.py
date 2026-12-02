@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
          "end": 0.3, "timeline_start": 0.5, "track": "V2", "fade_in": 0.1, "fade_out": 0.1, "overlay_scale": 0.35, "overlay_x": 80, "overlay_y": 20, "overlay_opacity": 0.8},
     ]
     audio = [
-        {"name": "A1", "path": tone, "start": 0.0, "end": 1.0,
+        {"name": "A1", "path": tone, "start": 0.0, "end": 1.8,
          "timeline_start": 0.0, "track": "A1", "volume": 0.25,
          "fade_in": 0.1, "fade_out": 0.1},
         {"name": "A2", "path": tone, "start": 0.0, "end": 0.7,
@@ -104,4 +104,6 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError(decoded.stderr.decode(errors="replace"))
     if output.stat().st_size < 1000:
         raise AssertionError("Output MP4 is unexpectedly small")
+    if probe_duration(output) < 1.7:
+        raise AssertionError("Timeline was cut off before the longer audio clip ended")
     print(f"PASS: waveform + {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video with source audio + photo; decode OK")
