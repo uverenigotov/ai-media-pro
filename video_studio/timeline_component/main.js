@@ -166,7 +166,10 @@ export default function(component) {
           const candidate=row?.dataset.track;
           return candidate&&allowedTracks.includes(candidate)?candidate:null;
         };
-        clip.classList.add("dragging"); clip.setPointerCapture(event.pointerId);
+        clip.classList.add("dragging");
+        // Capture the pointer on the component root so dragging keeps working
+        // even when the pointer leaves the clip or crosses into another lane.
+        try { parentElement.setPointerCapture(event.pointerId); } catch (_) {}
         const move=e=>{
           if(Math.abs(e.clientX-startX)>3 || Math.abs(e.clientY-startY)>3) didMove=true;
           const desired=Math.max(0,(initialLeft+(e.clientX-startX))/pxPerSecond);
@@ -185,13 +188,17 @@ export default function(component) {
         const finish=()=>{
           clip.classList.remove("dragging");clip.style.transform="";
           lanesRoot.querySelectorAll(".amp-lane").forEach(r=>r.classList.remove("drop-target"));
-          clip.removeEventListener("pointermove",move);clip.removeEventListener("pointerup",finish);clip.removeEventListener("pointercancel",finish);
+          parentElement.removeEventListener("pointermove",move);
+          parentElement.removeEventListener("pointerup",finish);
+          parentElement.removeEventListener("pointercancel",finish);
           if(didMove){
             const seconds=Math.round((Math.max(0,finalLeft)/pxPerSecond)*100)/100;
             setTriggerValue("moved",items.map(x=>({id:x.id,timeline_start:x.id===item.id?seconds:Number(x.timeline_start||0),track:x.id===item.id?targetTrack:x.track})));
           } else setTriggerValue("selected",item.id);
         };
-        clip.addEventListener("pointermove",move);clip.addEventListener("pointerup",finish);clip.addEventListener("pointercancel",finish);
+        parentElement.addEventListener("pointermove",move);
+        parentElement.addEventListener("pointerup",finish);
+        parentElement.addEventListener("pointercancel",finish);
       });
 
       for(const handle of [leftHandle,rightHandle]){
