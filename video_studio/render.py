@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import imageio_ffmpeg
+import numpy as np
 from PIL import Image
 
 
@@ -46,6 +47,25 @@ def probe_duration(path: Path) -> float:
 
 def _seconds(value: float) -> str:
     return f"{max(0.0, float(value)):.3f}"
+
+
+def audio_waveform(path: Path, start: float = 0.0, duration: float | None = None,
+                   points: int = 240) -> list[float]:
+    """Decode a short mono preview and return peak amplitudes for a compact chart."""
+    args = [ffmpeg(), "-hide_banner", "-loglevel", "error", "-ss", _seconds(start),
+            "-i", str(path)]
+    if duration is not None:
+        args += ["-t", _seconds(duration)]
+    args += ["-vn", "-ac", "1", "-ar", "4000", "-f", "f32le", "pipe:1"]
+    result = subprocess.run(args, capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace")[-1200:])
+    samples = np.frombuffer(result.stdout, dtype=np.float32)
+    if samples.size == 0:
+        raise ValueError("В выбранном фрагменте нет читаемого аудио.")
+    block = max(1, int(np.ceil(samples.size / max(16, points))))
+    return [float(np.max(np.abs(samples[i:i + block])))
+            for i in range(0, samples.size, block)]
 
 
 def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
