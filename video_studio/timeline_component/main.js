@@ -74,10 +74,21 @@ export default function(component) {
       clip.dataset.id=item.id;
       clip.style.left=(Math.max(0,Number(item.timeline_start||0))*pxPerSecond)+"px";
       clip.style.width=Math.max(26,Number(item.duration||1)*pxPerSecond)+"px";
-      clip.textContent=item.name || "Фрагмент";
+      
+      const clipLabel=document.createElement("span");
+      clipLabel.className="amp-clip-label";
+      clipLabel.textContent=item.name || "Фрагмент";
+      const leftHandle=document.createElement("span");
+      leftHandle.className="amp-trim-handle amp-trim-left";
+      leftHandle.title="Обрезать начало";
+      const rightHandle=document.createElement("span");
+      rightHandle.className="amp-trim-handle amp-trim-right";
+      rightHandle.title="Обрезать конец";
+      clip.append(leftHandle,clipLabel,rightHandle);
       clip.title=(item.name||"Фрагмент")+" · "+Number(item.timeline_start||0).toFixed(2)+" сек.";
 
       clip.addEventListener("pointerdown", event=>{
+        if(event.target.closest(".amp-trim-handle")) return;
         if(event.button!==0) return;
         event.preventDefault();
         const startX=event.clientX;
@@ -152,6 +163,51 @@ export default function(component) {
         clip.addEventListener("pointerup",finish);
         clip.addEventListener("pointercancel",finish);
       });
+
+      for (const handle of [leftHandle,rightHandle]) {
+        handle.addEventListener("pointerdown", event => {
+          if(event.button!==0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const edge=handle.classList.contains("amp-trim-left")?"left":"right";
+          const startX=event.clientX;
+          const initialStart=Number(item.source_start ?? 0);
+          const initialEnd=Number(item.source_end ?? item.duration ?? 1);
+          const sourceDuration=Math.max(initialEnd,Number(item.source_duration ?? initialEnd));
+          const minDuration=0.2;
+          let nextStart=initialStart;
+          let nextEnd=initialEnd;
+          let nextTimeline=Number(item.timeline_start||0);
+          handle.setPointerCapture(event.pointerId);
+          clip.classList.add("trimming");
+          const move=e=>{
+            const delta=(e.clientX-startX)/pxPerSecond;
+            if(edge==="left"){
+              nextStart=Math.max(0,Math.min(initialEnd-minDuration,initialStart+delta));
+              nextTimeline=Math.max(0,Number(item.timeline_start||0)+(nextStart-initialStart));
+              clip.style.left=(nextTimeline*pxPerSecond)+"px";
+              clip.style.width=Math.max(minDuration*pxPerSecond,(initialEnd-nextStart)*pxPerSecond)+"px";
+            } else {
+              nextEnd=Math.max(initialStart+minDuration,Math.min(sourceDuration,initialEnd+delta));
+              clip.style.width=Math.max(minDuration*pxPerSecond,(nextEnd-initialStart)*pxPerSecond)+"px";
+            }
+          };
+          const finish=()=>{
+            clip.classList.remove("trimming");
+            handle.removeEventListener("pointermove",move);
+            handle.removeEventListener("pointerup",finish);
+            handle.removeEventListener("pointercancel",finish);
+            setTriggerValue("trimmed",[{
+              id:item.id,start:Math.round(nextStart*100)/100,
+              end:Math.round(nextEnd*100)/100,
+              timeline_start:Math.round(nextTimeline*100)/100
+            }]);
+          };
+          handle.addEventListener("pointermove",move);
+          handle.addEventListener("pointerup",finish);
+          handle.addEventListener("pointercancel",finish);
+        });
+      }
       track.appendChild(clip);
     }
     inner.appendChild(row);
