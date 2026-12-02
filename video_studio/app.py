@@ -58,6 +58,10 @@ if "studio_clips" not in st.session_state:
     st.session_state.studio_clips = []
 if "studio_audio" not in st.session_state:
     st.session_state.studio_audio = []
+if "studio_seen_visual_uploads" not in st.session_state:
+    st.session_state.studio_seen_visual_uploads = set()
+if "studio_seen_audio_uploads" not in st.session_state:
+    st.session_state.studio_seen_audio_uploads = set()
 upload_root = Path(st.session_state.studio_tmp.name)
 
 
@@ -79,7 +83,7 @@ video_uploads = st.file_uploader(
     accept_multiple_files=True, key="studio_visual_uploads",
 )
 if video_uploads:
-    known = {x["sha"] for x in st.session_state.studio_clips}
+    known = st.session_state.studio_seen_visual_uploads
     for upload in video_uploads:
         path, digest, kind = save_upload(upload)
         if digest in known:
@@ -97,6 +101,7 @@ if video_uploads:
             "keep_source_audio": True, "source_volume": 0.8,
         })
         known.add(digest)
+        st.session_state.studio_seen_visual_uploads = known
 
 audio_uploads = st.file_uploader(
     "Музыка и звуковые эффекты",
@@ -104,7 +109,7 @@ audio_uploads = st.file_uploader(
     accept_multiple_files=True, key="studio_audio_uploads",
 )
 if audio_uploads:
-    known_audio = {x["sha"] for x in st.session_state.studio_audio}
+    known_audio = st.session_state.studio_seen_audio_uploads
     for upload in audio_uploads:
         path, digest, _ = save_upload(upload)
         if digest in known_audio:
@@ -120,6 +125,7 @@ if audio_uploads:
             "track": "A1", "volume": 0.8, "fade_in": 0.5, "fade_out": 0.5,
         })
         known_audio.add(digest)
+        st.session_state.studio_seen_audio_uploads = known_audio
 
 clips = st.session_state.studio_clips
 audio = st.session_state.studio_audio
@@ -366,7 +372,7 @@ if audio:
                     min(3.0, float(item.get("fade_out", 0.5))), 0.1,
                     key=f"afout_{item['sha']}")
 
-st.header("3. Затухание и экспорт")
+st.header("4. Экспорт и предпросмотр")
 left, right = st.columns(2)
 with left:
     fmt = st.selectbox("Формат кадра", list(FORMATS), index=0)
