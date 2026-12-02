@@ -12,9 +12,9 @@ import streamlit as st
 
 from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
-from timeline_constraints import video_lane_overlaps
+from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -94,8 +94,10 @@ if video_uploads:
              for x in st.session_state.studio_clips if x["track"] == "V1"] + [0.0]
         )
         st.session_state.studio_clips.append({
-            "name": upload.name, "path": str(path), "sha": digest, "kind": kind,
-            "start": 0.0, "end": duration, "source_duration": duration, "timeline_start": v1_end,
+            "name": upload.name, "path": str(path), "sha": digest, "uid": uuid.uuid4().hex, "kind": kind,
+            "start": 0.0, "end": duration,
+            "source_duration": 86400.0 if kind == "image" and path.suffix.lower() != ".gif" else duration,
+            "timeline_start": v1_end,
             "track": "V1", "fade_in": 0.5, "fade_out": 0.5, "overlay_scale": 0.35,
             "overlay_x": 50.0, "overlay_y": 50.0, "overlay_opacity": 1.0,
             "keep_source_audio": True, "source_volume": 0.8,
@@ -120,7 +122,7 @@ if audio_uploads:
              for x in st.session_state.studio_audio if x["track"] == "A1"] + [0.0]
         )
         st.session_state.studio_audio.append({
-            "name": upload.name, "path": str(path), "sha": digest, "kind": "audio",
+            "name": upload.name, "path": str(path), "sha": digest, "uid": uuid.uuid4().hex, "kind": "audio",
             "start": 0.0, "end": duration, "source_duration": duration, "timeline_start": a1_end,
             "track": "A1", "volume": 0.8, "fade_in": 0.5, "fade_out": 0.5,
         })
@@ -129,6 +131,12 @@ if audio_uploads:
 
 clips = st.session_state.studio_clips
 audio = st.session_state.studio_audio
+# Each timeline instance has its own identity, even when several clips use the same source file.
+for _item in clips + audio:
+    if not _item.get("uid"):
+        _item["uid"] = uuid.uuid4().hex
+    if _item.get("kind") == "image" and Path(_item["path"]).suffix.lower() != ".gif":
+        _item["source_duration"] = max(86400.0, float(_item.get("source_duration", 0.0)))
 
 st.header("2. Монтажная шкала")
 if clips or audio:
@@ -136,7 +144,7 @@ if clips or audio:
     timeline_items = []
     item_lookup = {}
     for item in clips:
-        item_id = "v:" + item["sha"]
+        item_id = "v:" + item["uid"]
         item_lookup[item_id] = item
         timeline_items.append({
             "id": item_id, "name": item["name"], "track": item["track"],
@@ -144,9 +152,10 @@ if clips or audio:
             "duration": max(0.1, float(item["end"]) - float(item["start"])),
             "source_start": float(item["start"]), "source_end": float(item["end"]),
             "source_duration": float(item.get("source_duration", item["end"])),
+            "extendable": item.get("kind") == "image" and Path(item["path"]).suffix.lower() != ".gif",
         })
     for item in audio:
-        item_id = "a:" + item["sha"]
+        item_id = "a:" + item["uid"]
         item_lookup[item_id] = item
         timeline_items.append({
             "id": item_id, "name": item["name"], "track": item["track"],
@@ -154,24 +163,92 @@ if clips or audio:
             "duration": max(0.1, float(item["end"]) - float(item["start"])),
             "source_start": float(item["start"]), "source_end": float(item["end"]),
             "source_duration": float(item.get("source_duration", item["end"])),
+            "extendable": item.get("kind") == "image" and Path(item["path"]).suffix.lower() != ".gif",
         })
     timeline_result = timeline_editor(
         timeline_items,
         playhead=float(st.session_state.get("studio_playhead", 0.0)),
         selected_id=st.session_state.get("studio_selected_id"),
+        clipboard_id=st.session_state.get("studio_clipboard_id"),
     )
     if timeline_result.selected is not None:
         st.session_state.studio_selected_id = str(timeline_result.selected)
     if timeline_result.playhead is not None:
         st.session_state.studio_playhead = max(0.0, float(timeline_result.playhead))
+    copied_id = timeline_result.copied
+    if copied_id:
+        copied_item = item_lookup.get(str(copied_id))
+        if copied_item is not None:
+            st.session_state.studio_clipboard = dict(copied_item)
+            st.session_state.studio_clipboard_is_video = str(copied_id).startswith("v:")
+            st.session_state.studio_clipboard_id = str(copied_id)
+            st.toast("Клип скопирован. Нажми Ctrl+V для вставки.")
+            st.rerun()
+
+    pasted_action = timeline_result.pasted
+    if pasted_action:
+        clipboard = st.session_state.get("studio_clipboard")
+        if clipboard:
+            pasted_item = dict(clipboard)
+            pasted_item["uid"] = uuid.uuid4().hex
+            desired_start = max(0.0, float(pasted_action.get("timeline_start", st.session_state.get("studio_playhead", 0.0))))
+            duration = max(0.1, float(pasted_item["end"]) - float(pasted_item["start"]))
+            if st.session_state.get("studio_clipboard_is_video", False):
+                lane = pasted_item.get("track", "V1")
+                timeline_end = max(desired_start + duration + 300.0,
+                    max([float(x["timeline_start"]) + float(x["end"]) - float(x["start"]) for x in clips] + [0.0]) + duration + 10.0)
+                slot = find_nearest_video_slot(clips, pasted_item["uid"], lane, desired_start, duration, timeline_end)
+                if slot is None:
+                    st.warning("На видеодорожке нет свободного места для вставки.")
+                else:
+                    pasted_item["timeline_start"] = slot
+                    st.session_state.studio_clips.append(pasted_item)
+                    st.session_state.studio_selected_id = "v:" + pasted_item["uid"]
+                    st.toast("Копия вставлена на видеодорожку")
+                    st.rerun()
+            else:
+                pasted_item["timeline_start"] = desired_start
+                st.session_state.studio_audio.append(pasted_item)
+                st.session_state.studio_selected_id = "a:" + pasted_item["uid"]
+                st.toast("Копия вставлена на аудиодорожку")
+                st.rerun()
+
+    duplicated_id = timeline_result.duplicated
+    if duplicated_id:
+        original = item_lookup.get(str(duplicated_id))
+        if original is not None:
+            duplicate = dict(original)
+            duplicate["uid"] = uuid.uuid4().hex
+            duration = max(0.1, float(duplicate["end"]) - float(duplicate["start"]))
+            desired_start = float(original["timeline_start"]) + duration
+            if str(duplicated_id).startswith("v:"):
+                lane = duplicate.get("track", "V1")
+                timeline_end = max(desired_start + duration + 300.0,
+                    max([float(x["timeline_start"]) + float(x["end"]) - float(x["start"]) for x in clips] + [0.0]) + duration + 10.0)
+                slot = find_nearest_video_slot(clips, duplicate["uid"], lane, desired_start, duration, timeline_end)
+                if slot is None:
+                    st.warning("На видеодорожке нет свободного места для дубликата.")
+                else:
+                    duplicate["timeline_start"] = slot
+                    st.session_state.studio_clips.append(duplicate)
+                    st.session_state.studio_selected_id = "v:" + duplicate["uid"]
+                    st.toast("Дубликат создан")
+                    st.rerun()
+            else:
+                duplicate["timeline_start"] = desired_start
+                st.session_state.studio_audio.append(duplicate)
+                st.session_state.studio_selected_id = "a:" + duplicate["uid"]
+                st.toast("Дубликат создан")
+                st.rerun()
+
     deleted_id = timeline_result.deleted
     if deleted_id:
         deleted_item = item_lookup.get(str(deleted_id))
         if deleted_item is not None:
             if str(deleted_id).startswith("v:"):
-                st.session_state.studio_clips = [x for x in clips if x["sha"] != deleted_item["sha"]]
+                st.session_state.studio_clips = [x for x in clips if x["uid"] != deleted_item["uid"]]
             else:
-                st.session_state.studio_audio = [x for x in audio if x["sha"] != deleted_item["sha"]]
+                st.session_state.studio_audio = [x for x in audio if x["uid"] != deleted_item["uid"]]
             st.rerun()
 
     split_action = timeline_result.split
@@ -188,14 +265,14 @@ if clips or audio:
                 left_part["end"] = source_cut
                 right_part["start"] = source_cut
                 right_part["timeline_start"] = split_time
-                right_part["sha"] = str(split_item["sha"]) + "-split-" + uuid.uuid4().hex[:8]
+                right_part["uid"] = str(split_item["uid"]) + "-split-" + uuid.uuid4().hex[:8]
                 if str(split_action.get("id", "")).startswith("v:"):
                     st.session_state.studio_clips = [
-                        part for part in clips if part["sha"] != split_item["sha"]
+                        part for part in clips if part["uid"] != split_item["uid"]
                     ] + [left_part, right_part]
                 else:
                     st.session_state.studio_audio = [
-                        part for part in audio if part["sha"] != split_item["sha"]
+                        part for part in audio if part["uid"] != split_item["uid"]
                     ] + [left_part, right_part]
                 st.session_state.studio_playhead = split_time
                 st.toast("Фрагмент разделён в позиции курсора")
@@ -212,9 +289,9 @@ if clips or audio:
         item["start"], item["end"], item["timeline_start"] = new_in, new_out, new_timeline
         is_video = str(trim.get("id", "")).startswith("v:")
         prefix = "v" if is_video else "a"
-        st.session_state[prefix + "in_" + item["sha"]] = new_in
-        st.session_state[prefix + "out_" + item["sha"]] = new_out
-        st.session_state[prefix + "pos_" + item["sha"]] = new_timeline
+        st.session_state[prefix + "in_" + item["uid"]] = new_in
+        st.session_state[prefix + "out_" + item["uid"]] = new_out
+        st.session_state[prefix + "pos_" + item["uid"]] = new_timeline
         trim_applied = True
     if trim_applied:
         st.rerun()
@@ -230,7 +307,7 @@ if clips or audio:
         if new_track not in valid_tracks:
             new_track = item["track"]
         if item in clips and video_lane_overlaps(
-            clips, item["sha"], new_track, new_start,
+            clips, item["uid"], new_track, new_start,
             max(0.1, float(item["end"]) - float(item["start"])),
         ):
             st.warning(f"Перемещение «{item['name']}» отменено: на дорожке {new_track} уже есть фрагмент в этом интервале.")
@@ -239,8 +316,8 @@ if clips or audio:
             item["timeline_start"] = new_start
             item["track"] = new_track
             is_video = item in clips
-            widget_key = ("vpos_" if is_video else "apos_") + item["sha"]
-            track_widget_key = ("vtrack_" if is_video else "atrack_") + item["sha"]
+            widget_key = ("vpos_" if is_video else "apos_") + item["uid"]
+            track_widget_key = ("vtrack_" if is_video else "atrack_") + item["uid"]
             st.session_state[widget_key] = new_start
             st.session_state[track_widget_key] = new_track
             moved = True
@@ -260,44 +337,44 @@ else:
                 with col1:
                     old_track = clip.get("track", "V1")
                     selected_track = st.selectbox("Дорожка (резервное управление)", ["V1", "V2"],
-                        index=["V1", "V2"].index(old_track), key=f"vtrack_{clip['sha']}")
+                        index=["V1", "V2"].index(old_track), key=f"vtrack_{clip['uid']}")
                     if selected_track != old_track:
                         clip["track"] = selected_track
                         st.rerun()
                     clip["track"] = selected_track
                     clip["timeline_start"] = st.number_input("Позиция на таймлайне, сек.",
                         min_value=0.0, max_value=86400.0, value=float(clip["timeline_start"]),
-                        step=0.1, key=f"vpos_{clip['sha']}")
+                        step=0.1, key=f"vpos_{clip['uid']}")
                 with col2:
                     max_start = max(0.0, float(clip["end"]) - 0.2)
                     clip["start"] = st.number_input("Начало исходника, сек.", min_value=0.0,
                         max_value=max_start, value=min(float(clip["start"]), max_start),
-                        step=0.1, key=f"vin_{clip['sha']}")
+                        step=0.1, key=f"vin_{clip['uid']}")
                     clip["end"] = st.number_input("Конец исходника, сек.",
                         min_value=float(clip["start"]) + 0.2,
                         max_value=max(float(clip.get("source_duration", probe_duration(Path(clip["path"])))),
                                       float(clip["start"]) + 0.2),
                         value=max(float(clip["end"]), float(clip["start"]) + 0.2),
-                        step=0.1, key=f"vout_{clip['sha']}")
+                        step=0.1, key=f"vout_{clip['uid']}")
                 with col3:
                     if clip["track"] == "V2":
                         clip["overlay_scale"] = st.slider("Размер наложения V2", 0.10, 1.0,
-                            float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['sha']}")
+                            float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['uid']}")
                         clip["overlay_opacity"] = st.slider("Прозрачность V2", 0.05, 1.0,
-                            float(clip.get("overlay_opacity", 1.0)), 0.05, key=f"vopacity_{clip['sha']}")
+                            float(clip.get("overlay_opacity", 1.0)), 0.05, key=f"vopacity_{clip['uid']}")
                         pos_col1, pos_col2 = st.columns(2)
                         with pos_col1:
                             clip["overlay_x"] = st.slider("Положение по горизонтали", 0.0, 100.0,
-                                float(clip.get("overlay_x", 50.0)), 1.0, key=f"vx_{clip['sha']}")
+                                float(clip.get("overlay_x", 50.0)), 1.0, key=f"vx_{clip['uid']}")
                         with pos_col2:
                             clip["overlay_y"] = st.slider("Положение по вертикали", 0.0, 100.0,
-                                float(clip.get("overlay_y", 50.0)), 1.0, key=f"vy_{clip['sha']}")
+                                float(clip.get("overlay_y", 50.0)), 1.0, key=f"vy_{clip['uid']}")
                     if clip["kind"] == "video":
                         clip["keep_source_audio"] = st.checkbox("Сохранить звук исходного видео",
-                            value=bool(clip.get("keep_source_audio", True)), key=f"vsourceaudio_{clip['sha']}")
+                            value=bool(clip.get("keep_source_audio", True)), key=f"vsourceaudio_{clip['uid']}")
                         clip["source_volume"] = st.slider("Громкость звука исходного видео", 0.0, 2.0,
-                            float(clip.get("source_volume", 0.8)), 0.05, key=f"vsourcevol_{clip['sha']}")
-                        if st.checkbox("Показать волну исходного звука", key=f"vwave_{clip['sha']}"):
+                            float(clip.get("source_volume", 0.8)), 0.05, key=f"vsourcevol_{clip['uid']}")
+                        if st.checkbox("Показать волну исходного звука", key=f"vwave_{clip['uid']}"):
                             try:
                                 wave = audio_waveform(Path(clip["path"]), float(clip["start"]),
                                     float(clip["end"]) - float(clip["start"]))
@@ -305,8 +382,8 @@ else:
                             except Exception as wave_error:
                                 st.warning(f"Не удалось прочитать звуковую дорожку: {wave_error}")
                     st.caption(f"{Path(clip['path']).stat().st_size/1024/1024:.1f} МБ")
-                    if st.button("Удалить фрагмент", key=f"vdel_{clip['sha']}"):
-                        st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
+                    if st.button("Удалить фрагмент", key=f"vdel_{clip['uid']}"):
+                        st.session_state.studio_clips = [x for x in clips if x["uid"] != clip["uid"]]
                         st.rerun()
     if audio:
         st.subheader("Аудиофрагменты")
@@ -316,31 +393,31 @@ else:
                 col1, col2, col3 = st.columns(3)
                 with col1:
                     item["track"] = st.selectbox("Аудиодорожка", ["A1", "A2"],
-                        index=["A1", "A2"].index(item.get("track", "A1")), key=f"atrack_{item['sha']}")
+                        index=["A1", "A2"].index(item.get("track", "A1")), key=f"atrack_{item['uid']}")
                     item["timeline_start"] = st.number_input("Позиция на таймлайне, сек.",
                         min_value=0.0, max_value=86400.0, value=float(item["timeline_start"]),
-                        step=0.1, key=f"apos_{item['sha']}")
+                        step=0.1, key=f"apos_{item['uid']}")
                 with col2:
                     item["start"] = st.number_input("Начало аудио, сек.", min_value=0.0,
                         max_value=max(0.0, float(item["end"])-0.05), value=float(item["start"]),
-                        step=0.1, key=f"ain_{item['sha']}")
+                        step=0.1, key=f"ain_{item['uid']}")
                     item["end"] = st.number_input("Конец аудио, сек.",
                         min_value=float(item["start"])+0.05,
                         max_value=max(probe_duration(Path(item["path"])), float(item["start"])+0.05),
                         value=max(float(item["end"]), float(item["start"])+0.05),
-                        step=0.1, key=f"aout_{item['sha']}")
+                        step=0.1, key=f"aout_{item['uid']}")
                 with col3:
                     item["volume"] = st.slider("Громкость", 0.0, 2.0,
-                        min(2.0, float(item.get("volume", 0.8))), 0.05, key=f"avol_{item['sha']}")
-                    if st.checkbox("Показать звуковую волну", key=f"awave_{item['sha']}"):
+                        min(2.0, float(item.get("volume", 0.8))), 0.05, key=f"avol_{item['uid']}")
+                    if st.checkbox("Показать звуковую волну", key=f"awave_{item['uid']}"):
                         try:
                             wave = audio_waveform(Path(item["path"]), float(item["start"]),
                                 float(item["end"]) - float(item["start"]))
                             st.line_chart({"Амплитуда": wave}, height=110)
                         except Exception as wave_error:
                             st.warning(f"Не удалось построить волну: {wave_error}")
-                    if st.button("Удалить аудио", key=f"adel_{item['sha']}"):
-                        st.session_state.studio_audio = [x for x in audio if x["sha"] != item["sha"]]
+                    if st.button("Удалить аудио", key=f"adel_{item['uid']}"):
+                        st.session_state.studio_audio = [x for x in audio if x["uid"] != item["uid"]]
                         st.rerun()
 
 st.header("3. Шкалы плавного появления и затухания")
@@ -353,11 +430,11 @@ if clips:
             with fade_cols[0]:
                 clip["fade_in"] = st.slider("Появление, секунды", 0.0, 3.0,
                     min(3.0, float(clip.get("fade_in", 0.5))), 0.1,
-                    key=f"vfadein_{clip['sha']}")
+                    key=f"vfadein_{clip['uid']}")
             with fade_cols[1]:
                 clip["fade_out"] = st.slider("Затухание, секунды", 0.0, 3.0,
                     min(3.0, float(clip.get("fade_out", 0.5))), 0.1,
-                    key=f"vfadeout_{clip['sha']}")
+                    key=f"vfadeout_{clip['uid']}")
 if audio:
     for idx, item in enumerate(audio):
         with st.container(border=True):
@@ -366,11 +443,11 @@ if audio:
             with fade_cols[0]:
                 item["fade_in"] = st.slider("Нарастание звука, секунды", 0.0, 3.0,
                     min(3.0, float(item.get("fade_in", 0.5))), 0.1,
-                    key=f"afin_{item['sha']}")
+                    key=f"afin_{item['uid']}")
             with fade_cols[1]:
                 item["fade_out"] = st.slider("Затухание звука, секунды", 0.0, 3.0,
                     min(3.0, float(item.get("fade_out", 0.5))), 0.1,
-                    key=f"afout_{item['sha']}")
+                    key=f"afout_{item['uid']}")
 
 st.header("4. Экспорт и предпросмотр")
 left, right = st.columns(2)
