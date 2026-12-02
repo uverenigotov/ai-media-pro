@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import html
-import re
 import tempfile
 from pathlib import Path
 
@@ -67,35 +65,6 @@ def save_upload(upload) -> tuple[Path, str, str]:
         target.write_bytes(data)
     kind = "image" if ext in IMAGE_TYPES else "video" if ext in VIDEO_TYPES else "audio"
     return target, digest, kind
-
-
-def timeline_html(clips: list[dict], audio: list[dict]) -> str:
-    end_points = [
-        float(x["timeline_start"]) + float(x["end"]) - float(x["start"])
-        for x in clips + audio
-    ]
-    total = max(end_points + [1.0])
-    rows = []
-    colors = {"V1": "#2463a6", "V2": "#7651a8", "A1": "#92712c", "A2": "#2d806b"}
-    for lane in ("V1", "V2", "A1", "A2"):
-        items = [x for x in clips + audio if x.get("track") == lane]
-        bars = []
-        for item in items:
-            start = float(item["timeline_start"])
-            duration = float(item["end"]) - float(item["start"])
-            left = max(0, start / total * 100)
-            width = max(1.0, duration / total * 100)
-            label = html.escape(item["name"])
-            bars.append(
-                f'<div class="timeline-clip" title="{label}" '
-                f'style="left:{left:.3f}%;width:{min(width,100-left):.3f}%;background:{colors[lane]}">{label}</div>'
-            )
-        rows.append(
-            f'<div class="timeline-row"><div class="timeline-label">{lane}</div>'
-            f'<div class="timeline-track">{"".join(bars)}</div></div>'
-        )
-    scale = '<div class="timeline-scale"><span>0 сек.</span><span>25%</span><span>50%</span><span>75%</span><span>' + f'{total:.1f} сек.</span></div>'
-    return '<div style="padding:10px;background:#101d30;border:1px solid #334155;border-radius:10px">' + "".join(rows) + scale + '</div>'
 
 
 st.header("1. Материалы")
