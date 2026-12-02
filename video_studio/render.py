@@ -1,4 +1,4 @@
-"""FFmpeg rendering core for the isolated AI MEDIA PRO Video Studio."""
+"""Multi-track FFmpeg renderer for AI MEDIA PRO Video Studio."""
 from __future__ import annotations
 
 import re
@@ -14,13 +14,13 @@ def ffmpeg() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def run_ffmpeg(args: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
+def run_ffmpeg(args: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
     result = subprocess.run(
         [ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *args],
         capture_output=True, text=True, timeout=timeout,
     )
     if result.returncode:
-        raise RuntimeError((result.stderr or "FFmpeg не смог обработать файл.")[-3500:])
+        raise RuntimeError((result.stderr or "FFmpeg не смог обработать файл.")[-5000:])
     return result
 
 
@@ -44,56 +44,114 @@ def probe_duration(path: Path) -> float:
     return 5.0
 
 
-def render_timeline(clips: list[dict], output: Path, size: tuple[int, int],
-                    fps: int, transition: float, music: Path | None,
-                    music_volume: float, crf: int) -> None:
+def _seconds(value: float) -> str:
+    return f"{max(0.0, float(value)):.3f}"
+
+
+def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
+                    size: tuple[int, int], fps: int, transition: float,
+                    crf: int) -> None:
+    """Render V1/V2 visual layers and A1/A2 audio layers onto one MP4 timeline.
+
+    Video source audio is intentionally not mixed in this milestone; audio is
+    supplied as explicit A1/A2 clips so each track has predictable gain.
+    """
     if not clips:
-        raise ValueError("Добавь хотя бы один клип.")
+        raise ValueError("Добавь хотя бы один видеоклип или изображение.")
     w, h = size
+    visual = sorted(clips, key=lambda x: (x.get("track", "V1"), float(x.get("timeline_start", 0))))
+    audio = sorted(audio_clips, key=lambda x: (x.get("track", "A1"), float(x.get("timeline_start", 0))))
+    total = max(
+        [float(c["timeline_start"]) + float(c["end"]) - float(c["start"]) for c in visual]
+        + [float(a["timeline_start"]) + float(a["end"]) - float(a["start"]) for a in audio]
+        + [1.0]
+    )
     with tempfile.TemporaryDirectory(prefix="amp_video_studio_") as tmp:
         work = Path(tmp)
-        segments: list[Path] = []
-        total_duration = 0.0
-        for index, clip in enumerate(clips, start=1):
+        input_args: list[str] = []
+        filters: list[str] = []
+        input_index = 0
+
+        filters.append(f"color=c=black:s={w}x{h}:r={fps}:d={_seconds(total)},format=rgba[base0]")
+        current = "base0"
+        lane_order = {"V1": 0, "V2": 1}
+        for n, clip in enumerate(visual):
             source = Path(clip["path"])
-            duration = float(clip["end"]) - float(clip["start"])
+            source_in = float(clip["start"])
+            duration = float(clip["end"]) - source_in
+            timeline_start = float(clip["timeline_start"])
             if duration <= 0.15:
                 raise ValueError(f"У клипа «{clip['name']}» слишком короткий фрагмент.")
-            fade = min(transition, duration / 3)
-            vf = (
-                f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
-                f"setsar=1,fps={fps},format=yuv420p"
-            )
-            if fade > 0:
-                vf += f",fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0,duration-fade):.3f}:d={fade:.3f}"
-            segment = work / f"segment_{index:03d}.mp4"
-            args: list[str] = []
+            if timeline_start < 0:
+                raise ValueError("Позиция клипа на таймлайне не может быть отрицательной.")
             if clip["kind"] == "image":
                 if source.suffix.lower() == ".gif":
-                    args += ["-stream_loop", "-1", "-i", str(source)]
+                    input_args += ["-stream_loop", "-1", "-i", str(source)]
                 else:
-                    args += ["-loop", "1", "-framerate", str(fps), "-i", str(source)]
-                args += ["-t", f"{duration:.3f}"]
+                    input_args += ["-loop", "1", "-framerate", str(fps), "-i", str(source)]
             else:
-                args += ["-ss", f"{float(clip['start']):.3f}", "-i", str(source),
-                         "-t", f"{duration:.3f}"]
-            args += ["-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast",
-                     "-crf", str(crf), "-movflags", "+faststart", str(segment)]
-            run_ffmpeg(args)
-            segments.append(segment)
-            total_duration += duration
+                input_args += ["-ss", _seconds(source_in), "-i", str(source)]
+            idx = input_index
+            input_index += 1
+            fade = min(float(transition), duration / 3)
+            base_filter = (
+                f"[{idx}:v]trim=duration={_seconds(duration)},setpts=PTS-STARTPTS,"
+                f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                f"setsar=1,fps={fps},format=rgba"
+            )
+            if fade > 0:
+                if clip.get("track", "V1") == "V2":
+                    base_filter += f",fade=t=in:st=0:d={_seconds(fade)}:alpha=1"
+                    base_filter += f",fade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)}:alpha=1"
+                else:
+                    base_filter += f",fade=t=in:st=0:d={_seconds(fade)}"
+                    base_filter += f",fade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)}"
+            base_filter += f",setpts=PTS+{_seconds(timeline_start)}/TB[clip{n}]"
+            filters.append(base_filter)
+            out_label = f"base{n+1}"
+            filters.append(
+                f"[{current}][clip{n}]overlay=0:0:eof_action=pass:shortest=0:"
+                f"enable='between(t,{_seconds(timeline_start)},{_seconds(timeline_start+duration)})'[{out_label}]"
+            )
+            current = out_label
 
-        concat_file = work / "concat.txt"
-        concat_file.write_text("".join(f"file '{p.as_posix()}'\n" for p in segments), encoding="utf-8")
-        silent = work / "silent.mp4"
-        run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(concat_file),
-                    "-c", "copy", "-movflags", "+faststart", str(silent)])
-        if music:
-            run_ffmpeg(["-i", str(silent), "-stream_loop", "-1", "-i", str(music),
-                        "-map", "0:v:0", "-map", "1:a:0", "-t", f"{total_duration:.3f}",
-                        "-af", f"volume={music_volume:.2f},afade=t=in:st=0:d=1.2,afade=t=out:st={max(0,total_duration-1.5):.3f}:d=1.5",
-                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                        "-shortest", "-movflags", "+faststart", str(output)])
+        filters.append(f"[{current}]fps={fps},format=yuv420p[vout]")
+
+        audio_labels: list[str] = []
+        for n, item in enumerate(audio):
+            source = Path(item["path"])
+            source_in = float(item["start"])
+            duration = float(item["end"]) - source_in
+            timeline_start = float(item["timeline_start"])
+            if duration <= 0.05:
+                raise ValueError(f"Аудиофрагмент «{item['name']}» слишком короткий.")
+            input_args += ["-i", str(source)]
+            idx = input_index
+            input_index += 1
+            delay_ms = round(timeline_start * 1000)
+            volume = max(0.0, min(2.0, float(item.get("volume", 1.0))))
+            label = f"aud{n}"
+            filters.append(
+                f"[{idx}:a]atrim=start={_seconds(source_in)}:duration={_seconds(duration)},"
+                f"asetpts=PTS-STARTPTS,volume={volume:.3f},adelay={delay_ms}|{delay_ms},"
+                f"apad=whole_dur={_seconds(total)},atrim=duration={_seconds(total)}[{label}]"
+            )
+            audio_labels.append(f"[{label}]")
+
+        if audio_labels:
+            joined = "".join(audio_labels)
+            filters.append(
+                f"{joined}amix=inputs={len(audio_labels)}:duration=longest:"
+                f"dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+            )
+
+        output.parent.mkdir(parents=True, exist_ok=True)
+        args = [*input_args, "-filter_complex", ";".join(filters), "-map", "[vout]"]
+        if audio_labels:
+            args += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
         else:
-            run_ffmpeg(["-i", str(silent), "-c", "copy", "-movflags", "+faststart", str(output)])
+            args += ["-an"]
+        args += ["-t", _seconds(total), "-c:v", "libx264", "-preset", "veryfast",
+                 "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)]
+        run_ffmpeg(args)
