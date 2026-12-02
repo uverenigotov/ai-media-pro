@@ -94,11 +94,14 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
             idx = input_index
             input_index += 1
             fade = min(float(transition), duration / 3)
+            if clip.get("track", "V1") == "V2":
+                overlay_scale = max(0.15, min(1.0, float(clip.get("overlay_scale", 0.35))))
+                visual_fit = f"scale={round(w*overlay_scale)}:{round(h*overlay_scale)}:force_original_aspect_ratio=decrease"
+            else:
+                visual_fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
             base_filter = (
                 f"[{idx}:v]trim=duration={_seconds(duration)},setpts=PTS-STARTPTS,"
-                f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
-                f"setsar=1,fps={fps},format=rgba"
+                f"{visual_fit},setsar=1,fps={fps},format=rgba"
             )
             effect = clip.get("effect", "Затемнение")
             if fade > 0 and effect == "Затемнение":
@@ -116,7 +119,7 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
             filters.append(base_filter)
             out_label = f"base{n+1}"
             filters.append(
-                f"[{current}][clip{n}]overlay=0:0:eof_action=pass:shortest=0:"
+                f"[{current}][clip{n}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:shortest=0:"
                 f"enable='between(t,{_seconds(timeline_start)},{_seconds(timeline_start+duration)})'[{out_label}]"
             )
             current = out_label
