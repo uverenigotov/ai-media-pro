@@ -191,7 +191,7 @@ else:
     if clips:
         st.subheader("Видеофрагменты")
         for idx, clip in enumerate(list(clips)):
-            with st.expander(f"{idx+1}. {clip['name']} · {clip['track']}", expanded=False):
+            with st.expander(f"{idx+1}. {clip['name']} · {clip['track']}", expanded=True):
                 st.caption("Обрезка: потяни за левую или правую светлую ручку на клипе. Также можно задать точные секунды ниже.")
                 col1, col2, col3 = st.columns(3)
                 with col1:
