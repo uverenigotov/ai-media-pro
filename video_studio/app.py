@@ -10,8 +10,9 @@ import streamlit as st
 
 from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
+from timeline_constraints import video_lane_overlaps
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.7.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -152,6 +153,12 @@ if clips or audio:
         valid_tracks = {"V1", "V2"} if item in clips else {"A1", "A2"}
         if new_track not in valid_tracks:
             new_track = item["track"]
+        if item in clips and video_lane_overlaps(
+            clips, item["sha"], new_track, new_start,
+            max(0.1, float(item["end"]) - float(item["start"])),
+        ):
+            st.warning(f"Перемещение «{item['name']}» отменено: на дорожке {new_track} уже есть фрагмент в этом интервале.")
+            continue
         if abs(float(item["timeline_start"]) - new_start) > 0.005 or item["track"] != new_track:
             item["timeline_start"] = new_start
             item["track"] = new_track
@@ -163,7 +170,7 @@ if clips or audio:
             moved = True
     if moved:
         st.toast("Положение фрагмента на таймлайне обновлено")
-    st.caption("V1 — основной видеоряд · V2 — наложения · A1/A2 — звук. Перетаскивай видео по вертикали между V1/V2, аудио — между A1/A2. Горизонтальное перемещение меняет время начала. Экспорт MP4 учитывает обе координаты.")
+    st.caption("V1 — основной видеоряд · V2 — наложения · A1/A2 — звук. Перетаскивай видео по вертикали между V1/V2, аудио — между A1/A2. Видеофрагменты на одной дорожке не накладываются: при перетаскивании редактор ограничивает их ближайшим свободным местом. V1 и V2 могут идти одновременно; аудио на A1/A2 может накладываться для сведения. Экспорт MP4 учитывает обе координаты.")
 if not clips and not audio:
     st.warning("Загрузи видео или изображение, чтобы начать монтаж.")
 else:
@@ -298,6 +305,7 @@ with st.expander("Что уже предусмотрено и ограничен
 - Вставки располагаются по времени; обрезка задаётся точками входа и выхода.
 - Полоса отображает фактическое положение и длительность фрагментов.
 - Перетаскивание мышью по горизонтали меняет время начала; по вертикали видео переносится между V1/V2, аудио — между A1/A2.
+- Видеофрагменты не могут пересекаться внутри одной видеодорожки: редактор автоматически ограничивает перетаскивание свободным интервалом. V1 и V2 могут перекрываться между собой; аудио на A1/A2 может накладываться.
 - Видео и аудио нельзя случайно перетащить в несовместимый тип дорожки.
 - Переходы применяются при рендеринге; это пока не покадровый realtime-предпросмотр.
 - Звук исходных видеоклипов можно оставить или отключить; громкость регулируется отдельно для каждого клипа.
