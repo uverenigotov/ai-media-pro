@@ -71,6 +71,7 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
         input_args: list[str] = []
         filters: list[str] = []
         input_index = 0
+        source_audio: list[dict] = []
 
         filters.append(f"color=c=black:s={w}x{h}:r={fps}:d={_seconds(total)},format=rgba[base0]")
         current = "base0"
@@ -93,6 +94,16 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                 input_args += ["-ss", _seconds(source_in), "-i", str(source)]
             idx = input_index
             input_index += 1
+            if clip["kind"] == "video" and clip.get("keep_source_audio", True):
+                probe = subprocess.run([ffmpeg(), "-hide_banner", "-i", str(source)],
+                                       capture_output=True, text=True)
+                if re.search(r"Audio:", probe.stderr):
+                    source_audio.append({
+                        "input_index": idx, "duration": duration,
+                        "timeline_start": timeline_start,
+                        "volume": max(0.0, min(2.0, float(clip.get("source_volume", 0.8)))),
+                        "name": clip.get("name", source.name),
+                    })
             fade = min(float(transition), duration / 3)
             if clip.get("track", "V1") == "V2":
                 overlay_scale = max(0.10, min(1.0, float(clip.get("overlay_scale", 0.35))))
@@ -161,8 +172,24 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
             )
             audio_labels.append(f"[{label}]")
 
-        if audio_labels:
-            joined = "".join(audio_labels)
+        for n, item in enumerate(source_audio):
+            idx = item["input_index"]
+            duration = float(item["duration"])
+            timeline_start = float(item["timeline_start"])
+            delay_ms = round(timeline_start * 1000)
+            label = f"srcaud{n}"
+            fade = min(0.5, duration / 3)
+            filters.append(
+                f"[{idx}:a]atrim=duration={_seconds(duration)},asetpts=PTS-STARTPTS,"
+                f"volume={float(item['volume']):.3f},"
+                f"afade=t=in:st=0:d={_seconds(fade)},"
+                f"afade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)},"
+                f"adelay={delay_ms}|{delay_ms},apad=whole_dur={_seconds(total)},"
+                f"atrim=duration={_seconds(total)}[{label}]"
+            )
+            audio_labels.append(f"[{label}]")
+
+        if audio_labels:            joined = "".join(audio_labels)
             filters.append(
                 f"{joined}amix=inputs={len(audio_labels)}:duration=longest:"
                 f"dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
