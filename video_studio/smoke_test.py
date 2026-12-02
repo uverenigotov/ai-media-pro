@@ -26,6 +26,17 @@ if not video_lane_overlaps(slot_items, "a", "V1", 1.5, 2.0):
 if video_lane_overlaps(slot_items, "c", "V2", 0.5, 2.0):
     raise AssertionError("V1/V2 cross-layer overlap should remain allowed")
 
+# Two instances may share one source hash but must have independent timeline identity.
+duplicate_items = [
+    {"uid": "original", "sha": "same-file", "track": "V1", "timeline_start": 0.0, "start": 0.0, "end": 2.0},
+    {"uid": "neighbor", "sha": "other-file", "track": "V1", "timeline_start": 4.0, "start": 0.0, "end": 2.0},
+]
+duplicate_slot = find_nearest_video_slot(duplicate_items, "new-copy", "V1", 2.0, 2.0, 10.0)
+if duplicate_slot is None or abs(duplicate_slot - 2.0) > 0.001:
+    raise AssertionError(f"Copied clip could not occupy the adjacent free slot: {duplicate_slot}")
+if video_lane_overlaps(duplicate_items, "original", "V1", 0.0, 2.0):
+    raise AssertionError("A clip must not collide with itself when checking its own placement")
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     still = root / "still.png"
@@ -77,9 +88,9 @@ with tempfile.TemporaryDirectory() as tmp:
     output = root / "studio-smoke.mp4"
     clips = [
         {"name": "GIF V1", "path": gif, "kind": "image", "start": 0.0,
-         "end": 0.3, "timeline_start": 0.0, "track": "V1", "fade_in": 0.15, "fade_out": 0.15},
+         "end": 0.8, "timeline_start": 0.0, "track": "V1", "fade_in": 0.15, "fade_out": 0.15},
         {"name": "Video V1", "path": source_with_audio, "kind": "video", "start": 0.0,
-         "end": 0.7, "timeline_start": 0.3, "track": "V1", "fade_in": 0.1, "fade_out": 0.1, "keep_source_audio": True, "source_volume": 0.4},
+         "end": 0.7, "timeline_start": 0.8, "track": "V1", "fade_in": 0.1, "fade_out": 0.1, "keep_source_audio": True, "source_volume": 0.4},
         {"name": "Overlay V2", "path": still, "kind": "image", "start": 0.0,
          "end": 0.3, "timeline_start": 0.5, "track": "V2", "fade_in": 0.1, "fade_out": 0.1, "overlay_scale": 0.35, "overlay_x": 80, "overlay_y": 20, "overlay_opacity": 0.8},
     ]
