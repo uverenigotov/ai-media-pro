@@ -14,7 +14,7 @@ from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -421,17 +421,7 @@ else:
                         step=0.1, key=f"vout_{clip['uid']}")
                 with col3:
                     if clip["track"] == "V2":
-                        clip["overlay_scale"] = st.slider("Размер наложения V2", 0.10, 1.0,
-                            float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['uid']}")
-                        clip["overlay_opacity"] = st.slider("Прозрачность V2", 0.05, 1.0,
-                            float(clip.get("overlay_opacity", 1.0)), 0.05, key=f"vopacity_{clip['uid']}")
-                        pos_col1, pos_col2 = st.columns(2)
-                        with pos_col1:
-                            clip["overlay_x"] = st.slider("Положение по горизонтали", 0.0, 100.0,
-                                float(clip.get("overlay_x", 50.0)), 1.0, key=f"vx_{clip['uid']}")
-                        with pos_col2:
-                            clip["overlay_y"] = st.slider("Положение по вертикали", 0.0, 100.0,
-                                float(clip.get("overlay_y", 50.0)), 1.0, key=f"vy_{clip['uid']}")
+                        st.caption("Положение, размер и прозрачность V2 настраиваются в отдельном блоке над предпросмотром.")
                     if clip["kind"] == "video":
                         clip["keep_source_audio"] = st.checkbox("Сохранить звук исходного видео",
                             value=bool(clip.get("keep_source_audio", True)), key=f"vsourceaudio_{clip['uid']}")
@@ -512,7 +502,48 @@ with st.expander("3. Плавное появление и затухание —
                         min(3.0, float(item.get("fade_out", 0.5))), 0.1,
                         key=f"afout_{item['uid']}")
 
-with st.expander("4. Предпросмотр и экспорт MP4", expanded=False):
+with st.expander("4. Управление положением видео V2", expanded=True):
+    v2_clips = [clip for clip in clips if clip.get("track") == "V2"]
+    if not v2_clips:
+        st.info("Перетащи видеоклип на дорожку V2 — здесь появятся настройки его положения, размера и прозрачности.")
+    else:
+        v2_ids = [clip["uid"] for clip in v2_clips]
+        v2_names = {clip["uid"]: f"{idx + 1}. {clip['name']}" for idx, clip in enumerate(v2_clips)}
+        selected_v2_id = st.selectbox(
+            "Выбери видеоклип на дорожке V2",
+            options=v2_ids,
+            format_func=lambda uid: v2_names.get(uid, uid),
+            key="studio_v2_control_clip",
+        )
+        selected_v2_clip = next(clip for clip in v2_clips if clip["uid"] == selected_v2_id)
+        size_col, opacity_col = st.columns(2)
+        with size_col:
+            selected_v2_clip["overlay_scale"] = st.slider(
+                "Размер видео V2", 0.10, 1.0,
+                float(selected_v2_clip.get("overlay_scale", 0.35)), 0.05,
+                key=f"v2panel_scale_{selected_v2_id}",
+            )
+        with opacity_col:
+            selected_v2_clip["overlay_opacity"] = st.slider(
+                "Прозрачность видео V2", 0.05, 1.0,
+                float(selected_v2_clip.get("overlay_opacity", 1.0)), 0.05,
+                key=f"v2panel_opacity_{selected_v2_id}",
+            )
+        x_col, y_col = st.columns(2)
+        with x_col:
+            selected_v2_clip["overlay_x"] = st.slider(
+                "Положение по горизонтали", 0.0, 100.0,
+                float(selected_v2_clip.get("overlay_x", 50.0)), 1.0,
+                key=f"v2panel_x_{selected_v2_id}",
+            )
+        with y_col:
+            selected_v2_clip["overlay_y"] = st.slider(
+                "Положение по вертикали", 0.0, 100.0,
+                float(selected_v2_clip.get("overlay_y", 50.0)), 1.0,
+                key=f"v2panel_y_{selected_v2_id}",
+            )
+
+with st.expander("5. Предпросмотр и экспорт MP4", expanded=False):
     left, right = st.columns(2)
     with left:
         fmt = st.selectbox("Формат кадра", list(FORMATS), index=0)
@@ -571,17 +602,3 @@ with st.expander("4. Предпросмотр и экспорт MP4", expanded=F
         st.download_button("⬇️ Скачать готовый MP4", data=video_data,
             file_name="AI_MEDIA_PRO_VIDEO_STUDIO.mp4", mime="video/mp4", use_container_width=True)
 
-with st.expander("Что уже предусмотрено и ограничения этого этапа"):
-    st.markdown("""
-- V1 — основной видеоряд; V2 — дополнительный слой/наложения.
-- A1 и A2 — отдельные аудиодорожки с индивидуальной громкостью.
-- Вставки располагаются по времени; обрезка задаётся точками входа и выхода.
-- Полоса отображает фактическое положение и длительность фрагментов.
-- Перетаскивание мышью по горизонтали меняет время начала; по вертикали видео переносится между V1/V2, аудио — между A1/A2.
-- Видеофрагменты не могут пересекаться внутри одной видеодорожки: редактор автоматически ограничивает перетаскивание свободным интервалом. V1 и V2 могут перекрываться между собой; аудио на A1/A2 может накладываться.
-- Видео и аудио нельзя случайно перетащить в несовместимый тип дорожки.
-- Переходы применяются при рендеринге; это пока не покадровый realtime-предпросмотр.
-- Звук исходных видеоклипов можно оставить или отключить; громкость регулируется отдельно для каждого клипа.
-- Файлы хранятся во временном сеансе Streamlit Cloud. Скачивай готовый MP4.
-- Нет прямого Canva API, платных API или автоматической публикации.
-""")
