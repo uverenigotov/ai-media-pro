@@ -116,8 +116,9 @@ if video_uploads:
         )
         st.session_state.studio_clips.append({
             "name": upload.name, "path": str(path), "sha": digest, "kind": kind,
-            "start": 0.0, "end": duration, "timeline_start": v1_end,
+            "start": 0.0, "end": duration, "source_duration": duration, "timeline_start": v1_end,
             "track": "V1", "effect": "Затемнение", "overlay_scale": 0.35,
+            "overlay_x": 50.0, "overlay_y": 50.0, "overlay_opacity": 1.0,
         })
         known.add(digest)
 
@@ -171,7 +172,7 @@ else:
                         step=0.1, key=f"vin_{clip['sha']}")
                     clip["end"] = st.number_input("Конец исходника, сек.",
                         min_value=float(clip["start"]) + 0.2,
-                        max_value=max(float(clip["duration"]) if "duration" in clip else probe_duration(Path(clip["path"])),
+                        max_value=max(float(clip.get("source_duration", probe_duration(Path(clip["path"])))),
                                       float(clip["start"]) + 0.2),
                         value=max(float(clip["end"]), float(clip["start"]) + 0.2),
                         step=0.1, key=f"vout_{clip['sha']}")
@@ -181,8 +182,17 @@ else:
                         index=["Затемнение", "Вспышка", "Размытие", "Без эффекта"].index(clip.get("effect", "Затемнение")),
                         key=f"veffect_{clip['sha']}")
                     if clip["track"] == "V2":
-                        clip["overlay_scale"] = st.slider("Размер наложения V2", 0.15, 1.0,
+                        clip["overlay_scale"] = st.slider("Размер наложения V2", 0.10, 1.0,
                             float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['sha']}")
+                        clip["overlay_opacity"] = st.slider("Прозрачность V2", 0.05, 1.0,
+                            float(clip.get("overlay_opacity", 1.0)), 0.05, key=f"vopacity_{clip['sha']}")
+                        pos_col1, pos_col2 = st.columns(2)
+                        with pos_col1:
+                            clip["overlay_x"] = st.slider("Положение по горизонтали", 0.0, 100.0,
+                                float(clip.get("overlay_x", 50.0)), 1.0, key=f"vx_{clip['sha']}")
+                        with pos_col2:
+                            clip["overlay_y"] = st.slider("Положение по вертикали", 0.0, 100.0,
+                                float(clip.get("overlay_y", 50.0)), 1.0, key=f"vy_{clip['sha']}")
                     st.caption(f"{Path(clip['path']).stat().st_size/1024/1024:.1f} МБ")
                     if st.button("Удалить фрагмент", key=f"vdel_{clip['sha']}"):
                         st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
