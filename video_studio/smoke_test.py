@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
         {"name": "Video V1", "path": source_video, "kind": "video", "start": 0.0,
          "end": 0.7, "timeline_start": 0.3, "track": "V1", "effect": "Вспышка"},
         {"name": "Overlay V2", "path": still, "kind": "image", "start": 0.0,
-         "end": 0.3, "timeline_start": 0.5, "track": "V2", "effect": "Размытие"},
+         "end": 0.3, "timeline_start": 0.5, "track": "V2", "effect": "Размытие", "overlay_scale": 0.35},
     ]
     audio = [
         {"name": "A1", "path": tone, "start": 0.0, "end": 1.0,
