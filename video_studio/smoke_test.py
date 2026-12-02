@@ -77,11 +77,11 @@ with tempfile.TemporaryDirectory() as tmp:
     output = root / "studio-smoke.mp4"
     clips = [
         {"name": "GIF V1", "path": gif, "kind": "image", "start": 0.0,
-         "end": 0.3, "timeline_start": 0.0, "track": "V1", "effect": "Затемнение"},
+         "end": 0.3, "timeline_start": 0.0, "track": "V1", "fade_in": 0.15, "fade_out": 0.15},
         {"name": "Video V1", "path": source_with_audio, "kind": "video", "start": 0.0,
-         "end": 0.7, "timeline_start": 0.3, "track": "V1", "effect": "Вспышка", "keep_source_audio": True, "source_volume": 0.4},
+         "end": 0.7, "timeline_start": 0.3, "track": "V1", "fade_in": 0.1, "fade_out": 0.1, "keep_source_audio": True, "source_volume": 0.4},
         {"name": "Overlay V2", "path": still, "kind": "image", "start": 0.0,
-         "end": 0.3, "timeline_start": 0.5, "track": "V2", "effect": "Размытие", "overlay_scale": 0.35, "overlay_x": 80, "overlay_y": 20, "overlay_opacity": 0.8},
+         "end": 0.3, "timeline_start": 0.5, "track": "V2", "fade_in": 0.1, "fade_out": 0.1, "overlay_scale": 0.35, "overlay_x": 80, "overlay_y": 20, "overlay_opacity": 0.8},
     ]
     audio = [
         {"name": "A1", "path": tone, "start": 0.0, "end": 1.0,
@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as tmp:
          "timeline_start": 0.2, "track": "A2", "volume": 0.1,
          "fade_in": 0.1, "fade_out": 0.1},
     ]
-    render_timeline(clips, audio, output, (360, 640), 10, 0.1, 27)
+    render_timeline(clips, audio, output, (360, 640), 10, 27)
     probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True)
     metadata = probe.stderr
     if "Video:" not in metadata or "Audio:" not in metadata:
