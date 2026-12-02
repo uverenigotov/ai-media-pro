@@ -1,19 +1,27 @@
-# AI MEDIA PRO — Video Studio (isolated MVP)
+# AI MEDIA PRO — Video Studio (isolated multi-track MVP)
 
-Separate browser-based editor for combining Canva-exported MP4 clips, other video files, animated GIFs and still images into one MP4.
+A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio.
 
-## Current MVP
+## Current implementation
 
-- Multiple video clips: MP4, MOV, M4V, MKV, WEBM.
-- Animated GIF and still images: GIF, PNG, JPG/JPEG, WEBP.
-- Per-video trim in/out points.
-- Clip order by position number.
-- Fit to vertical 9:16, horizontal 16:9 or square 1:1, HD and Full HD.
-- 24/25/30 FPS.
-- Simple fade-to-black transitions between segments.
-- Optional music track with volume and fade in/out.
-- H.264 MP4 export and browser preview/download.
-- Does not automatically save source files to the existing media library.
+- **V1** — primary video/image/GIF lane with trim in/out and timeline placement.
+- **V2** — picture-in-picture / overlay lane with adjustable overlay size, timeline placement and trim.
+- **A1 / A2** — two independent audio lanes with timeline placement, trim, individual volume, fade-in and fade-out.
+- Timeline visualization with lane labels and clip blocks.
+- Per-clip transition treatments: fade to/from black, flash and blur.
+- MP4 H.264 export, browser preview and download.
+- Output presets: vertical 9:16, horizontal 16:9 and square 1:1, HD and Full HD; 24/25/30 FPS.
+- GIF and still-image sources can be mixed with video clips.
+- Smoke test renders V1 + V2 + A1 + A2 and decodes the resulting MP4.
+
+## Current interaction limits
+
+- Timeline positions are edited with numeric controls; drag-and-drop clip movement and a waveform display are not implemented yet.
+- Preview is the rendered MP4, not a live frame-accurate playback monitor.
+- Source audio embedded in video clips is not mixed automatically in this milestone; use A1/A2 for audio.
+- V2 overlays are centered and have a size control; free x/y positioning and alpha/keyframe animation are future improvements.
+- Transition effects are applied during export, not previewed live.
+- This is an incremental MVP; run the smoke test before treating a build as verified.
 
 ## Run locally
 
@@ -26,22 +34,14 @@ py -m venv .venv
 ## Streamlit Community Cloud
 
 - Repository: `uverenigotov/ai-media-pro`
-- Branch: `feature/video-studio-isolated` (preview only until approved)
+- Branch: `feature/video-studio-isolated` (isolated preview branch)
 - Main file: `video_studio/app.py`
-- Requirements file: `video_studio/requirements.txt`
+- App-specific dependencies: `video_studio/requirements.txt`
 
 ## Isolation and safety
 
 - Separate directory, entry point and dependency file.
 - Does not import or modify `smm_planner_pro_vmf.py`, `media_library.py` or `video_engine/app.py`.
-- Does not change the existing Windows Video Engine Lite 1.0.3 package.
-- Does not use paid generation APIs, Canva credentials, OAuth secrets or social publishing.
-- Canva MP4 is exported by the user and uploaded to this editor manually.
-- Uploads and output are held in temporary session storage; Streamlit Cloud storage is ephemeral. Download finished MP4s before leaving/restarting the app.
-
-## MVP limitations
-
-- Transition is fade-to-black/fade-in, not a true overlapping crossfade yet.
-- No multi-track timeline, title animation, keyframes, color grading or captions yet.
-- No guaranteed 4K export in this first version; HD/Full HD are the supported presets.
-- No direct Canva REST video-generation API is assumed or used.
+- Does not change the existing Windows Video Engine Lite package.
+- No paid generation APIs, Canva credentials, OAuth secrets or social publishing.
+- Uploads and outputs use temporary session storage; download finished MP4 files before leaving or restarting the app.
