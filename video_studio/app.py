@@ -14,7 +14,7 @@ from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -45,6 +45,40 @@ div.stButton>button,div.stDownloadButton>button{border-radius:10px;font-weight:6
 [data-testid="stVideo"]{max-width:340px!important}
 [data-testid="stVideo"] video{max-height:180px!important;width:320px!important;object-fit:contain!important}
 .timeline-scale{display:flex;justify-content:space-between;color:#94a3b8;font-size:10px;margin-left:46px}
+
+/* Compact desktop controls without hiding editor features */
+div.stButton>button,div.stDownloadButton>button{
+  min-height:1.85rem!important;
+  padding:.28rem .58rem!important;
+  font-size:.82rem!important;
+  line-height:1.15!important;
+  border-radius:7px!important;
+}
+[data-testid="stFileUploader"] section{
+  min-height:unset!important;
+  padding:.45rem .6rem!important;
+  gap:.25rem!important;
+}
+[data-testid="stFileUploader"] button{
+  min-height:1.55rem!important;
+  padding:.18rem .48rem!important;
+  font-size:.78rem!important;
+}
+[data-testid="stExpander"] details summary{
+  padding:.38rem .65rem!important;
+  min-height:2rem!important;
+}
+[data-testid="stExpander"] details>div{
+  padding:.45rem .65rem .6rem!important;
+}
+[data-testid="stHorizontalBlock"]{gap:.65rem!important}
+[data-testid="stVerticalBlock"]{gap:.55rem!important}
+.stApp input,.stApp textarea,[data-baseweb="select"]>div{
+  min-height:1.9rem!important;
+  font-size:.84rem!important;
+}
+[data-testid="stSlider"]{padding-top:.1rem!important;padding-bottom:.1rem!important}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -76,7 +110,7 @@ def save_upload(upload) -> tuple[Path, str, str]:
     return target, digest, kind
 
 
-with st.expander("1. Материалы — загрузка видео, изображений и аудио", expanded=False):
+with st.expander("1. Материалы — видео, изображения, музыка и звуковые эффекты", expanded=True):
     video_uploads = st.file_uploader(
         "Видео, GIF и изображения",
         type=sorted(x.lstrip(".") for x in IMAGE_TYPES | VIDEO_TYPES),
