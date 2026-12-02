@@ -8,8 +8,23 @@ import imageio_ffmpeg
 from PIL import Image
 
 from render import audio_waveform, probe_duration, render_timeline
+from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
 
 ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+# Same-lane video clips must not overlap; V1 and V2 remain independent layers.
+slot_items = [
+    {"sha": "a", "track": "V1", "timeline_start": 0.0, "start": 0.0, "end": 2.0},
+    {"sha": "b", "track": "V1", "timeline_start": 3.0, "start": 0.0, "end": 5.0},
+    {"sha": "c", "track": "V2", "timeline_start": 0.5, "start": 0.0, "end": 2.5},
+]
+slot = find_nearest_video_slot(slot_items, "a", "V1", 2.5, 2.0, 10.0)
+if slot is None or abs(slot - 1.0) > 0.001:
+    raise AssertionError(f"Nearest free video slot was incorrect: {slot}")
+if not video_lane_overlaps(slot_items, "a", "V1", 1.5, 2.0):
+    raise AssertionError("Overlapping V1 placement was not detected")
+if video_lane_overlaps(slot_items, "a", "V2", 0.5, 2.0):
+    raise AssertionError("V1/V2 cross-layer overlap should remain allowed")
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
