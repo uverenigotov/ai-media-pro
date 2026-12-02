@@ -5,6 +5,30 @@ export default function(component) {
   if (!ruler || !lanesRoot) return;
   const items = Array.isArray(data?.items) ? data.items : [];
   const laneNames = ["V1","V2","A1","A2"];
+  const videoLanes = ["V1","V2"];
+  const nearestVideoSlot = (movingId, lane, desiredStart, duration) => {
+    const occupied = items
+      .filter(x => x.id !== movingId && x.track === lane && videoLanes.includes(x.track))
+      .map(x => ({start: Math.max(0, Number(x.timeline_start || 0)),
+                  end: Math.max(0, Number(x.timeline_start || 0)) + Math.max(0.1, Number(x.duration || 0.1))}))
+      .sort((a,b) => a.start - b.start);
+    const maxStart = Math.max(0, total - duration);
+    const slots = [];
+    let cursor = 0;
+    for (const clip of occupied) {
+      const high = Math.min(maxStart, clip.start - duration);
+      if (high >= cursor) slots.push([cursor, high]);
+      cursor = Math.max(cursor, clip.end);
+    }
+    if (maxStart >= cursor) slots.push([cursor, maxStart]);
+    if (!slots.length) return null;
+    let best = null;
+    for (const [low, high] of slots) {
+      const value = Math.max(low, Math.min(high, desiredStart));
+      if (best === null || Math.abs(value - desiredStart) < Math.abs(best - desiredStart)) best = value;
+    }
+    return best;
+  };
   const maxEnd = Math.max(10, ...items.map(x => Number(x.timeline_start||0)+Number(x.duration||0)));
   const total = Math.ceil((maxEnd + 5) / 5) * 5;
   const pxPerSecond = 72;
@@ -48,20 +72,31 @@ export default function(component) {
         clip.classList.add("dragging");
         clip.setPointerCapture(event.pointerId);
         const originalTrack = item.track;
-        const videoTracks = ["V1","V2"];
-        const audioTracks = ["A1","A2"];
-        const allowedTracks = videoTracks.includes(originalTrack) ? videoTracks : audioTracks;
+        const isVideo = videoLanes.includes(originalTrack);
+        const allowedTracks = isVideo ? videoLanes : ["A1","A2"];
+        const duration = Math.max(0.1, Number(item.duration || 0.1));
         let targetTrack = originalTrack;
+        let finalLeft = initialLeft;
         const move=e=>{
-          const next=Math.min(trackWidth-clip.offsetWidth,Math.max(0,initialLeft+(e.clientX-startX)));
-          clip.style.left=next+"px";
+          const desired = Math.max(0, (initialLeft + (e.clientX-startX)) / pxPerSecond);
           const underPointer=document.elementFromPoint(e.clientX,e.clientY);
           const lane=underPointer?.closest(".amp-lane");
           const candidate=lane?.dataset.track;
-          if(candidate && allowedTracks.includes(candidate)) {
-            targetTrack=candidate;
-            lanesRoot.querySelectorAll(".amp-lane").forEach(row=>row.classList.toggle("drop-target",row.dataset.track===targetTrack));
+          if(candidate && allowedTracks.includes(candidate)) targetTrack=candidate;
+          let seconds;
+          if (isVideo) {
+            seconds = nearestVideoSlot(item.id, targetTrack, desired, duration);
+            if (seconds === null) {
+              targetTrack = originalTrack;
+              seconds = nearestVideoSlot(item.id, originalTrack, desired, duration);
+            }
+          } else {
+            seconds = Math.min(Math.max(0, total-duration), desired);
           }
+          if (seconds === null) seconds = Number(item.timeline_start || 0);
+          finalLeft = seconds * pxPerSecond;
+          clip.style.left=finalLeft+"px";
+          lanesRoot.querySelectorAll(".amp-lane").forEach(row=>row.classList.toggle("drop-target",row.dataset.track===targetTrack));
         };
         const finish=e=>{
           clip.classList.remove("dragging");
@@ -69,7 +104,7 @@ export default function(component) {
           clip.removeEventListener("pointermove",move);
           clip.removeEventListener("pointerup",finish);
           clip.removeEventListener("pointercancel",finish);
-          const seconds=Math.round((Math.max(0,parseFloat(clip.style.left)||0)/pxPerSecond)*100)/100;
+          const seconds=Math.round((Math.max(0,finalLeft)/pxPerSecond)*100)/100;
           const positions=items.map(x=>({
             id:x.id,
             timeline_start:x.id===item.id?seconds:Number(x.timeline_start||0),
