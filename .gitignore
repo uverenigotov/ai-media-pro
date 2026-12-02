@@ -1,0 +1,9 @@
+# Local publishing module data (never commit uploaded media or SQLite state)
+data/publishing.sqlite3
+data/publishing.sqlite3-*
+data/publishing_media/
+
+# Python runtime artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
