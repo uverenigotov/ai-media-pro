@@ -6,11 +6,18 @@ export default function(component) {
   const items = Array.isArray(data?.items) ? data.items : [];
   const laneNames = ["V1","V2","A1","A2"];
   const videoLanes = ["V1","V2"];
+  const totalEnd = Math.max(10, ...items.map(x => Number(x.timeline_start||0)+Number(x.duration||0)));
+  const total = Math.ceil((totalEnd + 5) / 5) * 5;
+  const pxPerSecond = 72;
+  const trackWidth = Math.max(720, total * pxPerSecond);
+
   const nearestVideoSlot = (movingId, lane, desiredStart, duration) => {
     const occupied = items
-      .filter(x => x.id !== movingId && x.track === lane && videoLanes.includes(x.track))
-      .map(x => ({start: Math.max(0, Number(x.timeline_start || 0)),
-                  end: Math.max(0, Number(x.timeline_start || 0)) + Math.max(0.1, Number(x.duration || 0.1))}))
+      .filter(x => x.id !== movingId && x.track === lane)
+      .map(x => ({
+        start: Math.max(0, Number(x.timeline_start || 0)),
+        end: Math.max(0, Number(x.timeline_start || 0)) + Math.max(0.1, Number(x.duration || 0.1))
+      }))
       .sort((a,b) => a.start - b.start);
     const maxStart = Math.max(0, total - duration);
     const slots = [];
@@ -29,10 +36,7 @@ export default function(component) {
     }
     return best;
   };
-  const maxEnd = Math.max(10, ...items.map(x => Number(x.timeline_start||0)+Number(x.duration||0)));
-  const total = Math.ceil((maxEnd + 5) / 5) * 5;
-  const pxPerSecond = 72;
-  const trackWidth = Math.max(720, total * pxPerSecond);
+
   const old = parentElement.querySelector(".amp-scroll");
   if (old) old.remove();
   const scroll = document.createElement("div");
@@ -51,11 +55,19 @@ export default function(component) {
   }
   inner.appendChild(ruler);
   lanesRoot.replaceChildren();
+
   for (const lane of laneNames) {
-    const row=document.createElement("div"); row.className="amp-lane"; row.dataset.track=lane;
-    const label=document.createElement("div"); label.className="amp-lane-label"; label.textContent=lane;
-    const track=document.createElement("div"); track.className="amp-track"; track.style.width=trackWidth+"px";
+    const row=document.createElement("div");
+    row.className="amp-lane";
+    row.dataset.track=lane;
+    const label=document.createElement("div");
+    label.className="amp-lane-label";
+    label.textContent=lane;
+    const track=document.createElement("div");
+    track.className="amp-track";
+    track.style.width=trackWidth+"px";
     row.append(label,track);
+
     for (const item of items.filter(x=>x.track===lane)) {
       const clip=document.createElement("div");
       clip.className="amp-clip "+lane.toLowerCase();
@@ -64,42 +76,66 @@ export default function(component) {
       clip.style.width=Math.max(26,Number(item.duration||1)*pxPerSecond)+"px";
       clip.textContent=item.name || "Фрагмент";
       clip.title=(item.name||"Фрагмент")+" · "+Number(item.timeline_start||0).toFixed(2)+" сек.";
+
       clip.addEventListener("pointerdown", event=>{
         if(event.button!==0) return;
         event.preventDefault();
         const startX=event.clientX;
+        const startY=event.clientY;
         const initialLeft=parseFloat(clip.style.left)||0;
+        const originalTrack=item.track;
+        const isVideo=videoLanes.includes(originalTrack);
+        const allowedTracks=isVideo?videoLanes:["A1","A2"];
+        const duration=Math.max(0.1,Number(item.duration||0.1));
+        const laneRows=Array.from(lanesRoot.querySelectorAll(".amp-lane"));
+        const originalRowIndex=laneNames.indexOf(originalTrack);
+        let targetTrack=originalTrack;
+        let finalLeft=initialLeft;
+        let movedVertically=false;
+
+        const getTargetLane = (clientY) => {
+          const row = laneRows.find(candidate => {
+            const rect=candidate.getBoundingClientRect();
+            return clientY>=rect.top && clientY<=rect.bottom;
+          });
+          const candidate=row?.dataset.track;
+          return candidate && allowedTracks.includes(candidate) ? candidate : null;
+        };
+
         clip.classList.add("dragging");
         clip.setPointerCapture(event.pointerId);
-        const originalTrack = item.track;
-        const isVideo = videoLanes.includes(originalTrack);
-        const allowedTracks = isVideo ? videoLanes : ["A1","A2"];
-        const duration = Math.max(0.1, Number(item.duration || 0.1));
-        let targetTrack = originalTrack;
-        let finalLeft = initialLeft;
+
         const move=e=>{
-          const desired = Math.max(0, (initialLeft + (e.clientX-startX)) / pxPerSecond);
-          const underPointer=document.elementFromPoint(e.clientX,e.clientY);
-          const lane=underPointer?.closest(".amp-lane");
-          const candidate=lane?.dataset.track;
-          if(candidate && allowedTracks.includes(candidate)) targetTrack=candidate;
+          const desired=Math.max(0,(initialLeft+(e.clientX-startX))/pxPerSecond);
+          const candidate=getTargetLane(e.clientY);
+          if(candidate) targetTrack=candidate;
+
           let seconds;
-          if (isVideo) {
-            seconds = nearestVideoSlot(item.id, targetTrack, desired, duration);
-            if (seconds === null) {
-              targetTrack = originalTrack;
-              seconds = nearestVideoSlot(item.id, originalTrack, desired, duration);
+          if(isVideo){
+            seconds=nearestVideoSlot(item.id,targetTrack,desired,duration);
+            if(seconds===null){
+              targetTrack=originalTrack;
+              seconds=nearestVideoSlot(item.id,originalTrack,desired,duration);
             }
           } else {
-            seconds = Math.min(Math.max(0, total-duration), desired);
+            seconds=Math.min(Math.max(0,total-duration),desired);
           }
-          if (seconds === null) seconds = Number(item.timeline_start || 0);
-          finalLeft = seconds * pxPerSecond;
+          if(seconds===null) seconds=Number(item.timeline_start||0);
+          finalLeft=seconds*pxPerSecond;
           clip.style.left=finalLeft+"px";
-          lanesRoot.querySelectorAll(".amp-lane").forEach(row=>row.classList.toggle("drop-target",row.dataset.track===targetTrack));
+
+          const targetIndex=laneNames.indexOf(targetTrack);
+          const rowDelta=targetIndex-originalRowIndex;
+          movedVertically=rowDelta!==0;
+          clip.style.transform=movedVertically?("translateY("+(rowDelta*52)+"px)"):"";
+          lanesRoot.querySelectorAll(".amp-lane").forEach(row=>
+            row.classList.toggle("drop-target",row.dataset.track===targetTrack)
+          );
         };
-        const finish=e=>{
+
+        const finish=()=>{
           clip.classList.remove("dragging");
+          clip.style.transform="";
           lanesRoot.querySelectorAll(".amp-lane").forEach(row=>row.classList.remove("drop-target"));
           clip.removeEventListener("pointermove",move);
           clip.removeEventListener("pointerup",finish);
