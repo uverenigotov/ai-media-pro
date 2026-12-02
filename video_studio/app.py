@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 import streamlit as st
+from streamlit_sortables import sort_items
 
 from render import probe_duration, render_timeline
 
@@ -150,6 +151,56 @@ clips = st.session_state.studio_clips
 audio = st.session_state.studio_audio
 
 st.header("2. Монтажная шкала")
+if clips or audio:
+    st.subheader("Перетаскивание фрагментов между дорожками")
+    st.caption("Перетаскивай карточки внутри дорожки для изменения порядка или между дорожками V1/V2/A1/A2. После изменения порядок дорожки автоматически перестраивается с учётом длительности клипов.")
+    by_token = {}
+    lane_specs = [("V1", clips), ("V2", clips), ("A1", audio), ("A2", audio)]
+    lane_payload = []
+    for lane, collection in lane_specs:
+        labels = []
+        for item in collection:
+            if item.get("track") == lane:
+                token = f"{lane}:{item['sha']}"
+                by_token[token] = item
+                labels.append(f"{token}::{item['name']}")
+        lane_payload.append({"header": lane, "items": labels})
+    sorted_payload = sort_items(
+        lane_payload, multi_containers=True, direction="horizontal",
+        key="video_studio_timeline_sortable",
+        custom_style="""
+        .sortable-component {background:#0d192b;border:1px solid #334155;border-radius:10px;padding:8px}
+        .sortable-container {background:#14243a;border-radius:8px;min-width:150px}
+        .sortable-container-header {color:#eaf2ff;font-weight:700}
+        .sortable-item {background:#315f91;color:#fff;border-radius:6px;padding:8px;margin:4px;cursor:grab}
+        """
+    )
+    if sorted_payload:
+        new_assignments = {}
+        for lane_data in sorted_payload:
+            lane = lane_data.get("header", "")
+            for label in lane_data.get("items", []):
+                token = label.split("::", 1)[0]
+                if token in by_token:
+                    new_assignments[token] = (lane, label)
+        changed = False
+        for lane_data in sorted_payload:
+            lane = lane_data.get("header", "")
+            cursor = 0.0
+            for label in lane_data.get("items", []):
+                token = label.split("::", 1)[0]
+                item = by_token.get(token)
+                if item is None:
+                    continue
+                duration = max(0.1, float(item["end"]) - float(item["start"]))
+                if item.get("track") != lane or abs(float(item.get("timeline_start", 0.0)) - cursor) > 0.001:
+                    changed = True
+                item["track"] = lane
+                item["timeline_start"] = cursor
+                cursor += duration
+        if changed:
+            st.rerun()
+
 if not clips and not audio:
     st.warning("Загрузи видео или изображение, чтобы начать монтаж.")
 else:
