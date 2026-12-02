@@ -93,17 +93,26 @@ def initialize(db_path: str | Path) -> None:
         )
 
 
-def register_media(db_path: str | Path, media: dict[str, Any]) -> None:
+def register_media(db_path: str | Path, media: dict[str, Any]) -> str:
+    """Register media and return the canonical key (deduplicated by SHA-256)."""
     with connect(db_path) as conn:
+        existing = conn.execute(
+            "SELECT media_key FROM publishing_media WHERE sha256=?",
+            (media["sha256"],),
+        ).fetchone()
+        if existing:
+            return str(existing["media_key"])
+        media_key = str(media["media_key"])
         conn.execute(
-            """INSERT OR IGNORE INTO publishing_media
+            """INSERT INTO publishing_media
                (media_key, original_name, stored_name, mime_type, size_bytes, sha256, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (
-                media["media_key"], media["original_name"], media["stored_name"],
+                media_key, media["original_name"], media["stored_name"],
                 media["mime_type"], int(media["size_bytes"]), media["sha256"], utc_now(),
             ),
         )
+        return media_key
 
 
 def create_jobs(
@@ -131,7 +140,6 @@ def create_jobs(
     if status == "planned" and not scheduled_at_utc:
         raise ValueError("Для запланированной задачи укажите дату и время.")
     if scheduled_at_utc:
-        # Require explicit UTC offset to avoid ambiguous local timestamps.
         parsed = datetime.fromisoformat(scheduled_at_utc)
         if parsed.tzinfo is None:
             raise ValueError("Время расписания должно содержать часовой пояс.")
