@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -13,7 +14,7 @@ from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import video_lane_overlaps
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -41,6 +42,8 @@ div.stButton>button,div.stDownloadButton>button{border-radius:10px;font-weight:6
 .timeline-label{width:38px;min-width:38px;color:#cbd5e1;font-weight:700;font-size:12px}
 .timeline-track{position:relative;flex:1;height:32px;background:#0b1525;border:1px solid #334155;border-radius:6px;overflow:hidden}
 .timeline-clip{position:absolute;top:3px;height:24px;border-radius:4px;padding:4px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:white;font-size:11px;box-sizing:border-box}
+[data-testid="stVideo"]{max-width:340px!important}
+[data-testid="stVideo"] video{max-height:180px!important;width:320px!important;object-fit:contain!important}
 .timeline-scale{display:flex;justify-content:space-between;color:#94a3b8;font-size:10px;margin-left:46px}
 </style>
 """, unsafe_allow_html=True)
@@ -113,7 +116,7 @@ if audio_uploads:
         )
         st.session_state.studio_audio.append({
             "name": upload.name, "path": str(path), "sha": digest, "kind": "audio",
-            "start": 0.0, "end": duration, "timeline_start": a1_end,
+            "start": 0.0, "end": duration, "source_duration": duration, "timeline_start": a1_end,
             "track": "A1", "volume": 0.8, "fade_in": 0.5, "fade_out": 0.5,
         })
         known_audio.add(digest)
@@ -123,7 +126,7 @@ audio = st.session_state.studio_audio
 
 st.header("2. Монтажная шкала")
 if clips or audio:
-    st.subheader("Монтажная шкала — двигай клипы и тяни за края для обрезки")
+    st.subheader("Монтажная шкала — тяни за края для обрезки, ПКМ для удаления и разрезания")
     timeline_items = []
     item_lookup = {}
     for item in clips:
@@ -143,8 +146,54 @@ if clips or audio:
             "id": item_id, "name": item["name"], "track": item["track"],
             "timeline_start": float(item["timeline_start"]),
             "duration": max(0.1, float(item["end"]) - float(item["start"])),
+            "source_start": float(item["start"]), "source_end": float(item["end"]),
+            "source_duration": float(item.get("source_duration", item["end"])),
         })
-    timeline_result = timeline_editor(timeline_items)
+    timeline_result = timeline_editor(
+        timeline_items,
+        playhead=float(st.session_state.get("studio_playhead", 0.0)),
+        selected_id=st.session_state.get("studio_selected_id"),
+    )
+    if timeline_result.selected is not None:
+        st.session_state.studio_selected_id = str(timeline_result.selected)
+    if timeline_result.playhead is not None:
+        st.session_state.studio_playhead = max(0.0, float(timeline_result.playhead))
+    deleted_id = timeline_result.deleted
+    if deleted_id:
+        deleted_item = item_lookup.get(str(deleted_id))
+        if deleted_item is not None:
+            if str(deleted_id).startswith("v:"):
+                st.session_state.studio_clips = [x for x in clips if x["sha"] != deleted_item["sha"]]
+            else:
+                st.session_state.studio_audio = [x for x in audio if x["sha"] != deleted_item["sha"]]
+            st.rerun()
+
+    split_action = timeline_result.split
+    if split_action:
+        split_item = item_lookup.get(str(split_action.get("id", "")))
+        split_time = float(split_action.get("time", 0.0))
+        if split_item is not None:
+            clip_start = float(split_item["timeline_start"])
+            clip_end = clip_start + float(split_item["end"]) - float(split_item["start"])
+            source_cut = float(split_item["start"]) + split_time - clip_start
+            if clip_start + 0.1 < split_time < clip_end - 0.1:
+                left_part = dict(split_item)
+                right_part = dict(split_item)
+                left_part["end"] = source_cut
+                right_part["start"] = source_cut
+                right_part["timeline_start"] = split_time
+                right_part["sha"] = str(split_item["sha"]) + "-split-" + uuid.uuid4().hex[:8]
+                if str(split_action.get("id", "")).startswith("v:"):
+                    st.session_state.studio_clips = [
+                        part for part in clips if part["sha"] != split_item["sha"]
+                    ] + [left_part, right_part]
+                else:
+                    st.session_state.studio_audio = [
+                        part for part in audio if part["sha"] != split_item["sha"]
+                    ] + [left_part, right_part]
+                st.session_state.studio_playhead = split_time
+                st.toast("Фрагмент разделён в позиции курсора")
+                st.rerun()
     trimmed_positions = timeline_result.trimmed or []
     trim_applied = False
     for trim in trimmed_positions:
@@ -155,9 +204,11 @@ if clips or audio:
         new_out = min(float(item.get("source_duration", item["end"])), max(new_in + 0.2, float(trim.get("end", item["end"]))))
         new_timeline = max(0.0, float(trim.get("timeline_start", item["timeline_start"])))
         item["start"], item["end"], item["timeline_start"] = new_in, new_out, new_timeline
-        st.session_state["vin_" + item["sha"]] = new_in
-        st.session_state["vout_" + item["sha"]] = new_out
-        st.session_state["vpos_" + item["sha"]] = new_timeline
+        is_video = str(trim.get("id", "")).startswith("v:")
+        prefix = "v" if is_video else "a"
+        st.session_state[prefix + "in_" + item["sha"]] = new_in
+        st.session_state[prefix + "out_" + item["sha"]] = new_out
+        st.session_state[prefix + "pos_" + item["sha"]] = new_timeline
         trim_applied = True
     if trim_applied:
         st.rerun()
@@ -198,7 +249,7 @@ else:
         st.subheader("Видеофрагменты")
         for idx, clip in enumerate(list(clips)):
             with st.expander(f"{idx+1}. {clip['name']} · {clip['track']}", expanded=True):
-                st.caption("Обрезка: потяни за левую или правую светлую ручку на клипе. Также можно задать точные секунды ниже.")
+                st.caption("Обрезка мышью: потяни за левый или правый край клипа. ПКМ по клипу — разрезать в позиции курсора или удалить.")
                 col1, col2, col3 = st.columns(3)
                 with col1:
                     old_track = clip.get("track", "V1")
@@ -255,7 +306,7 @@ else:
         st.subheader("Аудиофрагменты")
         for idx, item in enumerate(list(audio)):
             with st.expander(f"{idx+1}. {item['name']} · {item['track']}", expanded=True):
-                st.caption("Обрезка: потяни за левую или правую светлую ручку на клипе. Также можно задать точные секунды ниже.")
+                st.caption("Обрезка мышью: потяни за левый или правый край аудиофрагмента. ПКМ — разрезать в позиции курсора или удалить.")
                 col1, col2, col3 = st.columns(3)
                 with col1:
                     item["track"] = st.selectbox("Аудиодорожка", ["A1", "A2"],
@@ -348,9 +399,9 @@ if st.button("▶️ ОБНОВИТЬ ПРЕДПРОСМОТР", use_container_w
         st.error(f"Не удалось подготовить предпросмотр: {exc}")
 
 if st.session_state.get("studio_preview"):
-    st.subheader("Предпросмотр текущего монтажа")
+    st.subheader("Компактный предпросмотр текущего монтажа")
     if st.session_state.get("studio_preview_signature") == edit_signature:
-        st.video(st.session_state.studio_preview)
+        st.video(st.session_state.studio_preview, width=320)
     else:
         st.warning("Монтаж изменился после последнего предпросмотра. Нажми «Обновить предпросмотр», чтобы увидеть актуальную версию.")
 
