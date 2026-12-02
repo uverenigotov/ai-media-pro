@@ -140,7 +140,7 @@ if audio_uploads:
         st.session_state.studio_audio.append({
             "name": upload.name, "path": str(path), "sha": digest, "kind": "audio",
             "start": 0.0, "end": duration, "timeline_start": a1_end,
-            "track": "A1", "volume": 0.8,
+            "track": "A1", "volume": 0.8, "fade_in": 0.5, "fade_out": 0.5,
         })
         known_audio.add(digest)
 
@@ -207,6 +207,10 @@ else:
                 with col3:
                     item["volume"] = st.slider("Громкость", 0.0, 2.0,
                         min(2.0, float(item.get("volume", 0.8))), 0.05, key=f"avol_{item['sha']}")
+                    item["fade_in"] = st.slider("Плавное нарастание, сек.", 0.0, 3.0,
+                        min(3.0, float(item.get("fade_in", 0.5))), 0.1, key=f"afin_{item['sha']}")
+                    item["fade_out"] = st.slider("Плавное затухание, сек.", 0.0, 3.0,
+                        min(3.0, float(item.get("fade_out", 0.5))), 0.1, key=f"afout_{item['sha']}")
                     if st.button("Удалить аудио", key=f"adel_{item['sha']}"):
                         st.session_state.studio_audio = [x for x in audio if x["sha"] != item["sha"]]
                         st.rerun()
