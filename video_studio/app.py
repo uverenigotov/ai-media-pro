@@ -145,6 +145,7 @@ if clips or audio:
         })
     timeline_result = timeline_editor(timeline_items)
     trimmed_positions = timeline_result.trimmed or []
+    trim_applied = False
     for trim in trimmed_positions:
         item = item_lookup.get(trim.get("id"))
         if item is None:
@@ -156,6 +157,9 @@ if clips or audio:
         st.session_state["vin_" + item["sha"]] = new_in
         st.session_state["vout_" + item["sha"]] = new_out
         st.session_state["vpos_" + item["sha"]] = new_timeline
+        trim_applied = True
+    if trim_applied:
+        st.rerun()
     moved_positions = timeline_result.moved or []
     moved = False
     for position in moved_positions:
@@ -184,6 +188,7 @@ if clips or audio:
             moved = True
     if moved:
         st.toast("Положение фрагмента на таймлайне обновлено")
+        st.rerun()
     st.caption("V1 — основной видеоряд · V2 — наложения · A1/A2 — звук. Перетаскивай видео по вертикали между V1/V2, аудио — между A1/A2. Видеофрагменты на одной дорожке не накладываются: при перетаскивании редактор ограничивает их ближайшим свободным местом. V1 и V2 могут идти одновременно; аудио на A1/A2 может накладываться для сведения. Экспорт MP4 учитывает обе координаты.")
 if not clips and not audio:
     st.warning("Загрузи видео или изображение, чтобы начать монтаж.")
