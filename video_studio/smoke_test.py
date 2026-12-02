@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+import imageio_ffmpeg
+from PIL import Image
+
+from render import probe_duration, render_timeline
+
+ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    still = root / "still.png"
+    Image.new("RGB", (160, 120), (30, 90, 160)).save(still)
+
+    gif = root / "motion.gif"
+    Image.new("RGB", (160, 120), (220, 30, 30)).save(
+        gif, save_all=True,
+        append_images=[Image.new("RGB", (160, 120), (20, 210, 70))],
+        duration=[150, 150], loop=0, optimize=False,
+    )
+    if probe_duration(gif) < 0.25:
+        raise AssertionError("GIF duration detection failed")
+
+    source_video = root / "source.mp4"
+    made = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-loop", "1", "-i", str(still), "-t", "1.2",
+         "-vf", "fps=10,format=yuv420p", "-c:v", "libx264",
+         "-pix_fmt", "yuv420p", str(source_video)],
+        capture_output=True,
+    )
+    if made.returncode:
+        raise RuntimeError(made.stderr.decode(errors="replace"))
+
+    tone = root / "tone.wav"
+    made = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+         "-c:a", "pcm_s16le", str(tone)],
+        capture_output=True,
+    )
+    if made.returncode:
+        raise RuntimeError(made.stderr.decode(errors="replace"))
+
+    output = root / "studio-smoke.mp4"
+    clips = [
+        {"name": "GIF", "path": gif, "kind": "image", "start": 0.0, "end": 0.3},
+        {"name": "Video", "path": source_video, "kind": "video", "start": 0.0, "end": 0.7},
+        {"name": "Photo", "path": still, "kind": "image", "start": 0.0, "end": 0.3},
+    ]
+    render_timeline(clips, output, (360, 640), 10, 0.1, tone, 0.25, 27)
+    probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True)
+    metadata = probe.stderr
+    if "Video:" not in metadata or "Audio:" not in metadata:
+        raise AssertionError("Output MP4 is missing video or audio stream")
+    decoded = subprocess.run(
+        [ffmpeg, "-v", "error", "-i", str(output), "-f", "null", "-"],
+        capture_output=True,
+    )
+    if decoded.returncode:
+        raise AssertionError(decoded.stderr.decode(errors="replace"))
+    if output.stat().st_size < 1000:
+        raise AssertionError("Output MP4 is unexpectedly small")
+    print(f"PASS: {output.stat().st_size} bytes; GIF + video + photo + music; decode OK")
