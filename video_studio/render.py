@@ -100,13 +100,18 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                 f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
                 f"setsar=1,fps={fps},format=rgba"
             )
-            if fade > 0:
+            effect = clip.get("effect", "Затемнение")
+            if fade > 0 and effect == "Затемнение":
                 if clip.get("track", "V1") == "V2":
                     base_filter += f",fade=t=in:st=0:d={_seconds(fade)}:alpha=1"
                     base_filter += f",fade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)}:alpha=1"
                 else:
                     base_filter += f",fade=t=in:st=0:d={_seconds(fade)}"
                     base_filter += f",fade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)}"
+            elif fade > 0 and effect == "Вспышка":
+                base_filter += f",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.82:t=fill:enable='between(t,0,{_seconds(fade/2)})'"
+            elif fade > 0 and effect == "Размытие":
+                base_filter += f",gblur=sigma=12:enable='between(t,0,{_seconds(fade)})'"
             base_filter += f",setpts=PTS+{_seconds(timeline_start)}/TB[clip{n}]"
             filters.append(base_filter)
             out_label = f"base{n+1}"
@@ -134,8 +139,12 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
             label = f"aud{n}"
             filters.append(
                 f"[{idx}:a]atrim=start={_seconds(source_in)}:duration={_seconds(duration)},"
-                f"asetpts=PTS-STARTPTS,volume={volume:.3f},adelay={delay_ms}|{delay_ms},"
-                f"apad=whole_dur={_seconds(total)},atrim=duration={_seconds(total)}[{label}]"
+                f"asetpts=PTS-STARTPTS,volume={volume:.3f},"
+                f"afade=t=in:st=0:d={_seconds(min(float(item.get('fade_in', 0.5)), duration/2))},"
+                f"afade=t=out:st={_seconds(max(0,duration-min(float(item.get('fade_out', 0.5)), duration/2)))}:"
+                f"d={_seconds(min(float(item.get('fade_out', 0.5)), duration/2))},"
+                f"adelay={delay_ms}|{delay_ms},apad=whole_dur={_seconds(total)},"
+                f"atrim=duration={_seconds(total)}[{label}]"
             )
             audio_labels.append(f"[{label}]")
 
