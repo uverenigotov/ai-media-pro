@@ -7,7 +7,7 @@ from pathlib import Path
 import imageio_ffmpeg
 from PIL import Image
 
-from render import probe_duration, render_timeline
+from render import audio_waveform, probe_duration, render_timeline
 
 ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -45,6 +45,9 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     if made.returncode:
         raise RuntimeError(made.stderr.decode(errors="replace"))
+    waveform = audio_waveform(tone, 0.0, 1.0)
+    if not waveform or max(waveform) <= 0:
+        raise AssertionError("Audio waveform extraction returned no signal")
 
     source_with_audio = root / "source-with-audio.mp4"
     muxed = subprocess.run(
@@ -86,4 +89,4 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError(decoded.stderr.decode(errors="replace"))
     if output.stat().st_size < 1000:
         raise AssertionError("Output MP4 is unexpectedly small")
-    print(f"PASS: {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video with source audio + photo; decode OK")
+    print(f"PASS: waveform + {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video with source audio + photo; decode OK")
