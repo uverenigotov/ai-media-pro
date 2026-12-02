@@ -12,3 +12,4 @@
 .amp-clip.dragging{cursor:grabbing;opacity:.82;z-index:5;outline:2px solid #fff}
 .amp-clip.v1{background:#2463a6}.amp-clip.v2{background:#7651a8}.amp-clip.a1{background:#92712c}.amp-clip.a2{background:#2d806b}
 .amp-empty{padding:9px;color:var(--st-text-color);opacity:.6}
+.amp-lane.drop-target .amp-track{outline:2px dashed #7dd3fc;outline-offset:2px;background:color-mix(in srgb,var(--st-secondary-background-color) 55%,#2563eb 45%)}
