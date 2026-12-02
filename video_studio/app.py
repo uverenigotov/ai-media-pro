@@ -13,7 +13,7 @@ import streamlit as st
 from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
