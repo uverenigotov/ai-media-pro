@@ -12,7 +12,7 @@ export default function(component) {
   const pxPerSecond = 72;
   const trackWidth = Math.max(720, total * pxPerSecond);
   let playhead = Math.max(0, Math.min(total, Number(data?.playhead || 0)));
-  let selectedId = null;
+  let selectedId = data?.selected_id || null;
 
   const old = parentElement.querySelector(".amp-scroll");
   if (old) old.remove();
@@ -27,7 +27,7 @@ export default function(component) {
   splitButton.type = "button";
   splitButton.className = "amp-tool-button";
   splitButton.textContent = "✂ Разрезать в позиции курсора (S)";
-  splitButton.disabled = true;
+  splitButton.disabled = !selectedId;
   splitButton.addEventListener("click", () => {
     if (selectedId && playhead > 0) setTriggerValue("split", {id:selectedId,time:playhead});
   });
@@ -134,6 +134,7 @@ export default function(component) {
       const clip=document.createElement("div");
       clip.className="amp-clip "+lane.toLowerCase();
       clip.dataset.id=item.id;
+      if(item.id===selectedId) clip.classList.add("selected");
       clip.style.left=(Math.max(0,Number(item.timeline_start||0))*pxPerSecond)+"px";
       clip.style.width=Math.max(26,Number(item.duration||1)*pxPerSecond)+"px";
       const clipLabel=document.createElement("span");
@@ -153,6 +154,7 @@ export default function(component) {
         splitButton.disabled=false;
         event.preventDefault();
         const startX=event.clientX,startY=event.clientY,initialLeft=parseFloat(clip.style.left)||0;
+        let didMove=false;
         const originalTrack=item.track,isVideo=videoLanes.includes(originalTrack);
         const allowedTracks=isVideo?videoLanes:["A1","A2"];
         const duration=Math.max(0.1,Number(item.duration||0.1));
@@ -166,6 +168,7 @@ export default function(component) {
         };
         clip.classList.add("dragging"); clip.setPointerCapture(event.pointerId);
         const move=e=>{
+          if(Math.abs(e.clientX-startX)>3 || Math.abs(e.clientY-startY)>3) didMove=true;
           const desired=Math.max(0,(initialLeft+(e.clientX-startX))/pxPerSecond);
           const candidate=getTargetLane(e.clientY); if(candidate) targetTrack=candidate;
           let seconds;
@@ -183,8 +186,10 @@ export default function(component) {
           clip.classList.remove("dragging");clip.style.transform="";
           lanesRoot.querySelectorAll(".amp-lane").forEach(r=>r.classList.remove("drop-target"));
           clip.removeEventListener("pointermove",move);clip.removeEventListener("pointerup",finish);clip.removeEventListener("pointercancel",finish);
-          const seconds=Math.round((Math.max(0,finalLeft)/pxPerSecond)*100)/100;
-          setTriggerValue("moved",items.map(x=>({id:x.id,timeline_start:x.id===item.id?seconds:Number(x.timeline_start||0),track:x.id===item.id?targetTrack:x.track})));
+          if(didMove){
+            const seconds=Math.round((Math.max(0,finalLeft)/pxPerSecond)*100)/100;
+            setTriggerValue("moved",items.map(x=>({id:x.id,timeline_start:x.id===item.id?seconds:Number(x.timeline_start||0),track:x.id===item.id?targetTrack:x.track})));
+          } else setTriggerValue("selected",item.id);
         };
         clip.addEventListener("pointermove",move);clip.addEventListener("pointerup",finish);clip.addEventListener("pointercancel",finish);
       });
