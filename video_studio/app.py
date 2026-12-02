@@ -200,8 +200,13 @@ else:
                 st.caption("Обрезка: потяни за левую или правую светлую ручку на клипе. Также можно задать точные секунды ниже.")
                 col1, col2, col3 = st.columns(3)
                 with col1:
-                    clip["track"] = st.selectbox("Дорожка (резервное управление)", ["V1", "V2"],
-                        index=["V1", "V2"].index(clip.get("track", "V1")), key=f"vtrack_{clip['sha']}")
+                    old_track = clip.get("track", "V1")
+                    selected_track = st.selectbox("Дорожка (резервное управление)", ["V1", "V2"],
+                        index=["V1", "V2"].index(old_track), key=f"vtrack_{clip['sha']}")
+                    if selected_track != old_track:
+                        clip["track"] = selected_track
+                        st.rerun()
+                    clip["track"] = selected_track
                     clip["timeline_start"] = st.number_input("Позиция на таймлайне, сек.",
                         min_value=0.0, max_value=86400.0, value=float(clip["timeline_start"]),
                         step=0.1, key=f"vpos_{clip['sha']}")
