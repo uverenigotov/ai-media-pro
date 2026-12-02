@@ -1,6 +1,6 @@
 .amp-timeline{font-family:var(--st-font);color:var(--st-text-color);width:100%;font-size:13px}
 .amp-hint,.amp-footer{color:var(--st-text-color);opacity:.78;font-size:12px;padding:5px 0}
-.amp-tools{display:flex;align-items:center;gap:12px;margin:6px 0}
+.amp-tools{display:flex;align-items:center;gap:7px;margin:6px 0;flex-wrap:wrap}
 .amp-tool-button{border:1px solid var(--st-border-color);border-radius:7px;padding:6px 11px;background:var(--st-secondary-background-color);color:var(--st-text-color);cursor:pointer}
 .amp-tool-button:disabled{opacity:.45;cursor:not-allowed}
 .amp-playhead-label{font-size:12px;opacity:.8}
