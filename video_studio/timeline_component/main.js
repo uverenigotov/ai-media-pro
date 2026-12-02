@@ -278,6 +278,8 @@ export default function(component) {
       event.preventDefault();setTriggerValue("duplicated",selectedId);
     } else if(!typing && event.key.toLowerCase()==="s" && selectedId){
       event.preventDefault();setTriggerValue("split",{id:selectedId,time:playhead});
+    } else if(!typing && (event.key==="Delete" || event.key==="Backspace") && selectedId){
+      event.preventDefault();setTriggerValue("deleted",selectedId);
     }
     if(event.key==="Escape"){const menu=parentElement.querySelector(".amp-context-menu");if(menu)menu.remove();}
   };
