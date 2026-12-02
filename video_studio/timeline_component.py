@@ -17,10 +17,6 @@ _timeline = st.components.v2.component(
 
 
 def timeline_editor(items, *, key="video_studio_horizontal_timeline"):
-    initial = [
-        {"id": item["id"], "timeline_start": float(item["timeline_start"])}
-        for item in items
-    ]
     return _timeline(
         data={"items": items},
         on_moved_change=lambda: None,
