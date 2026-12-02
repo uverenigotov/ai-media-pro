@@ -20,7 +20,7 @@ jobs:
           python -m pip install -r video_studio/requirements.txt
       - name: Compile isolated editor
         run: python -m py_compile video_studio/app.py video_studio/render.py
-      - name: Render mixed-media smoke test
+      - name: Render mixed-media and waveform smoke test
         env:
           PYTHONPATH: video_studio
         run: python video_studio/smoke_test.py
