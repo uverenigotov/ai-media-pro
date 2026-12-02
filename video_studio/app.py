@@ -165,9 +165,10 @@ if clips or audio:
                 by_token[token] = item
                 labels.append(f"{token}::{item['name']}")
         lane_payload.append({"header": lane, "items": labels})
+    membership_key = hashlib.sha1("|".join(sorted(by_token)).encode("utf-8")).hexdigest()[:12]
     sorted_payload = sort_items(
         lane_payload, multi_containers=True, direction="horizontal",
-        key="video_studio_timeline_sortable",
+        key=f"video_studio_timeline_sortable_{membership_key}",
         custom_style="""
         .sortable-component {background:#0d192b;border:1px solid #334155;border-radius:10px;padding:8px}
         .sortable-container {background:#14243a;border-radius:8px;min-width:150px}
