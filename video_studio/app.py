@@ -11,9 +11,9 @@ from pathlib import Path
 import streamlit as st
 from streamlit_sortables import sort_items
 
-from render import probe_duration, render_timeline
+from render import audio_waveform, probe_duration, render_timeline
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -251,6 +251,13 @@ else:
                             value=bool(clip.get("keep_source_audio", True)), key=f"vsourceaudio_{clip['sha']}")
                         clip["source_volume"] = st.slider("Громкость звука исходного видео", 0.0, 2.0,
                             float(clip.get("source_volume", 0.8)), 0.05, key=f"vsourcevol_{clip['sha']}")
+                        if st.checkbox("Показать волну исходного звука", key=f"vwave_{clip['sha']}"):
+                            try:
+                                wave = audio_waveform(Path(clip["path"]), float(clip["start"]),
+                                    float(clip["end"]) - float(clip["start"]))
+                                st.line_chart({"Амплитуда": wave}, height=110)
+                            except Exception as wave_error:
+                                st.warning(f"Не удалось прочитать звуковую дорожку: {wave_error}")
                     st.caption(f"{Path(clip['path']).stat().st_size/1024/1024:.1f} МБ")
                     if st.button("Удалить фрагмент", key=f"vdel_{clip['sha']}"):
                         st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
@@ -282,6 +289,13 @@ else:
                         min(3.0, float(item.get("fade_in", 0.5))), 0.1, key=f"afin_{item['sha']}")
                     item["fade_out"] = st.slider("Плавное затухание, сек.", 0.0, 3.0,
                         min(3.0, float(item.get("fade_out", 0.5))), 0.1, key=f"afout_{item['sha']}")
+                    if st.checkbox("Показать звуковую волну", key=f"awave_{item['sha']}"):
+                        try:
+                            wave = audio_waveform(Path(item["path"]), float(item["start"]),
+                                float(item["end"]) - float(item["start"]))
+                            st.line_chart({"Амплитуда": wave}, height=110)
+                        except Exception as wave_error:
+                            st.warning(f"Не удалось построить волну: {wave_error}")
                     if st.button("Удалить аудио", key=f"adel_{item['sha']}"):
                         st.session_state.studio_audio = [x for x in audio if x["sha"] != item["sha"]]
                         st.rerun()
