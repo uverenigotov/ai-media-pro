@@ -119,6 +119,7 @@ if video_uploads:
             "start": 0.0, "end": duration, "source_duration": duration, "timeline_start": v1_end,
             "track": "V1", "effect": "Затемнение", "overlay_scale": 0.35,
             "overlay_x": 50.0, "overlay_y": 50.0, "overlay_opacity": 1.0,
+            "keep_source_audio": True, "source_volume": 0.8,
         })
         known.add(digest)
 
@@ -193,6 +194,11 @@ else:
                         with pos_col2:
                             clip["overlay_y"] = st.slider("Положение по вертикали", 0.0, 100.0,
                                 float(clip.get("overlay_y", 50.0)), 1.0, key=f"vy_{clip['sha']}")
+                    if clip["kind"] == "video":
+                        clip["keep_source_audio"] = st.checkbox("Сохранить звук исходного видео",
+                            value=bool(clip.get("keep_source_audio", True)), key=f"vsourceaudio_{clip['sha']}")
+                        clip["source_volume"] = st.slider("Громкость звука исходного видео", 0.0, 2.0,
+                            float(clip.get("source_volume", 0.8)), 0.05, key=f"vsourcevol_{clip['sha']}")
                     st.caption(f"{Path(clip['path']).stat().st_size/1024/1024:.1f} МБ")
                     if st.button("Удалить фрагмент", key=f"vdel_{clip['sha']}"):
                         st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
