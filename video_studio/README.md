@@ -1,6 +1,6 @@
 # AI MEDIA PRO — Video Studio (isolated multi-track MVP)
 
-A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio.
+A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 0.3.0.
 
 ## Current implementation
 
@@ -9,6 +9,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - **A1 / A2** — two independent audio lanes with timeline placement, trim, individual volume, fade-in and fade-out.
 - Optional original audio from each video clip, with an independent keep/mute switch and volume control.
 - Timeline visualization with lane labels and clip blocks.
+- Drag-and-drop clip ordering and moving clips between V1/V2/A1/A2 lanes using a Streamlit sortable component.
 - Per-clip transition treatments: fade to/from black, flash and blur.
 - MP4 H.264 export, browser preview and download.
 - Output presets: vertical 9:16, horizontal 16:9 and square 1:1, HD and Full HD; 24/25/30 FPS.
@@ -17,7 +18,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 
 ## Current interaction limits
 
-- Timeline positions are edited with numeric controls; drag-and-drop clip movement and a waveform display are not implemented yet.
+- Drag-and-drop reorders clips and moves them between lanes; exact start time is still adjusted with numeric controls. Dragging a clip freely along the time axis and an audio waveform are not implemented yet.
 - Preview is the rendered MP4, not a live frame-accurate playback monitor.
 - Source video audio can be retained or muted per clip; use A1/A2 for additional music and effects.
 - V2 overlays support percentage-based x/y placement, size and opacity; keyframe animation is a future improvement.
