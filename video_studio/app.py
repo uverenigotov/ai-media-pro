@@ -150,6 +150,8 @@ if clips or audio:
         new_start = max(0.0, float(position.get("timeline_start", item["timeline_start"])))
         if abs(float(item["timeline_start"]) - new_start) > 0.005:
             item["timeline_start"] = new_start
+            widget_key = ("vpos_" if item in clips else "apos_") + item["sha"]
+            st.session_state[widget_key] = new_start
             moved = True
     if moved:
         st.toast("Положение фрагмента на таймлайне обновлено")
