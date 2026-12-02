@@ -48,11 +48,22 @@ with tempfile.TemporaryDirectory() as tmp:
 
     output = root / "studio-smoke.mp4"
     clips = [
-        {"name": "GIF", "path": gif, "kind": "image", "start": 0.0, "end": 0.3},
-        {"name": "Video", "path": source_video, "kind": "video", "start": 0.0, "end": 0.7},
-        {"name": "Photo", "path": still, "kind": "image", "start": 0.0, "end": 0.3},
+        {"name": "GIF V1", "path": gif, "kind": "image", "start": 0.0,
+         "end": 0.3, "timeline_start": 0.0, "track": "V1", "effect": "Затемнение"},
+        {"name": "Video V1", "path": source_video, "kind": "video", "start": 0.0,
+         "end": 0.7, "timeline_start": 0.3, "track": "V1", "effect": "Вспышка"},
+        {"name": "Overlay V2", "path": still, "kind": "image", "start": 0.0,
+         "end": 0.3, "timeline_start": 0.5, "track": "V2", "effect": "Размытие"},
     ]
-    render_timeline(clips, output, (360, 640), 10, 0.1, tone, 0.25, 27)
+    audio = [
+        {"name": "A1", "path": tone, "start": 0.0, "end": 1.0,
+         "timeline_start": 0.0, "track": "A1", "volume": 0.25,
+         "fade_in": 0.1, "fade_out": 0.1},
+        {"name": "A2", "path": tone, "start": 0.0, "end": 0.7,
+         "timeline_start": 0.2, "track": "A2", "volume": 0.1,
+         "fade_in": 0.1, "fade_out": 0.1},
+    ]
+    render_timeline(clips, audio, output, (360, 640), 10, 0.1, 27)
     probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True)
     metadata = probe.stderr
     if "Video:" not in metadata or "Audio:" not in metadata:
@@ -65,4 +76,4 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError(decoded.stderr.decode(errors="replace"))
     if output.stat().st_size < 1000:
         raise AssertionError("Output MP4 is unexpectedly small")
-    print(f"PASS: {output.stat().st_size} bytes; GIF + video + photo + music; decode OK")
+    print(f"PASS: {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video + photo; decode OK")
