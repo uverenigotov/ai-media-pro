@@ -1,18 +1,18 @@
 .amp-timeline{font-family:var(--st-font);color:var(--st-text-color);width:100%;font-size:12px}
 .amp-hint,.amp-footer{color:var(--st-text-color);opacity:.78;font-size:11px;padding:3px 0}
 .amp-tools{display:flex;align-items:center;gap:5px;margin:4px 0;flex-wrap:wrap}
-.amp-tool-button{border:1px solid var(--st-border-color);border-radius:7px;padding:6px 11px;background:var(--st-secondary-background-color);color:var(--st-text-color);cursor:pointer}
+.amp-tool-button{border:1px solid var(--st-border-color);border-radius:6px;padding:4px 8px;background:var(--st-secondary-background-color);color:var(--st-text-color);cursor:pointer;font-size:11px;line-height:1.15}
 .amp-tool-button:disabled{opacity:.45;cursor:not-allowed}
 .amp-playhead-label{font-size:12px;opacity:.8}
 .amp-scroll{overflow-x:auto;overflow-y:hidden;border:1px solid var(--st-border-color);border-radius:8px;background:var(--st-secondary-background-color)}
 .amp-inner{min-width:100%;width:max-content;padding:5px 8px 7px;position:relative}
 .amp-ruler{height:22px;position:relative;border-bottom:1px solid var(--st-border-color);margin-left:42px;cursor:crosshair}
 .amp-tick{position:absolute;bottom:3px;transform:translateX(-50%);font-size:10px;color:var(--st-text-color);opacity:.7;pointer-events:none}
-.amp-lane{height:43px;display:flex;align-items:center;border-bottom:1px solid var(--st-border-color)}
+.amp-lane{height:40px;display:flex;align-items:center;border-bottom:1px solid var(--st-border-color)}
 .amp-lane:last-child{border-bottom:0}
 .amp-lane-label{width:42px;flex:0 0 42px;font-weight:700}
-.amp-track{height:32px;position:relative;flex:0 0 auto;background:color-mix(in srgb,var(--st-secondary-background-color) 75%,#64748b 25%);border-radius:5px}
-.amp-clip{position:absolute;top:3px;height:26px;min-width:18px;border:1px solid rgba(255,255,255,.28);border-radius:5px;padding:4px 7px;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;font-size:11px;font-weight:650;cursor:grab;touch-action:none;user-select:none;box-shadow:0 1px 3px #0005;display:flex;align-items:center;gap:4px}
+.amp-track{height:30px;position:relative;flex:0 0 auto;background:color-mix(in srgb,var(--st-secondary-background-color) 75%,#64748b 25%);border-radius:5px}
+.amp-clip{position:absolute;top:3px;height:24px;min-width:18px;border:1px solid rgba(255,255,255,.28);border-radius:5px;padding:4px 7px;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;font-size:11px;font-weight:650;cursor:grab;touch-action:none;user-select:none;box-shadow:0 1px 3px #0005;display:flex;align-items:center;gap:4px}
 .amp-clip.dragging{cursor:grabbing;opacity:.82;z-index:5;outline:2px solid #fff}
 .amp-clip.v1{background:#2463a6}.amp-clip.v2{background:#7651a8}.amp-clip.a1{background:#92712c}.amp-clip.a2{background:#2d806b}
 .amp-clip-label{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;pointer-events:none}
@@ -23,8 +23,8 @@
 .amp-playhead{position:absolute;top:34px;bottom:10px;width:2px;background:#ef4444;z-index:8;pointer-events:none;box-shadow:0 0 2px #000}
 .amp-playhead:before{content:"";position:absolute;top:-3px;left:-4px;border-left:5px solid transparent;border-right:5px solid transparent;border-top:8px solid #ef4444}
 .amp-lane.drop-target .amp-track{outline:2px dashed #7dd3fc;outline-offset:2px;background:color-mix(in srgb,var(--st-secondary-background-color) 55%,#2563eb 45%)}
-.amp-context-menu{position:fixed;z-index:99999;min-width:205px;padding:5px;background:var(--st-secondary-background-color);border:1px solid var(--st-border-color);border-radius:8px;box-shadow:0 8px 24px #0005;display:flex;flex-direction:column;gap:3px}
-.amp-context-menu button{text-align:left;padding:8px 10px;border:0;border-radius:5px;background:transparent;color:var(--st-text-color);cursor:pointer;font:inherit}
+.amp-context-menu{position:fixed;z-index:99999;min-width:175px;padding:4px;background:var(--st-secondary-background-color);border:1px solid var(--st-border-color);border-radius:8px;box-shadow:0 8px 24px #0005;display:flex;flex-direction:column;gap:3px}
+.amp-context-menu button{text-align:left;padding:6px 8px;border:0;border-radius:5px;background:transparent;color:var(--st-text-color);cursor:pointer;font:inherit}
 .amp-context-menu button:hover{background:var(--st-primary-color);color:white}
 .amp-context-menu button:disabled{opacity:.45;cursor:not-allowed}
 .amp-context-menu .amp-delete-action{color:#ef4444}
