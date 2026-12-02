@@ -1,0 +1,92 @@
+name: Video Engine Lite smoke test
+
+on:
+  pull_request:
+    paths:
+      - "video_engine/**"
+      - ".github/workflows/video-engine-smoke.yml"
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install system fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-dejavu-core
+      - name: Install app dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r video_engine/requirements.txt
+      - name: Compile app
+        run: python -m py_compile video_engine/app.py
+      - name: Render and validate a short MP4 with audio
+        env:
+          PYTHONPATH: video_engine
+        run: |
+          python - <<'PY'
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from PIL import Image, ImageChops
+          from app import VideoRenderer, cover_image, get_font
+          import imageio_ffmpeg
+
+          # Verify the same Linux font package/path used by Streamlit Cloud can render Cyrillic.
+          font = get_font(32, bold=True)
+          sample = Image.new("RGB", (500, 70), "white")
+          from PIL import ImageDraw
+          ImageDraw.Draw(sample).text((5, 5), "Армавиртелеремонт — Создавай. Генерируй. Продвигай.", font=font, fill="black")
+          if sample.getbbox() is None:
+              raise AssertionError("Cyrillic font smoke test failed")
+
+          with tempfile.TemporaryDirectory() as tmp:
+              root = Path(tmp)
+              image = root / "frame.jpg"
+              Image.new("RGB", (320, 240), (35, 90, 150)).save(image)
+              # Two-frame animated GIF: verify that different timestamps produce different frames.
+              animated = root / "animated.gif"
+              Image.new("RGB", (160, 120), (220, 30, 30)).save(
+                  animated, save_all=True,
+                  append_images=[Image.new("RGB", (160, 120), (20, 210, 70))],
+                  duration=[100, 100], loop=0, optimize=False,
+              )
+              gif_a = cover_image(str(animated), (160, 120), frame_time=0.05)
+              gif_b = cover_image(str(animated), (160, 120), frame_time=0.15)
+              if ImageChops.difference(gif_a, gif_b).getbbox() is None:
+                  raise AssertionError("Animated GIF frame selection did not change over time")
+              ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+              wav = root / "tone.wav"
+              made = subprocess.run(
+                  [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                   "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                   "-c:a", "pcm_s16le", str(wav)],
+                  capture_output=True,
+              )
+              if made.returncode:
+                  raise RuntimeError(made.stderr.decode(errors="replace"))
+              output = root / "smoke.mp4"
+              cfg = {
+                  "images": [str(animated), str(image)], "logo": "", "music": str(wav),
+                  "title": "AI MEDIA PRO", "subtitle": "Smoke test", "tag": "MP4 + AUDIO",
+                  "duration": 2, "size": (360, 640), "fps": 10,
+                  "output": str(output), "transition": 0.3, "crf": 27,
+                  "preset": "ultrafast",
+              }
+              VideoRenderer(cfg).render()
+              probe = subprocess.run([ffmpeg, "-i", str(output)],
+                                     capture_output=True, text=True)
+              metadata = probe.stderr
+              if "Video:" not in metadata or "Audio:" not in metadata:
+                  raise AssertionError("MP4 is missing video or audio stream: " + metadata[-2000:])
+              decode = subprocess.run([ffmpeg, "-v", "error", "-i", str(output),
+                                       "-f", "null", "-"], capture_output=True)
+              if decode.returncode:
+                  raise AssertionError(decode.stderr.decode(errors="replace"))
+              print(f"PASS: {output.stat().st_size} bytes; video/audio streams and decode OK")
+          PY
