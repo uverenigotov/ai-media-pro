@@ -8,7 +8,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - **V2** — picture-in-picture / overlay lane with adjustable overlay size, timeline placement and trim.
 - **A1 / A2** — two independent audio lanes with timeline placement, trim, individual volume, fade-in and fade-out.
 - Optional original audio from each video clip, with an independent keep/mute switch and volume control.
-- Interactive horizontal timeline: drag any clip left or right to change its actual start time; overlaps and gaps are preserved.
+- Interactive horizontal timeline: drag any clip left or right to change its actual start time; gaps and overlaps are reflected in the exported timeline.
 - Optional audio waveform preview for A1/A2 files and source-video audio, decoded locally through FFmpeg.
 - Numeric start-time controls remain available for precise placement; lane assignment is controlled explicitly in each clip's settings.
 - Per-clip transition treatments: fade to/from black, flash and blur.
