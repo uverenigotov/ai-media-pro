@@ -12,7 +12,7 @@ from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import video_lane_overlaps
 
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -88,7 +88,7 @@ if video_uploads:
         st.session_state.studio_clips.append({
             "name": upload.name, "path": str(path), "sha": digest, "kind": kind,
             "start": 0.0, "end": duration, "source_duration": duration, "timeline_start": v1_end,
-            "track": "V1", "effect": "Затемнение", "overlay_scale": 0.35,
+            "track": "V1", "fade_in": 0.5, "fade_out": 0.5, "overlay_scale": 0.35,
             "overlay_x": 50.0, "overlay_y": 50.0, "overlay_opacity": 1.0,
             "keep_source_audio": True, "source_volume": 0.8,
         })
@@ -197,10 +197,10 @@ else:
                         value=max(float(clip["end"]), float(clip["start"]) + 0.2),
                         step=0.1, key=f"vout_{clip['sha']}")
                 with col3:
-                    clip["effect"] = st.selectbox("Эффект перехода",
-                        ["Затемнение", "Вспышка", "Размытие", "Без эффекта"],
-                        index=["Затемнение", "Вспышка", "Размытие", "Без эффекта"].index(clip.get("effect", "Затемнение")),
-                        key=f"veffect_{clip['sha']}")
+                    clip["fade_in"] = st.slider("Плавное появление, сек.", 0.0, 3.0,
+                        min(3.0, float(clip.get("fade_in", 0.5))), 0.1, key=f"vfadein_{clip['sha']}")
+                    clip["fade_out"] = st.slider("Плавное затухание, сек.", 0.0, 3.0,
+                        min(3.0, float(clip.get("fade_out", 0.5))), 0.1, key=f"vfadeout_{clip['sha']}")
                     if clip["track"] == "V2":
                         clip["overlay_scale"] = st.slider("Размер наложения V2", 0.10, 1.0,
                             float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['sha']}")
@@ -267,12 +267,11 @@ else:
                         st.session_state.studio_audio = [x for x in audio if x["sha"] != item["sha"]]
                         st.rerun()
 
-st.header("3. Переходы и экспорт")
+st.header("3. Затухание и экспорт")
 left, right = st.columns(2)
 with left:
     fmt = st.selectbox("Формат кадра", list(FORMATS), index=0)
     fps = st.selectbox("Частота кадров", [24, 25, 30], index=0)
-    transition = st.select_slider("Длительность эффекта перехода", options=[0.0, 0.2, 0.3, 0.5, 0.8, 1.0], value=0.5)
 with right:
     quality = st.selectbox("Качество MP4", ["Высокое", "Стандартное", "Экономное"], index=1)
     crf = {"Высокое": 19, "Стандартное": 23, "Экономное": 27}[quality]
@@ -283,7 +282,7 @@ if st.button("🎞️ СОБРАТЬ MP4", type="primary", use_container_width=T
         output_dir = Path(tempfile.mkdtemp(prefix="amp_studio_export_"))
         output_path = output_dir / "AI_MEDIA_PRO_VIDEO_STUDIO.mp4"
         with st.spinner("Собираю видеодорожки V1/V2 и аудио A1/A2…"):
-            render_timeline(clips, audio, output_path, FORMATS[fmt], fps, float(transition), crf)
+            render_timeline(clips, audio, output_path, FORMATS[fmt], fps, crf)
         if not output_path.exists() or output_path.stat().st_size < 1024:
             raise RuntimeError("Выходной MP4 не прошёл проверку размера.")
         st.session_state.studio_output = output_path.read_bytes()
