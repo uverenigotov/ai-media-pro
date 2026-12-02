@@ -3,6 +3,7 @@ export default function(component) {
   const ruler = parentElement.querySelector("#amp-timeline-ruler");
   const lanesRoot = parentElement.querySelector("#amp-timeline-lanes");
   if (!ruler || !lanesRoot) return;
+  parentElement.tabIndex = 0;
   const items = Array.isArray(data?.items) ? data.items : [];
   const laneNames = ["V1","V2","A1","A2"];
   const videoLanes = ["V1","V2"];
@@ -66,6 +67,7 @@ export default function(component) {
   };
   ruler.title="Нажми на линейку, чтобы поставить курсор монтажа";
   ruler.addEventListener("click", event => {
+    parentElement.focus({preventScroll:true});
     const rect=ruler.getBoundingClientRect();
     setPlayhead((event.clientX-rect.left)/pxPerSecond);
   });
@@ -142,9 +144,10 @@ export default function(component) {
       rightHandle.className="amp-trim-handle amp-trim-right"; rightHandle.title="Потяни, чтобы обрезать конец";
       clip.append(leftHandle,clipLabel,rightHandle);
       clip.title=(item.name||"Фрагмент")+" · "+Number(item.timeline_start||0).toFixed(2)+" сек. · ПКМ — действия";
-      clip.addEventListener("contextmenu",event=>{event.preventDefault();showContextMenu(item,event);});
+      clip.addEventListener("contextmenu",event=>{event.preventDefault();parentElement.focus({preventScroll:true});showContextMenu(item,event);});
       clip.addEventListener("pointerdown",event=>{
         if(event.button!==0||event.target.closest(".amp-trim-handle")) return;
+        parentElement.focus({preventScroll:true});
         selectedId=item.id;
         lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
         splitButton.disabled=false;
@@ -190,6 +193,7 @@ export default function(component) {
         handle.addEventListener("pointerdown",event=>{
           if(event.button!==0)return;
           event.preventDefault();event.stopPropagation();
+          parentElement.focus({preventScroll:true});
           selectedId=item.id;splitButton.disabled=false;
           lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
           const edge=handle.classList.contains("amp-trim-left")?"left":"right";
