@@ -23,7 +23,7 @@ if slot is None or abs(slot - 1.0) > 0.001:
     raise AssertionError(f"Nearest free video slot was incorrect: {slot}")
 if not video_lane_overlaps(slot_items, "a", "V1", 1.5, 2.0):
     raise AssertionError("Overlapping V1 placement was not detected")
-if video_lane_overlaps(slot_items, "a", "V2", 0.5, 2.0):
+if video_lane_overlaps(slot_items, "c", "V2", 0.5, 2.0):
     raise AssertionError("V1/V2 cross-layer overlap should remain allowed")
 
 with tempfile.TemporaryDirectory() as tmp:
