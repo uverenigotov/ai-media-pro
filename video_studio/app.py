@@ -149,7 +149,13 @@ if clips or audio:
             "source_start": float(item["start"]), "source_end": float(item["end"]),
             "source_duration": float(item.get("source_duration", item["end"])),
         })
-    timeline_result = timeline_editor(timeline_items, playhead=float(st.session_state.get("studio_playhead", 0.0)))
+    timeline_result = timeline_editor(
+        timeline_items,
+        playhead=float(st.session_state.get("studio_playhead", 0.0)),
+        selected_id=st.session_state.get("studio_selected_id"),
+    )
+    if timeline_result.selected is not None:
+        st.session_state.studio_selected_id = str(timeline_result.selected)
     if timeline_result.playhead is not None:
         st.session_state.studio_playhead = max(0.0, float(timeline_result.playhead))
     deleted_id = timeline_result.deleted
