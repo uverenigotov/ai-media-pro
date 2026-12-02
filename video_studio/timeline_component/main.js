@@ -14,7 +14,7 @@ export default function(component) {
   const items = Array.isArray(data?.items) ? data.items : [];
   const laneNames = ["V1","V2","A1","A2"];
   const videoLanes = ["V1","V2"];
-  const totalEnd = Math.max(10, ...items.map(x => Number(x.timeline_start||0)+Number(x.duration||0)));
+  const totalEnd = Math.max(10, ...items.map(x => Number(x.timeline_start||0)+Number(x.duration||0)+(x.extendable?300:0)));
   const total = Math.ceil((totalEnd + 5) / 5) * 5;
   const pxPerSecond = 72;
   const trackWidth = Math.max(720, total * pxPerSecond);
@@ -38,11 +38,25 @@ export default function(component) {
   splitButton.addEventListener("click", () => {
     if (selectedId && playhead > 0) setTriggerValue("split", {id:selectedId,time:playhead});
   });
+  const copyButton = document.createElement("button");
+  copyButton.type = "button"; copyButton.className = "amp-tool-button";
+  copyButton.textContent = "Копировать"; copyButton.disabled = !selectedId;
+  copyButton.addEventListener("click", () => { if(selectedId) setTriggerValue("copied", selectedId); });
+  const pasteButton = document.createElement("button");
+  pasteButton.type = "button"; pasteButton.className = "amp-tool-button";
+  pasteButton.textContent = "Вставить"; pasteButton.disabled = !data?.clipboard_id;
+  pasteButton.addEventListener("click", () => {
+    if(data?.clipboard_id) setTriggerValue("pasted", {source_id:data.clipboard_id,timeline_start:playhead});
+  });
+  const duplicateButton = document.createElement("button");
+  duplicateButton.type = "button"; duplicateButton.className = "amp-tool-button";
+  duplicateButton.textContent = "Дублировать"; duplicateButton.disabled = !selectedId;
+  duplicateButton.addEventListener("click", () => { if(selectedId) setTriggerValue("duplicated", selectedId); });
   const playheadLabel = document.createElement("span");
   playheadLabel.className = "amp-playhead-label";
   const updatePlayheadLabel = () => { playheadLabel.textContent = "Курсор: " + playhead.toFixed(2) + " сек."; };
   updatePlayheadLabel();
-  tools.append(splitButton, playheadLabel);
+  tools.append(splitButton, copyButton, pasteButton, duplicateButton, playheadLabel);
   ruler.parentElement.insertBefore(tools, ruler);
 
   const scroll = document.createElement("div");
@@ -106,7 +120,7 @@ export default function(component) {
     if(previous) previous.remove();
     selectedId=item.id;
     lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
-    splitButton.disabled=false;
+    splitButton.disabled=false; copyButton.disabled=false; duplicateButton.disabled=false;
     const menu=document.createElement("div");
     menu.className="amp-context-menu";
     const split=document.createElement("button");
@@ -120,7 +134,13 @@ export default function(component) {
     const del=document.createElement("button");
     del.type="button"; del.className="amp-delete-action"; del.textContent="Удалить";
     del.addEventListener("click",()=>{menu.remove();setTriggerValue("deleted",item.id);});
-    menu.append(split,del);
+    const copy=document.createElement("button");
+    copy.type="button"; copy.textContent="Копировать";
+    copy.addEventListener("click",()=>{menu.remove();setTriggerValue("copied",item.id);});
+    const duplicate=document.createElement("button");
+    duplicate.type="button"; duplicate.textContent="Дублировать";
+    duplicate.addEventListener("click",()=>{menu.remove();setTriggerValue("duplicated",item.id);});
+    menu.append(split,copy,duplicate,del);
     parentElement.appendChild(menu);
     menu.style.left=Math.max(8,Math.min(event.clientX,window.innerWidth-230))+"px";
     menu.style.top=Math.max(8,Math.min(event.clientY,window.innerHeight-110))+"px";
@@ -158,7 +178,7 @@ export default function(component) {
         event.preventDefault();
         selectedId=item.id;
         lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
-        splitButton.disabled=false;
+        splitButton.disabled=false; copyButton.disabled=false; duplicateButton.disabled=false;
         focusComponent();
         const startX=event.clientX,startY=event.clientY,initialLeft=parseFloat(clip.style.left)||0;
         let didMove=false;
@@ -213,7 +233,7 @@ export default function(component) {
           if(event.button!==0)return;
           event.preventDefault();event.stopPropagation();
           focusComponent();
-          selectedId=item.id;splitButton.disabled=false;
+          selectedId=item.id;splitButton.disabled=false;copyButton.disabled=false;duplicateButton.disabled=false;
           lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
           const edge=handle.classList.contains("amp-trim-left")?"left":"right";
           const startX=event.clientX,initialStart=Number(item.source_start??0);
@@ -248,7 +268,15 @@ export default function(component) {
   }
   scroll.appendChild(inner);lanesRoot.appendChild(scroll);
   const keyboardHandler=event=>{
-    if(event.key.toLowerCase()==="s" && !["INPUT","TEXTAREA"].includes(document.activeElement?.tagName) && selectedId){
+    const typing=["INPUT","TEXTAREA"].includes(event.target?.tagName) ||
+      ["INPUT","TEXTAREA"].includes(document.activeElement?.tagName);
+    if(!typing && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="c" && selectedId){
+      event.preventDefault();setTriggerValue("copied",selectedId);
+    } else if(!typing && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="v" && data?.clipboard_id){
+      event.preventDefault();setTriggerValue("pasted",{source_id:data.clipboard_id,timeline_start:playhead});
+    } else if(!typing && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==="d" && selectedId){
+      event.preventDefault();setTriggerValue("duplicated",selectedId);
+    } else if(!typing && event.key.toLowerCase()==="s" && selectedId){
       event.preventDefault();setTriggerValue("split",{id:selectedId,time:playhead});
     }
     if(event.key==="Escape"){const menu=parentElement.querySelector(".amp-context-menu");if(menu)menu.remove();}
