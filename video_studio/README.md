@@ -8,9 +8,9 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - **V2** — picture-in-picture / overlay lane with adjustable overlay size, timeline placement and trim.
 - **A1 / A2** — two independent audio lanes with timeline placement, trim, individual volume, fade-in and fade-out.
 - Optional original audio from each video clip, with an independent keep/mute switch and volume control.
-- Interactive horizontal timeline: drag any clip left or right to change its actual start time; gaps and overlaps are reflected in the exported timeline.
+- Interactive timeline: drag clips left/right to change their actual start time; drag video clips vertically between V1/V2 and audio clips between A1/A2. Horizontal position and selected lane are reflected in the project model and exported MP4.
 - Optional audio waveform preview for A1/A2 files and source-video audio, decoded locally through FFmpeg.
-- Numeric start-time controls remain available for precise placement; lane assignment is controlled explicitly in each clip's settings.
+- Numeric start-time controls remain available for precise placement; vertical drag updates the lane selector in the clip settings.
 - Per-clip transition treatments: fade to/from black, flash and blur.
 - MP4 H.264 export, browser preview and download.
 - Output presets: vertical 9:16, horizontal 16:9 and square 1:1, HD and Full HD; 24/25/30 FPS.
@@ -19,7 +19,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 
 ## Current interaction limits
 
-- Horizontal drag directly on the time ruler changes the clip's actual timeline_start, which is passed to the FFmpeg export. Moving clips between lanes is controlled separately to avoid accidental lane changes. Audio waveform previews are opt-in and appear inside each clip settings panel.
+- Horizontal drag changes timeline_start; vertical drag changes the compatible lane (V1/V2 for video, A1/A2 for audio). The component highlights the target lane and prevents video/audio cross-type drops. Both values are synchronized to the clip settings and FFmpeg export. Audio waveform previews are opt-in.
 - Preview is the rendered MP4, not a live frame-accurate playback monitor.
 - Source video audio can be retained or muted per clip; use A1/A2 for additional music and effects.
 - V2 overlays support percentage-based x/y placement, size and opacity; keyframe animation is a future improvement.
