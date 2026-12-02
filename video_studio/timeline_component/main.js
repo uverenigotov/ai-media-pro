@@ -1,9 +1,16 @@
 export default function(component) {
   const {parentElement, data, setTriggerValue} = component;
+  // Components V2 may mount into a ShadowRoot. Use its host for focus,
+  // pointer capture and bubbled keyboard/pointer events.
+  const eventRoot = parentElement?.host && typeof parentElement.host.addEventListener === "function"
+    ? parentElement.host : parentElement;
+  const focusComponent = () => {
+    if (typeof eventRoot?.focus === "function") eventRoot.focus({preventScroll:true});
+  };
   const ruler = parentElement.querySelector("#amp-timeline-ruler");
   const lanesRoot = parentElement.querySelector("#amp-timeline-lanes");
   if (!ruler || !lanesRoot) return;
-  parentElement.tabIndex = 0;
+  if (eventRoot && typeof eventRoot === "object") eventRoot.tabIndex = 0;
   const items = Array.isArray(data?.items) ? data.items : [];
   const laneNames = ["V1","V2","A1","A2"];
   const videoLanes = ["V1","V2"];
@@ -67,7 +74,7 @@ export default function(component) {
   };
   ruler.title="Нажми на линейку, чтобы поставить курсор монтажа";
   ruler.addEventListener("click", event => {
-    parentElement.focus({preventScroll:true});
+    focusComponent();
     const rect=ruler.getBoundingClientRect();
     setPlayhead((event.clientX-rect.left)/pxPerSecond);
   });
@@ -117,8 +124,8 @@ export default function(component) {
     parentElement.appendChild(menu);
     menu.style.left=Math.max(8,Math.min(event.clientX,window.innerWidth-230))+"px";
     menu.style.top=Math.max(8,Math.min(event.clientY,window.innerHeight-110))+"px";
-    const close=e=>{if(!menu.contains(e.target)){menu.remove();parentElement.removeEventListener("pointerdown",close,true);}};
-    setTimeout(()=>parentElement.addEventListener("pointerdown",close,true),0);
+    const close=e=>{if(!menu.contains(e.target)){menu.remove();eventRoot.removeEventListener("pointerdown",close,true);}};
+    setTimeout(()=>eventRoot.addEventListener("pointerdown",close,true),0);
   };
 
   for (const lane of laneNames) {
@@ -145,14 +152,14 @@ export default function(component) {
       rightHandle.className="amp-trim-handle amp-trim-right"; rightHandle.title="Потяни, чтобы обрезать конец";
       clip.append(leftHandle,clipLabel,rightHandle);
       clip.title=(item.name||"Фрагмент")+" · "+Number(item.timeline_start||0).toFixed(2)+" сек. · ПКМ — действия";
-      clip.addEventListener("contextmenu",event=>{event.preventDefault();parentElement.focus({preventScroll:true});showContextMenu(item,event);});
+      clip.addEventListener("contextmenu",event=>{event.preventDefault();focusComponent();showContextMenu(item,event);});
       clip.addEventListener("pointerdown",event=>{
         if(event.button!==0||event.target.closest(".amp-trim-handle")) return;
-        parentElement.focus({preventScroll:true});
+        event.preventDefault();
         selectedId=item.id;
         lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
         splitButton.disabled=false;
-        event.preventDefault();
+        focusComponent();
         const startX=event.clientX,startY=event.clientY,initialLeft=parseFloat(clip.style.left)||0;
         let didMove=false;
         const originalTrack=item.track,isVideo=videoLanes.includes(originalTrack);
@@ -169,7 +176,7 @@ export default function(component) {
         clip.classList.add("dragging");
         // Capture the pointer on the component root so dragging keeps working
         // even when the pointer leaves the clip or crosses into another lane.
-        try { parentElement.setPointerCapture(event.pointerId); } catch (_) {}
+        try { eventRoot.setPointerCapture(event.pointerId); } catch (_) {}
         const move=e=>{
           if(Math.abs(e.clientX-startX)>3 || Math.abs(e.clientY-startY)>3) didMove=true;
           const desired=Math.max(0,(initialLeft+(e.clientX-startX))/pxPerSecond);
@@ -188,24 +195,24 @@ export default function(component) {
         const finish=()=>{
           clip.classList.remove("dragging");clip.style.transform="";
           lanesRoot.querySelectorAll(".amp-lane").forEach(r=>r.classList.remove("drop-target"));
-          parentElement.removeEventListener("pointermove",move);
-          parentElement.removeEventListener("pointerup",finish);
-          parentElement.removeEventListener("pointercancel",finish);
+          eventRoot.removeEventListener("pointermove",move);
+          eventRoot.removeEventListener("pointerup",finish);
+          eventRoot.removeEventListener("pointercancel",finish);
           if(didMove){
             const seconds=Math.round((Math.max(0,finalLeft)/pxPerSecond)*100)/100;
             setTriggerValue("moved",items.map(x=>({id:x.id,timeline_start:x.id===item.id?seconds:Number(x.timeline_start||0),track:x.id===item.id?targetTrack:x.track})));
           } else setTriggerValue("selected",item.id);
         };
-        parentElement.addEventListener("pointermove",move);
-        parentElement.addEventListener("pointerup",finish);
-        parentElement.addEventListener("pointercancel",finish);
+        eventRoot.addEventListener("pointermove",move);
+        eventRoot.addEventListener("pointerup",finish);
+        eventRoot.addEventListener("pointercancel",finish);
       });
 
       for(const handle of [leftHandle,rightHandle]){
         handle.addEventListener("pointerdown",event=>{
           if(event.button!==0)return;
           event.preventDefault();event.stopPropagation();
-          parentElement.focus({preventScroll:true});
+          focusComponent();
           selectedId=item.id;splitButton.disabled=false;
           lanesRoot.querySelectorAll(".amp-clip").forEach(el=>el.classList.toggle("selected",el.dataset.id===selectedId));
           const edge=handle.classList.contains("amp-trim-left")?"left":"right";
@@ -246,5 +253,5 @@ export default function(component) {
     }
     if(event.key==="Escape"){const menu=parentElement.querySelector(".amp-context-menu");if(menu)menu.remove();}
   };
-  parentElement.addEventListener("keydown",keyboardHandler);
+  eventRoot.addEventListener("keydown",keyboardHandler);
 }
