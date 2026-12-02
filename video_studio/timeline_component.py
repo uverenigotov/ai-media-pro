@@ -23,8 +23,7 @@ def timeline_editor(items, *, key="video_studio_horizontal_timeline"):
     ]
     return _timeline(
         data={"items": items},
-        default={"positions": initial},
-        on_positions_change=lambda: None,
+        on_moved_change=lambda: None,
         key=key,
         width="stretch",
         height=330,
