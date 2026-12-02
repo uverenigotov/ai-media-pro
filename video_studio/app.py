@@ -117,7 +117,7 @@ if video_uploads:
         st.session_state.studio_clips.append({
             "name": upload.name, "path": str(path), "sha": digest, "kind": kind,
             "start": 0.0, "end": duration, "timeline_start": v1_end,
-            "track": "V1", "effect": "Затемнение",
+            "track": "V1", "effect": "Затемнение", "overlay_scale": 0.35,
         })
         known.add(digest)
 
@@ -180,6 +180,9 @@ else:
                         ["Затемнение", "Вспышка", "Размытие", "Без эффекта"],
                         index=["Затемнение", "Вспышка", "Размытие", "Без эффекта"].index(clip.get("effect", "Затемнение")),
                         key=f"veffect_{clip['sha']}")
+                    if clip["track"] == "V2":
+                        clip["overlay_scale"] = st.slider("Размер наложения V2", 0.15, 1.0,
+                            float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['sha']}")
                     st.caption(f"{Path(clip['path']).stat().st_size/1024/1024:.1f} МБ")
                     if st.button("Удалить фрагмент", key=f"vdel_{clip['sha']}"):
                         st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
