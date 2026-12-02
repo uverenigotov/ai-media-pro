@@ -1,5 +1,5 @@
 export default function(component) {
-  const {parentElement, data, setStateValue} = component;
+  const {parentElement, data, setTriggerValue} = component;
   const ruler = parentElement.querySelector("#amp-timeline-ruler");
   const lanesRoot = parentElement.querySelector("#amp-timeline-lanes");
   if (!ruler || !lanesRoot) return;
@@ -58,7 +58,7 @@ export default function(component) {
           clip.removeEventListener("pointercancel",finish);
           const seconds=Math.round((Math.max(0,parseFloat(clip.style.left)||0)/pxPerSecond)*100)/100;
           const positions=items.map(x=>({id:x.id,timeline_start:x.id===item.id?seconds:Number(x.timeline_start||0)}));
-          setStateValue("positions",positions);
+          setTriggerValue("moved",positions);
         };
         clip.addEventListener("pointermove",move);
         clip.addEventListener("pointerup",finish);
