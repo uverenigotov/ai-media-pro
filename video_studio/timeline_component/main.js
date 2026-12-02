@@ -164,7 +164,7 @@ export default function(component) {
         clip.addEventListener("pointercancel",finish);
       });
 
-      for (const handle of [leftHandle,rightHandle]) {
+      for (const handle of (videoLanes.includes(lane) ? [leftHandle,rightHandle] : [])) {
         handle.addEventListener("pointerdown", event => {
           if(event.button!==0) return;
           event.preventDefault();
