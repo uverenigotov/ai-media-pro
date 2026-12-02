@@ -1,6 +1,6 @@
 # AI MEDIA PRO — Video Studio (isolated multi-track MVP)
 
-A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 0.7.0.
+A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 0.8.0.
 
 ## Current implementation
 
@@ -12,7 +12,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - Video clips cannot overlap other clips on the same video lane. During drag, the editor finds the nearest available gap and clamps the clip to it; server-side validation rejects accidental overlaps as a second safeguard. V1 and V2 may overlap intentionally as separate compositing layers. Audio clips on A1/A2 may overlap for mixing.
 - Optional audio waveform preview for A1/A2 files and source-video audio, decoded locally through FFmpeg.
 - Numeric start-time controls remain available for precise placement; vertical drag updates the lane selector in the clip settings.
-- Per-clip transition treatments: fade to/from black, flash and blur.
+- Per-clip visual fade-in and fade-out duration controls (0–3 seconds), applied during MP4 export. V2 fades through alpha; V1 fades to/from black.
 - MP4 H.264 export, browser preview and download.
 - Output presets: vertical 9:16, horizontal 16:9 and square 1:1, HD and Full HD; 24/25/30 FPS.
 - GIF and still-image sources can be mixed with video clips.
@@ -24,7 +24,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - Preview is the rendered MP4, not a live frame-accurate playback monitor.
 - Source video audio can be retained or muted per clip; use A1/A2 for additional music and effects.
 - V2 overlays support percentage-based x/y placement, size and opacity; keyframe animation is a future improvement.
-- Transition effects are applied during export, not previewed live.
+- Visual fade-in/fade-out are applied during export, not previewed live. No flash, blur or clip-to-clip transition effects are included.
 - This is an incremental MVP; run the smoke test before treating a build as verified.
 
 ## Run locally
