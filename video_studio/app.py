@@ -172,7 +172,7 @@ if clips or audio:
             "duration": max(0.1, float(item["end"]) - float(item["start"])),
         })
     timeline_result = timeline_editor(timeline_items)
-    moved_positions = timeline_result.positions or []
+    moved_positions = timeline_result.moved or []
     moved = False
     for position in moved_positions:
         item = item_lookup.get(position.get("id"))
