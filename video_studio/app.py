@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import video_lane_overlaps
 
-APP_VERSION = "0.9.0"
+APP_VERSION = "1.0.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -222,11 +223,7 @@ else:
                         value=max(float(clip["end"]), float(clip["start"]) + 0.2),
                         step=0.1, key=f"vout_{clip['sha']}")
                 with col3:
-                    clip["fade_in"] = st.slider("Плавное появление, сек.", 0.0, 3.0,
-                        min(3.0, float(clip.get("fade_in", 0.5))), 0.1, key=f"vfadein_{clip['sha']}")
-                    clip["fade_out"] = st.slider("Плавное затухание, сек.", 0.0, 3.0,
-                        min(3.0, float(clip.get("fade_out", 0.5))), 0.1, key=f"vfadeout_{clip['sha']}")
-                    if clip["track"] == "V2":
+                     if clip["track"] == "V2":
                         clip["overlay_scale"] = st.slider("Размер наложения V2", 0.10, 1.0,
                             float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['sha']}")
                         clip["overlay_opacity"] = st.slider("Прозрачность V2", 0.05, 1.0,
@@ -278,11 +275,7 @@ else:
                 with col3:
                     item["volume"] = st.slider("Громкость", 0.0, 2.0,
                         min(2.0, float(item.get("volume", 0.8))), 0.05, key=f"avol_{item['sha']}")
-                    item["fade_in"] = st.slider("Плавное нарастание, сек.", 0.0, 3.0,
-                        min(3.0, float(item.get("fade_in", 0.5))), 0.1, key=f"afin_{item['sha']}")
-                    item["fade_out"] = st.slider("Плавное затухание, сек.", 0.0, 3.0,
-                        min(3.0, float(item.get("fade_out", 0.5))), 0.1, key=f"afout_{item['sha']}")
-                    if st.checkbox("Показать звуковую волну", key=f"awave_{item['sha']}"):
+                     if st.checkbox("Показать звуковую волну", key=f"awave_{item['sha']}"):
                         try:
                             wave = audio_waveform(Path(item["path"]), float(item["start"]),
                                 float(item["end"]) - float(item["start"]))
@@ -293,6 +286,35 @@ else:
                         st.session_state.studio_audio = [x for x in audio if x["sha"] != item["sha"]]
                         st.rerun()
 
+st.header("3. Шкалы плавного появления и затухания")
+st.caption("Настраивай появление и исчезновение отдельно для каждого фрагмента. Значения применяются к готовому MP4.")
+if clips:
+    for idx, clip in enumerate(clips):
+        with st.container(border=True):
+            st.markdown(f"**Видео {idx+1}: {clip['name']} · {clip['track']}**")
+            fade_cols = st.columns(2)
+            with fade_cols[0]:
+                clip["fade_in"] = st.slider("Появление, секунды", 0.0, 3.0,
+                    min(3.0, float(clip.get("fade_in", 0.5))), 0.1,
+                    key=f"vfadein_{clip['sha']}")
+            with fade_cols[1]:
+                clip["fade_out"] = st.slider("Затухание, секунды", 0.0, 3.0,
+                    min(3.0, float(clip.get("fade_out", 0.5))), 0.1,
+                    key=f"vfadeout_{clip['sha']}")
+if audio:
+    for idx, item in enumerate(audio):
+        with st.container(border=True):
+            st.markdown(f"**Аудио {idx+1}: {item['name']} · {item['track']}**")
+            fade_cols = st.columns(2)
+            with fade_cols[0]:
+                item["fade_in"] = st.slider("Нарастание звука, секунды", 0.0, 3.0,
+                    min(3.0, float(item.get("fade_in", 0.5))), 0.1,
+                    key=f"afin_{item['sha']}")
+            with fade_cols[1]:
+                item["fade_out"] = st.slider("Затухание звука, секунды", 0.0, 3.0,
+                    min(3.0, float(item.get("fade_out", 0.5))), 0.1,
+                    key=f"afout_{item['sha']}")
+
 st.header("3. Затухание и экспорт")
 left, right = st.columns(2)
 with left:
@@ -302,6 +324,35 @@ with right:
     quality = st.selectbox("Качество MP4", ["Высокое", "Стандартное", "Экономное"], index=1)
     crf = {"Высокое": 19, "Стандартное": 23, "Экономное": 27}[quality]
     st.caption("Эффекты и дорожки обрабатываются при экспорте через FFmpeg. Если у исходного видео есть звуковая дорожка и включено её сохранение, звук автоматически подмешивается с заданной громкостью.")
+
+edit_signature = hashlib.sha256(json.dumps({
+    "clips": [{k: v for k, v in x.items() if k != "path"} for x in clips],
+    "audio": [{k: v for k, v in x.items() if k != "path"} for x in audio],
+    "format": fmt, "fps": fps,
+}, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+if st.button("▶️ ОБНОВИТЬ ПРЕДПРОСМОТР", use_container_width=True, disabled=not clips):
+    try:
+        preview_dir = Path(tempfile.mkdtemp(prefix="amp_studio_preview_"))
+        preview_path = preview_dir / "AI_MEDIA_PRO_PREVIEW.mp4"
+        base_w, base_h = FORMATS[fmt]
+        scale = min(1.0, 640.0 / max(base_w, base_h))
+        preview_size = (max(2, int(base_w * scale) // 2 * 2),
+                        max(2, int(base_h * scale) // 2 * 2))
+        with st.spinner("Готовлю облегчённый предпросмотр текущего монтажа…"):
+            render_timeline(clips, audio, preview_path, preview_size, fps, 30)
+        st.session_state.studio_preview = preview_path.read_bytes()
+        st.session_state.studio_preview_signature = edit_signature
+        st.success("Предпросмотр обновлён. Это облегчённая копия монтажа; финальный экспорт будет в выбранном разрешении.")
+    except Exception as exc:
+        st.error(f"Не удалось подготовить предпросмотр: {exc}")
+
+if st.session_state.get("studio_preview"):
+    st.subheader("Предпросмотр текущего монтажа")
+    if st.session_state.get("studio_preview_signature") == edit_signature:
+        st.video(st.session_state.studio_preview)
+    else:
+        st.warning("Монтаж изменился после последнего предпросмотра. Нажми «Обновить предпросмотр», чтобы увидеть актуальную версию.")
 
 if st.button("🎞️ СОБРАТЬ MP4", type="primary", use_container_width=True, disabled=not clips):
     try:
@@ -317,7 +368,7 @@ if st.button("🎞️ СОБРАТЬ MP4", type="primary", use_container_width=T
         st.error(f"Не удалось собрать видео: {exc}")
 
 if st.session_state.get("studio_output"):
-    st.header("4. Предпросмотр и скачивание")
+    st.header("5. Готовый MP4 и скачивание")
     video_data = st.session_state.studio_output
     st.video(video_data)
     st.download_button("⬇️ Скачать готовый MP4", data=video_data,
