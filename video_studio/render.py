@@ -53,8 +53,7 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                     crf: int) -> None:
     """Render V1/V2 visual layers and A1/A2 audio layers onto one MP4 timeline.
 
-    Video source audio is intentionally not mixed in this milestone; audio is
-    supplied as explicit A1/A2 clips so each track has predictable gain.
+    Optional source-video audio is mixed with explicit A1/A2 clips.
     """
     if not clips:
         raise ValueError("Добавь хотя бы один видеоклип или изображение.")
@@ -189,7 +188,8 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
             )
             audio_labels.append(f"[{label}]")
 
-        if audio_labels:            joined = "".join(audio_labels)
+        if audio_labels:
+            joined = "".join(audio_labels)
             filters.append(
                 f"{joined}amix=inputs={len(audio_labels)}:duration=longest:"
                 f"dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
