@@ -27,7 +27,7 @@ def run_ffmpeg(args: list[str], timeout: int = 900) -> subprocess.CompletedProce
 def probe_duration(path: Path) -> float:
     p = subprocess.run([ffmpeg(), "-hide_banner", "-i", str(path)],
                        capture_output=True, text=True)
-    match = re.search(r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", p.stderr)
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", p.stderr)
     if match:
         h, m, s = match.groups()
         return max(0.1, int(h) * 3600 + int(m) * 60 + float(s))
@@ -85,7 +85,7 @@ def render_timeline(clips: list[dict], output: Path, size: tuple[int, int],
             total_duration += duration
 
         concat_file = work / "concat.txt"
-        concat_file.write_text("".join(f"file '{p.as_posix()}'\\n" for p in segments), encoding="utf-8")
+        concat_file.write_text("".join(f"file '{p.as_posix()}'\n" for p in segments), encoding="utf-8")
         silent = work / "silent.mp4"
         run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(concat_file),
                     "-c", "copy", "-movflags", "+faststart", str(silent)])
