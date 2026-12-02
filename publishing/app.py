@@ -1,6 +1,6 @@
 """Standalone Streamlit UI for preparing publication jobs.
 
-Stage A only: saves drafts/plans locally. No OAuth, scheduler or publishing API.
+The UI prepares jobs and displays queue state. It does not publish to platforms.
 Run from repository root: streamlit run publishing/app.py
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from publishing.media_store import save_upload
+from publishing.queue import get_delivery, initialize_queue
 from publishing.store import create_jobs, initialize, list_jobs, normalize_schedule, register_media
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,22 +27,35 @@ PLATFORM_LABELS = {
     "VK": "vk",
     "Telegram": "telegram",
 }
+DELIVERY_LABELS = {
+    "pending": "В очереди — ожидает worker",
+    "processing": "Обрабатывается",
+    "published": "Опубликовано",
+    "failed": "Ошибка — нужна проверка",
+    "cancelled": "Отменено",
+}
 
 st.set_page_config(page_title="AI MEDIA PRO — Публикации", page_icon="📣", layout="wide")
 initialize(DB_PATH)
+initialize_queue(DB_PATH)
 
 st.title("📣 AI MEDIA PRO — Публикации")
-st.caption("Foundation 0.1.0 · подготовка постов и очереди")
+st.caption("Foundation 0.2.0 · подготовка, постоянная очередь и приватное хранилище")
 st.warning(
-    "Это первый этап: здесь можно подготовить и сохранить публикации. "
-    "Реальная отправка, подключение аккаунтов и автоматический запуск по расписанию пока не включены."
+    "Очередь сохраняет задания и показывает готовые к обработке публикации. "
+    "Платформенные API и серверный запуск worker ещё не подключены: публикации не выполняются."
 )
+if "data" in MEDIA_DIR.parts:
+    st.info(
+        "Сейчас используется локальный каталог медиа. Для сохранности после перезапуска облачного "
+        "контейнера PUBLISHING_MEDIA_DIR и PUBLISHING_DB_PATH нужно направить на постоянный приватный диск."
+    )
 
 with st.expander("1. Подготовить публикацию", expanded=True):
     upload = st.file_uploader(
         "Видео или обложка",
         type=["mp4", "mov", "jpg", "jpeg", "png", "webp"],
-        help="Файл хранится приватно в локальном хранилище приложения. Он не отправляется в соцсети.",
+        help="Файл хранится приватно в настроенном каталоге. Он не отправляется в соцсети.",
     )
     title = st.text_input("Название / заголовок")
     caption = st.text_area("Текст поста и хештеги", height=160)
@@ -75,6 +89,8 @@ with st.expander("1. Подготовить публикацию", expanded=True
                 try:
                     media = save_upload(upload, upload.name, MEDIA_DIR)
                     media_key = register_media(DB_PATH, media)
+                    if media_key != media["media_key"]:
+                        Path(str(media["path"])).unlink(missing_ok=True)
                 except (ValueError, OSError) as exc:
                     st.error(f"Не удалось сохранить медиа: {exc}")
                     st.stop()
@@ -90,6 +106,7 @@ with st.expander("1. Подготовить публикацию", expanded=True
                     timezone_name=timezone_name,
                     status="planned" if schedule_mode == "Запланировать" else "draft",
                 )
+                initialize_queue(DB_PATH)
                 st.success(f"Подготовлено задач: {len(ids)}. Отправка не выполнялась.")
                 st.rerun()
             except (ValueError, OSError) as exc:
@@ -100,7 +117,7 @@ jobs = list_jobs(DB_PATH)
 if not jobs:
     st.info("Пока нет подготовленных публикаций.")
 else:
-    labels = {"draft": "Черновик", "planned": "Запланировано (ожидает подключения планировщика)", "cancelled": "Отменено"}
+    labels = {"draft": "Черновик", "planned": "Запланировано", "cancelled": "Отменено"}
     for job in jobs:
         with st.container(border=True):
             left, right = st.columns([3, 1])
@@ -110,5 +127,10 @@ else:
                 st.caption(f"Медиа: {job['media_name'] or 'не прикреплено'}")
                 st.caption(f"Время UTC: {job['scheduled_at_utc'] or 'не задано'} · зона: {job['timezone_name']}")
             with right:
-                st.write(labels.get(job["status"], job["status"]))
+                delivery = get_delivery(DB_PATH, job["job_id"]) if job["status"] == "planned" else None
+                st.write(DELIVERY_LABELS.get(delivery["status"], labels[job["status"]]) if delivery else labels[job["status"]])
+                if delivery:
+                    st.caption(f"Попытки worker: {delivery['attempts']}")
+                    if delivery.get("safe_error_message"):
+                        st.caption(delivery["safe_error_message"])
                 st.caption(job["created_at"])
