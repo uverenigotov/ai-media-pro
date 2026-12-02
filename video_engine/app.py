@@ -16,7 +16,7 @@ import imageio_ffmpeg
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
@@ -116,7 +116,9 @@ def get_font(size: int, bold: bool = False):
             r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
             r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf",
         ]
+    project_fonts = Path(__file__).resolve().parent / "fonts"
     candidates += [
+        str(project_fonts / filename),
         f"/usr/share/fonts/truetype/dejavu/{filename}",
         f"/usr/share/fonts/dejavu/{filename}",
         f"/usr/share/fonts/truetype/liberation2/{'LiberationSans-Bold.ttf' if bold else 'LiberationSans-Regular.ttf'}",
@@ -133,7 +135,7 @@ def get_font(size: int, bold: bool = False):
         return ImageFont.truetype(filename, max(10, int(size)))
     except Exception as exc:
         raise RuntimeError(
-            "Не найден шрифт с поддержкой кириллицы. Добавьте DejaVu Sans в окружение."
+            "Не удалось загрузить DejaVu Sans. Проверьте установку системного пакета fonts-dejavu-core и путь к файлу шрифта."
         ) from exc
 
 def wrap_text(draw, text, font, max_width):
