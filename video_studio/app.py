@@ -12,7 +12,7 @@ from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import video_lane_overlaps
 
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.9.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
