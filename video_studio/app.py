@@ -223,7 +223,7 @@ else:
                         value=max(float(clip["end"]), float(clip["start"]) + 0.2),
                         step=0.1, key=f"vout_{clip['sha']}")
                 with col3:
-                     if clip["track"] == "V2":
+                    if clip["track"] == "V2":
                         clip["overlay_scale"] = st.slider("Размер наложения V2", 0.10, 1.0,
                             float(clip.get("overlay_scale", 0.35)), 0.05, key=f"vscale_{clip['sha']}")
                         clip["overlay_opacity"] = st.slider("Прозрачность V2", 0.05, 1.0,
