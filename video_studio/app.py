@@ -122,7 +122,7 @@ audio = st.session_state.studio_audio
 
 st.header("2. Монтажная шкала")
 if clips or audio:
-    st.subheader("Горизонтальное перемещение фрагментов")
+    st.subheader("Монтажная шкала — двигай клипы и тяни за края для обрезки")
     timeline_items = []
     item_lookup = {}
     for item in clips:
@@ -132,6 +132,8 @@ if clips or audio:
             "id": item_id, "name": item["name"], "track": item["track"],
             "timeline_start": float(item["timeline_start"]),
             "duration": max(0.1, float(item["end"]) - float(item["start"])),
+            "source_start": float(item["start"]), "source_end": float(item["end"]),
+            "source_duration": float(item.get("source_duration", item["end"])),
         })
     for item in audio:
         item_id = "a:" + item["sha"]
@@ -142,6 +144,18 @@ if clips or audio:
             "duration": max(0.1, float(item["end"]) - float(item["start"])),
         })
     timeline_result = timeline_editor(timeline_items)
+    trimmed_positions = timeline_result.trimmed or []
+    for trim in trimmed_positions:
+        item = item_lookup.get(trim.get("id"))
+        if item is None:
+            continue
+        new_in = max(0.0, float(trim.get("start", item["start"])))
+        new_out = min(float(item.get("source_duration", item["end"])), max(new_in + 0.2, float(trim.get("end", item["end"]))))
+        new_timeline = max(0.0, float(trim.get("timeline_start", item["timeline_start"])))
+        item["start"], item["end"], item["timeline_start"] = new_in, new_out, new_timeline
+        st.session_state["vin_" + item["sha"]] = new_in
+        st.session_state["vout_" + item["sha"]] = new_out
+        st.session_state["vpos_" + item["sha"]] = new_timeline
     moved_positions = timeline_result.moved or []
     moved = False
     for position in moved_positions:
@@ -178,9 +192,10 @@ else:
         st.subheader("Видеофрагменты")
         for idx, clip in enumerate(list(clips)):
             with st.expander(f"{idx+1}. {clip['name']} · {clip['track']}", expanded=False):
+                st.caption("Обрезка: потяни за левую или правую светлую ручку на клипе. Также можно задать точные секунды ниже.")
                 col1, col2, col3 = st.columns(3)
                 with col1:
-                    clip["track"] = st.selectbox("Дорожка", ["V1", "V2"],
+                    clip["track"] = st.selectbox("Дорожка (резервное управление)", ["V1", "V2"],
                         index=["V1", "V2"].index(clip.get("track", "V1")), key=f"vtrack_{clip['sha']}")
                     clip["timeline_start"] = st.number_input("Позиция на таймлайне, сек.",
                         min_value=0.0, max_value=86400.0, value=float(clip["timeline_start"]),
@@ -232,7 +247,8 @@ else:
     if audio:
         st.subheader("Аудиофрагменты")
         for idx, item in enumerate(list(audio)):
-            with st.expander(f"{idx+1}. {item['name']} · {item['track']}", expanded=False):
+            with st.expander(f"{idx+1}. {item['name']} · {item['track']}", expanded=True):
+                st.caption("Обрезка: потяни за левую или правую светлую ручку на клипе. Также можно задать точные секунды ниже.")
                 col1, col2, col3 = st.columns(3)
                 with col1:
                     item["track"] = st.selectbox("Аудиодорожка", ["A1", "A2"],
