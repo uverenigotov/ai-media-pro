@@ -16,7 +16,7 @@ import imageio_ffmpeg
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
