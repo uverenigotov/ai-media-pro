@@ -19,7 +19,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r video_studio/requirements.txt
       - name: Compile isolated editor
-        run: python -m py_compile video_studio/app.py video_studio/render.py
+        run: python -m py_compile video_studio/app.py video_studio/render.py video_studio/timeline_component.py
+          python -c "import sys; sys.path.insert(0, 'video_studio'); import timeline_component; print('timeline component registration OK')"
+          node --input-type=module --check < video_studio/timeline_component/main.js
       - name: Render mixed-media and waveform smoke test
         env:
           PYTHONPATH: video_studio
