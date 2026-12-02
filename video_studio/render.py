@@ -95,7 +95,7 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
             input_index += 1
             fade = min(float(transition), duration / 3)
             if clip.get("track", "V1") == "V2":
-                overlay_scale = max(0.15, min(1.0, float(clip.get("overlay_scale", 0.35))))
+                overlay_scale = max(0.10, min(1.0, float(clip.get("overlay_scale", 0.35))))
                 visual_fit = f"scale={round(w*overlay_scale)}:{round(h*overlay_scale)}:force_original_aspect_ratio=decrease"
             else:
                 visual_fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
@@ -115,11 +115,21 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                 base_filter += f",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.82:t=fill:enable='between(t,0,{_seconds(fade/2)})'"
             elif fade > 0 and effect == "Размытие":
                 base_filter += f",gblur=sigma=12:enable='between(t,0,{_seconds(fade)})'"
+            if clip.get("track", "V1") == "V2":
+                opacity = max(0.05, min(1.0, float(clip.get("overlay_opacity", 1.0))))
+                base_filter += f",colorchannelmixer=aa={opacity:.3f}"
             base_filter += f",setpts=PTS+{_seconds(timeline_start)}/TB[clip{n}]"
             filters.append(base_filter)
             out_label = f"base{n+1}"
+            if clip.get("track", "V1") == "V2":
+                x_pct = max(0.0, min(100.0, float(clip.get("overlay_x", 50.0))))
+                y_pct = max(0.0, min(100.0, float(clip.get("overlay_y", 50.0))))
+                x_expr = f"(W-w)*{x_pct/100:.4f}"
+                y_expr = f"(H-h)*{y_pct/100:.4f}"
+            else:
+                x_expr, y_expr = "0", "0"
             filters.append(
-                f"[{current}][clip{n}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:shortest=0:"
+                f"[{current}][clip{n}]overlay=x={x_expr}:y={y_expr}:eof_action=pass:shortest=0:"
                 f"enable='between(t,{_seconds(timeline_start)},{_seconds(timeline_start+duration)})'[{out_label}]"
             )
             current = out_label
