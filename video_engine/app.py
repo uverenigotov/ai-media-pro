@@ -239,6 +239,25 @@ class VideoRenderer:
             x, y = int((i*149+t*38) % w), int((i*239+t*23) % h)
             r = max(2, w//450)
             d.ellipse((x-r, y-r, x+r, y+r), fill=(115,190,255,75))
+
+        # Фирменный стиль первого ролика: крупная движущаяся типографика
+        # проходит позади основного заголовка и создаёт глубину кадра.
+        kinetic_text = "ИИ ВЕБ"
+        kinetic_font = get_font(max(42, int(w*.29)), True)
+        kinetic_box = d.textbbox((0, 0), kinetic_text, font=kinetic_font,
+                                 stroke_width=max(1, w//500))
+        kinetic_width = kinetic_box[2] - kinetic_box[0]
+        travel = (w + kinetic_width + int(w*.35))
+        phase = (t / max(.1, duration) * 1.65) % 1.0
+        kinetic_x = int(-kinetic_width + phase * travel)
+        kinetic_y = int(h*.405)
+        d.text((kinetic_x+3, kinetic_y+5), kinetic_text, font=kinetic_font,
+               fill=(0, 8, 24, 48), stroke_width=max(2, w//260),
+               stroke_fill=(0, 8, 24, 28))
+        d.text((kinetic_x, kinetic_y), kinetic_text, font=kinetic_font,
+               fill=(105, 170, 255, 48), stroke_width=max(1, w//420),
+               stroke_fill=(150, 210, 255, 82))
+
         fade = max(0, min(1, t/.45, (duration-t)/.45))
         if c["logo"] and os.path.isfile(c["logo"]):
             try:
@@ -248,6 +267,22 @@ class VideoRenderer:
                 layer.alpha_composite(logo, ((w-logo.width)//2, int(h*.065)))
             except Exception:
                 pass
+        else:
+            # Компактный светящийся AI-знак, как верхний элемент первого ролика.
+            badge_size = max(58, int(w*.145))
+            bx = (w-badge_size)//2
+            by = int(h*.065)
+            d.rounded_rectangle((bx, by, bx+badge_size, by+badge_size),
+                                radius=max(8, badge_size//7),
+                                fill=(7, 22, 46, int(225*fade)),
+                                outline=(105, 195, 255, int(220*fade)),
+                                width=max(2, w//360))
+            badge_font = get_font(int(badge_size*.43), True)
+            badge_text = "AI"
+            badge_box = d.textbbox((0,0), badge_text, font=badge_font)
+            d.text((bx+(badge_size-(badge_box[2]-badge_box[0]))//2,
+                    by+(badge_size-(badge_box[3]-badge_box[1]))//2-badge_box[1]),
+                   badge_text, font=badge_font, fill=(240,248,255,int(255*fade)))
         maxw = int(w*.84)
         # Крупная типографика, чтобы текст читался на мобильном экране.
         title_size, sub_size, tag_size = int(w*.09), int(w*.052), int(w*.034)
