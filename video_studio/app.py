@@ -175,7 +175,33 @@ if clips or audio:
         st.session_state.studio_selected_id = str(timeline_result.selected)
     if timeline_result.playhead is not None:
         st.session_state.studio_playhead = max(0.0, float(timeline_result.playhead))
-    copied_id = timeline_result.copied
+
+    # Reliable Python-side controls for clip actions. These avoid depending on
+    # frontend trigger delivery for essential edit operations.
+    selected_action_id = st.session_state.get("studio_selected_id")
+    action_cols = st.columns(4)
+    with action_cols[0]:
+        copy_clicked = st.button(
+            "Копировать", key="studio_action_copy",
+            disabled=not selected_action_id,
+        )
+    with action_cols[1]:
+        paste_clicked = st.button(
+            "Вставить", key="studio_action_paste",
+            disabled=not st.session_state.get("studio_clipboard"),
+        )
+    with action_cols[2]:
+        duplicate_clicked = st.button(
+            "Дублировать", key="studio_action_duplicate",
+            disabled=not selected_action_id,
+        )
+    with action_cols[3]:
+        delete_clicked = st.button(
+            "Удалить", key="studio_action_delete",
+            disabled=not selected_action_id,
+        )
+
+    copied_id = selected_action_id if copy_clicked else timeline_result.copied
     if copied_id:
         copied_item = item_lookup.get(str(copied_id))
         if copied_item is not None:
@@ -185,7 +211,10 @@ if clips or audio:
             st.toast("Клип скопирован. Нажми Ctrl+V для вставки.")
             st.rerun()
 
-    pasted_action = timeline_result.pasted
+    pasted_action = (
+        {"timeline_start": float(st.session_state.get("studio_playhead", 0.0))}
+        if paste_clicked else timeline_result.pasted
+    )
     if pasted_action:
         clipboard = st.session_state.get("studio_clipboard")
         if clipboard:
@@ -213,7 +242,7 @@ if clips or audio:
                 st.toast("Копия вставлена на аудиодорожку")
                 st.rerun()
 
-    duplicated_id = timeline_result.duplicated
+    duplicated_id = selected_action_id if duplicate_clicked else timeline_result.duplicated
     if duplicated_id:
         original = item_lookup.get(str(duplicated_id))
         if original is not None:
@@ -241,7 +270,7 @@ if clips or audio:
                 st.toast("Дубликат создан")
                 st.rerun()
 
-    deleted_id = timeline_result.deleted
+    deleted_id = selected_action_id if delete_clicked else timeline_result.deleted
     if deleted_id:
         deleted_item = item_lookup.get(str(deleted_id))
         if deleted_item is not None:
