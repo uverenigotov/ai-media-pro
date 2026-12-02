@@ -1,6 +1,6 @@
 # AI MEDIA PRO — Video Studio (isolated multi-track MVP)
 
-A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 0.5.0.
+A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 0.7.0.
 
 ## Current implementation
 
@@ -9,6 +9,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - **A1 / A2** — two independent audio lanes with timeline placement, trim, individual volume, fade-in and fade-out.
 - Optional original audio from each video clip, with an independent keep/mute switch and volume control.
 - Interactive timeline: drag clips left/right to change their actual start time; drag video clips vertically between V1/V2 and audio clips between A1/A2. Horizontal position and selected lane are reflected in the project model and exported MP4.
+- Video clips cannot overlap other clips on the same video lane. During drag, the editor finds the nearest available gap and clamps the clip to it; server-side validation rejects accidental overlaps as a second safeguard. V1 and V2 may overlap intentionally as separate compositing layers. Audio clips on A1/A2 may overlap for mixing.
 - Optional audio waveform preview for A1/A2 files and source-video audio, decoded locally through FFmpeg.
 - Numeric start-time controls remain available for precise placement; vertical drag updates the lane selector in the clip settings.
 - Per-clip transition treatments: fade to/from black, flash and blur.
@@ -19,7 +20,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 
 ## Current interaction limits
 
-- Horizontal drag changes timeline_start; vertical drag changes the compatible lane (V1/V2 for video, A1/A2 for audio). The component highlights the target lane and prevents video/audio cross-type drops. Both values are synchronized to the clip settings and FFmpeg export. Audio waveform previews are opt-in.
+- Horizontal drag changes timeline_start; vertical drag changes the compatible lane (V1/V2 for video, A1/A2 for audio). The component highlights the target lane and prevents video/audio cross-type drops. Video clips are constrained to non-overlapping free intervals within each individual video lane; server-side validation also blocks collisions. V1/V2 remain independently compositable, and audio clips can overlap for mixing. Both position and lane are synchronized to clip settings and FFmpeg export. Audio waveform previews are opt-in.
 - Preview is the rendered MP4, not a live frame-accurate playback monitor.
 - Source video audio can be retained or muted per clip; use A1/A2 for additional music and effects.
 - V2 overlays support percentage-based x/y placement, size and opacity; keyframe animation is a future improvement.
