@@ -155,8 +155,11 @@ if clips or audio:
         if abs(float(item["timeline_start"]) - new_start) > 0.005 or item["track"] != new_track:
             item["timeline_start"] = new_start
             item["track"] = new_track
-            widget_key = ("vpos_" if item in clips else "apos_") + item["sha"]
+            is_video = item in clips
+            widget_key = ("vpos_" if is_video else "apos_") + item["sha"]
+            track_widget_key = ("vtrack_" if is_video else "atrack_") + item["sha"]
             st.session_state[widget_key] = new_start
+            st.session_state[track_widget_key] = new_track
             moved = True
     if moved:
         st.toast("Положение фрагмента на таймлайне обновлено")
