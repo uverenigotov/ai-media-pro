@@ -2,6 +2,8 @@
 
 A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 1.1.0.
 
+This revision includes the latest upload-session deduplication fix so deleting a clip does not cause the uploader to re-add it on rerun.
+
 ## Current implementation
 
 - **V1** — primary video/image/GIF lane with trim in/out and timeline placement.
