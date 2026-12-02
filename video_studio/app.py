@@ -1,19 +1,18 @@
 # -*- coding: utf-8 -*-
-"""AI MEDIA PRO Video Studio — isolated browser editor MVP.
-
-Does not import or modify Video Engine Lite, SMM Planner Pro or media_library.py.
-"""
+"""AI MEDIA PRO Video Studio — isolated multi-track editor."""
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import tempfile
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image
 
-APP_VERSION = "0.1.0"
+from render import probe_duration, render_timeline
+
+APP_VERSION = "0.2.0"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
@@ -37,130 +36,221 @@ st.markdown("""
 .stApp div[data-testid="stAlert"]{background:#eaf2ff!important;color:#17365d!important}
 .stApp div[data-testid="stAlert"] *{color:#17365d!important}
 div.stButton>button,div.stDownloadButton>button{border-radius:10px;font-weight:650}
+.timeline-row{display:flex;align-items:center;gap:8px;margin:7px 0}
+.timeline-label{width:38px;min-width:38px;color:#cbd5e1;font-weight:700;font-size:12px}
+.timeline-track{position:relative;flex:1;height:32px;background:#0b1525;border:1px solid #334155;border-radius:6px;overflow:hidden}
+.timeline-clip{position:absolute;top:3px;height:24px;border-radius:4px;padding:4px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:white;font-size:11px;box-sizing:border-box}
+.timeline-scale{display:flex;justify-content:space-between;color:#94a3b8;font-size:10px;margin-left:46px}
 </style>
 """, unsafe_allow_html=True)
 
-from render import probe_duration, render_timeline
-
-def safe_stem(name: str) -> str:
-    return re.sub(r"[^A-Za-zА-Яа-я0-9._-]+", "_", Path(name).stem)[:50] or "clip"
-
-def save_upload(upload, folder: Path) -> dict:
-    data = upload.getvalue()
-    digest = hashlib.sha256(data).hexdigest()
-    ext = Path(upload.name).suffix.lower()
-    target = folder / f"{digest[:16]}{ext}"
-    if not target.exists():
-        target.write_bytes(data)
-    kind = "image" if ext in IMAGE_TYPES else "video" if ext in VIDEO_TYPES else "audio"
-    return {"name": upload.name, "path": target, "kind": kind, "sha": digest}
-
 st.title("🎬 AI MEDIA PRO — VIDEO STUDIO")
-st.caption(f"Изолированный монтажный модуль · версия {APP_VERSION}")
-st.info("Новый редактор работает отдельно. Он не меняет SMM Planner Pro, медиатеку или Video Engine Lite.")
+st.caption(f"Многодорожечный монтажный редактор · версия {APP_VERSION}")
+st.info("Изолированный модуль. SMM Planner Pro, медиатека и Video Engine Lite не изменяются.")
 
 if "studio_tmp" not in st.session_state:
     st.session_state.studio_tmp = tempfile.TemporaryDirectory(prefix="amp_studio_uploads_")
+if "studio_clips" not in st.session_state:
+    st.session_state.studio_clips = []
+if "studio_audio" not in st.session_state:
+    st.session_state.studio_audio = []
 upload_root = Path(st.session_state.studio_tmp.name)
 
-st.header("1. Добавить материалы")
-uploads = st.file_uploader(
-    "Добавь клипы Canva, другие видео, GIF или фотографии",
-    type=sorted({x.lstrip(".") for x in IMAGE_TYPES | VIDEO_TYPES}),
-    accept_multiple_files=True,
-    help="MP4, MOV, MKV, WEBM, GIF, PNG, JPG и WEBP. Файлы используются только в текущем сеансе.",
-    key="studio_uploads",
+
+def save_upload(upload) -> tuple[Path, str, str]:
+    data = upload.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    ext = Path(upload.name).suffix.lower()
+    target = upload_root / f"{digest[:16]}{ext}"
+    if not target.exists():
+        target.write_bytes(data)
+    kind = "image" if ext in IMAGE_TYPES else "video" if ext in VIDEO_TYPES else "audio"
+    return target, digest, kind
+
+
+def timeline_html(clips: list[dict], audio: list[dict]) -> str:
+    end_points = [
+        float(x["timeline_start"]) + float(x["end"]) - float(x["start"])
+        for x in clips + audio
+    ]
+    total = max(end_points + [1.0])
+    rows = []
+    colors = {"V1": "#2463a6", "V2": "#7651a8", "A1": "#92712c", "A2": "#2d806b"}
+    for lane in ("V1", "V2", "A1", "A2"):
+        items = [x for x in clips + audio if x.get("track") == lane]
+        bars = []
+        for item in items:
+            start = float(item["timeline_start"])
+            duration = float(item["end"]) - float(item["start"])
+            left = max(0, start / total * 100)
+            width = max(1.0, duration / total * 100)
+            label = html.escape(item["name"])
+            bars.append(
+                f'<div class="timeline-clip" title="{label}" '
+                f'style="left:{left:.3f}%;width:{min(width,100-left):.3f}%;background:{colors[lane]}">{label}</div>'
+            )
+        rows.append(
+            f'<div class="timeline-row"><div class="timeline-label">{lane}</div>'
+            f'<div class="timeline-track">{"".join(bars)}</div></div>'
+        )
+    scale = '<div class="timeline-scale"><span>0 сек.</span><span>25%</span><span>50%</span><span>75%</span><span>' + f'{total:.1f} сек.</span></div>'
+    return '<div style="padding:10px;background:#101d30;border:1px solid #334155;border-radius:10px">' + "".join(rows) + scale + '</div>'
+
+
+st.header("1. Материалы")
+video_uploads = st.file_uploader(
+    "Видео, GIF и изображения",
+    type=sorted(x.lstrip(".") for x in IMAGE_TYPES | VIDEO_TYPES),
+    accept_multiple_files=True, key="studio_visual_uploads",
 )
-if uploads:
-    current = st.session_state.get("studio_clips", [])
-    known = {x["sha"] for x in current}
-    for upload in uploads:
-        item = save_upload(upload, upload_root)
-        if item["kind"] != "audio" and item["sha"] not in known:
-            duration = probe_duration(item["path"])
-            current.append({**item, "start": 0.0, "end": duration, "duration": duration,
-                            "order": len(current) + 1})
-            known.add(item["sha"])
-    st.session_state.studio_clips = current
+if video_uploads:
+    known = {x["sha"] for x in st.session_state.studio_clips}
+    for upload in video_uploads:
+        path, digest, kind = save_upload(upload)
+        if digest in known:
+            continue
+        duration = probe_duration(path)
+        v1_end = max(
+            [float(x["timeline_start"]) + float(x["end"]) - float(x["start"])
+             for x in st.session_state.studio_clips if x["track"] == "V1"] + [0.0]
+        )
+        st.session_state.studio_clips.append({
+            "name": upload.name, "path": str(path), "sha": digest, "kind": kind,
+            "start": 0.0, "end": duration, "timeline_start": v1_end,
+            "track": "V1", "effect": "Затемнение",
+        })
+        known.add(digest)
 
-clips = st.session_state.get("studio_clips", [])
-if not clips:
-    st.warning("Пока нет материалов. Добавь один или несколько файлов выше.")
+audio_uploads = st.file_uploader(
+    "Музыка и звуковые эффекты",
+    type=sorted(x.lstrip(".") for x in AUDIO_TYPES),
+    accept_multiple_files=True, key="studio_audio_uploads",
+)
+if audio_uploads:
+    known_audio = {x["sha"] for x in st.session_state.studio_audio}
+    for upload in audio_uploads:
+        path, digest, _ = save_upload(upload)
+        if digest in known_audio:
+            continue
+        duration = probe_duration(path)
+        a1_end = max(
+            [float(x["timeline_start"]) + float(x["end"]) - float(x["start"])
+             for x in st.session_state.studio_audio if x["track"] == "A1"] + [0.0]
+        )
+        st.session_state.studio_audio.append({
+            "name": upload.name, "path": str(path), "sha": digest, "kind": "audio",
+            "start": 0.0, "end": duration, "timeline_start": a1_end,
+            "track": "A1", "volume": 0.8,
+        })
+        known_audio.add(digest)
+
+clips = st.session_state.studio_clips
+audio = st.session_state.studio_audio
+
+st.header("2. Монтажная шкала")
+if not clips and not audio:
+    st.warning("Загрузи видео или изображение, чтобы начать монтаж.")
 else:
-    st.header("2. Монтажная линия")
-    st.caption("Порядок клипов задаётся номерами. Для видео можно выбрать начало и конец фрагмента.")
-    for idx, clip in enumerate(clips):
-        with st.expander(f"{idx + 1}. {clip['name']} · {clip['duration']:.1f} сек.", expanded=False):
-            a, b, c = st.columns([2, 2, 1])
-            with a:
-                new_order = st.number_input("Позиция", min_value=1, max_value=len(clips),
-                                            value=idx + 1, step=1, key=f"order_{clip['sha']}")
-            with b:
-                st.caption("Тип: " + ("GIF / изображение" if clip["kind"] == "image" else "видеоклип"))
-                st.caption(f"Размер файла: {Path(clip['path']).stat().st_size / 1024 / 1024:.1f} МБ")
-            with c:
-                if st.button("Удалить", key=f"remove_{clip['sha']}"):
-                    st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
-                    st.rerun()
-            if clip["kind"] == "video":
-                max_start = max(0.0, clip["duration"] - 0.2)
-                start = st.slider("Начало фрагмента, сек.", 0.0, max_start,
-                                  min(float(clip["start"]), max_start), 0.1, key=f"start_{clip['sha']}")
-                end = st.slider("Конец фрагмента, сек.", min(clip["duration"], start + 0.2),
-                                clip["duration"], max(float(clip["end"]), start + 0.2),
-                                0.1, key=f"end_{clip['sha']}")
-                clip["start"], clip["end"] = start, end
-            clip["order"] = int(new_order)
-    # Stable deterministic ordering; ties preserve original sequence.
-    clips = sorted(enumerate(clips), key=lambda pair: (int(pair[1].get("order", pair[0]+1)), pair[0]))
-    st.session_state.studio_clips = [x[1] for x in clips]
-    clips = st.session_state.studio_clips
-    st.caption("Порядок в текущей сборке: " + " → ".join(x["name"] for x in clips))
+    st.markdown(timeline_html(clips, audio), unsafe_allow_html=True)
+    st.caption("V1 — основной видеоряд · V2 — наложения · A1/A2 — отдельные аудиодорожки. Положение и длительность задаются в настройках каждого фрагмента.")
+    if clips:
+        st.subheader("Видеофрагменты")
+        for idx, clip in enumerate(list(clips)):
+            with st.expander(f"{idx+1}. {clip['name']} · {clip['track']}", expanded=False):
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    clip["track"] = st.selectbox("Дорожка", ["V1", "V2"],
+                        index=["V1", "V2"].index(clip.get("track", "V1")), key=f"vtrack_{clip['sha']}")
+                    clip["timeline_start"] = st.number_input("Позиция на таймлайне, сек.",
+                        min_value=0.0, max_value=86400.0, value=float(clip["timeline_start"]),
+                        step=0.1, key=f"vpos_{clip['sha']}")
+                with col2:
+                    max_start = max(0.0, float(clip["end"]) - 0.2)
+                    clip["start"] = st.number_input("Начало исходника, сек.", min_value=0.0,
+                        max_value=max_start, value=min(float(clip["start"]), max_start),
+                        step=0.1, key=f"vin_{clip['sha']}")
+                    clip["end"] = st.number_input("Конец исходника, сек.",
+                        min_value=float(clip["start"]) + 0.2,
+                        max_value=max(float(clip["duration"]) if "duration" in clip else probe_duration(Path(clip["path"])),
+                                      float(clip["start"]) + 0.2),
+                        value=max(float(clip["end"]), float(clip["start"]) + 0.2),
+                        step=0.1, key=f"vout_{clip['sha']}")
+                with col3:
+                    clip["effect"] = st.selectbox("Эффект перехода",
+                        ["Затемнение", "Вспышка", "Размытие", "Без эффекта"],
+                        index=["Затемнение", "Вспышка", "Размытие", "Без эффекта"].index(clip.get("effect", "Затемнение")),
+                        key=f"veffect_{clip['sha']}")
+                    st.caption(f"{Path(clip['path']).stat().st_size/1024/1024:.1f} МБ")
+                    if st.button("Удалить фрагмент", key=f"vdel_{clip['sha']}"):
+                        st.session_state.studio_clips = [x for x in clips if x["sha"] != clip["sha"]]
+                        st.rerun()
+    if audio:
+        st.subheader("Аудиофрагменты")
+        for idx, item in enumerate(list(audio)):
+            with st.expander(f"{idx+1}. {item['name']} · {item['track']}", expanded=False):
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    item["track"] = st.selectbox("Аудиодорожка", ["A1", "A2"],
+                        index=["A1", "A2"].index(item.get("track", "A1")), key=f"atrack_{item['sha']}")
+                    item["timeline_start"] = st.number_input("Позиция на таймлайне, сек.",
+                        min_value=0.0, max_value=86400.0, value=float(item["timeline_start"]),
+                        step=0.1, key=f"apos_{item['sha']}")
+                with col2:
+                    item["start"] = st.number_input("Начало аудио, сек.", min_value=0.0,
+                        max_value=max(0.0, float(item["end"])-0.05), value=float(item["start"]),
+                        step=0.1, key=f"ain_{item['sha']}")
+                    item["end"] = st.number_input("Конец аудио, сек.",
+                        min_value=float(item["start"])+0.05,
+                        max_value=max(probe_duration(Path(item["path"])), float(item["start"])+0.05),
+                        value=max(float(item["end"]), float(item["start"])+0.05),
+                        step=0.1, key=f"aout_{item['sha']}")
+                with col3:
+                    item["volume"] = st.slider("Громкость", 0.0, 2.0,
+                        min(2.0, float(item.get("volume", 0.8))), 0.05, key=f"avol_{item['sha']}")
+                    if st.button("Удалить аудио", key=f"adel_{item['sha']}"):
+                        st.session_state.studio_audio = [x for x in audio if x["sha"] != item["sha"]]
+                        st.rerun()
 
-    st.header("3. Переходы, звук и формат")
-    left, right = st.columns(2)
-    with left:
-        fmt = st.selectbox("Формат кадра", list(FORMATS), index=0)
-        fps = st.selectbox("Частота кадров", [24, 25, 30], index=0)
-        transition = st.select_slider("Переход через затемнение", options=[0.0, 0.3, 0.5, 0.8, 1.0], value=0.5)
-    with right:
-        crf_label = st.selectbox("Качество", ["Высокое", "Стандартное", "Экономное"], index=1)
-        crf = {"Высокое": 19, "Стандартное": 23, "Экономное": 27}[crf_label]
-        audio_upload = st.file_uploader("Музыка / аудио (необязательно)", type=["mp3","wav","m4a","aac","ogg"], key="studio_music")
-        music_volume = st.slider("Громкость музыки", 0.0, 1.5, 0.25, 0.05)
-    st.caption("Переходы MVP — плавное затемнение каждого клипа. Перекрёстное растворение и эффекты добавим следующим этапом.")
-    if st.button("🎞️ СОБРАТЬ MP4", type="primary", use_container_width=True):
-        try:
-            music_path = None
-            if audio_upload:
-                music_item = save_upload(audio_upload, upload_root)
-                music_path = music_item["path"]
-            output_dir = Path(tempfile.mkdtemp(prefix="amp_studio_export_"))
-            output_path = output_dir / "AI_MEDIA_PRO_VIDEO_STUDIO.mp4"
-            with st.spinner("Собираю монтаж и проверяю MP4. Это может занять несколько минут…"):
-                render_timeline(clips, output_path, FORMATS[fmt], fps, float(transition),
-                                music_path, float(music_volume), crf)
-            if not output_path.exists() or output_path.stat().st_size < 1024:
-                raise RuntimeError("Выходной MP4 не прошёл проверку размера.")
-            st.session_state.studio_output = output_path.read_bytes()
-            st.success(f"Готово: {output_path.stat().st_size / 1024 / 1024:.2f} МБ")
-        except Exception as exc:
-            st.error(f"Не удалось собрать видео: {exc}")
+st.header("3. Переходы и экспорт")
+left, right = st.columns(2)
+with left:
+    fmt = st.selectbox("Формат кадра", list(FORMATS), index=0)
+    fps = st.selectbox("Частота кадров", [24, 25, 30], index=0)
+    transition = st.select_slider("Длительность эффекта перехода", options=[0.0, 0.2, 0.3, 0.5, 0.8, 1.0], value=0.5)
+with right:
+    quality = st.selectbox("Качество MP4", ["Высокое", "Стандартное", "Экономное"], index=1)
+    crf = {"Высокое": 19, "Стандартное": 23, "Экономное": 27}[quality]
+    st.caption("Эффекты и дорожки обрабатываются при экспорте через FFmpeg. Видеозвук исходных клипов пока не подмешивается — для него добавь отдельный аудиофайл.")
+
+if st.button("🎞️ СОБРАТЬ MP4", type="primary", use_container_width=True, disabled=not clips):
+    try:
+        output_dir = Path(tempfile.mkdtemp(prefix="amp_studio_export_"))
+        output_path = output_dir / "AI_MEDIA_PRO_VIDEO_STUDIO.mp4"
+        with st.spinner("Собираю видеодорожки V1/V2 и аудио A1/A2…"):
+            render_timeline(clips, audio, output_path, FORMATS[fmt], fps, float(transition), crf)
+        if not output_path.exists() or output_path.stat().st_size < 1024:
+            raise RuntimeError("Выходной MP4 не прошёл проверку размера.")
+        st.session_state.studio_output = output_path.read_bytes()
+        st.success(f"MP4 готов: {output_path.stat().st_size/1024/1024:.2f} МБ")
+    except Exception as exc:
+        st.error(f"Не удалось собрать видео: {exc}")
 
 if st.session_state.get("studio_output"):
-    st.header("4. Готовый ролик")
+    st.header("4. Предпросмотр и скачивание")
     video_data = st.session_state.studio_output
     st.video(video_data)
     st.download_button("⬇️ Скачать готовый MP4", data=video_data,
-                       file_name="AI_MEDIA_PRO_VIDEO_STUDIO.mp4",
-                       mime="video/mp4", use_container_width=True)
+        file_name="AI_MEDIA_PRO_VIDEO_STUDIO.mp4", mime="video/mp4", use_container_width=True)
 
-with st.expander("Ограничения первой версии"):
+with st.expander("Что уже предусмотрено и ограничения этого этапа"):
     st.markdown("""
-- Это первый монтажный MVP: видео, GIF и изображения собираются в один MP4.
-- Переход — плавное затемнение; полноценные перекрёстные переходы добавим после проверки.
-- Файлы хранятся во временной папке сеанса. После перезапуска Streamlit Cloud они могут исчезнуть.
-- Не загружаем файлы в медиатеку автоматически.
-- Нет прямого API Canva: MP4 экспортируется из Canva и загружается сюда вручную.
-- Никаких платных API и автоматической публикации.
+- V1 — основной видеоряд; V2 — дополнительный слой/наложения.
+- A1 и A2 — отдельные аудиодорожки с индивидуальной громкостью.
+- Вставки располагаются по времени; обрезка задаётся точками входа и выхода.
+- Полоса отображает фактическое положение и длительность фрагментов.
+- Текущий интерфейс управляет положением числовыми полями; drag-and-drop мышью и волновая форма аудио — следующий этап.
+- Переходы применяются при рендеринге; это пока не покадровый realtime-предпросмотр.
+- Исходный звук видеоклипов пока не подмешивается; можно загрузить нужную звуковую дорожку отдельно.
+- Файлы хранятся во временном сеансе Streamlit Cloud. Скачивай готовый MP4.
+- Нет прямого Canva API, платных API или автоматической публикации.
 """)
