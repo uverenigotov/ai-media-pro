@@ -1,4 +1,4 @@
-# AI MEDIA PRO — Video Engine Lite 1.0.4 (Streamlit)
+# AI MEDIA PRO — Video Engine Lite 1.0.5 (Streamlit)
 
 Отдельное браузерное приложение для монтажа изображений в MP4. Это перенос интерфейса Video Engine Lite на Streamlit; исходная Windows/Tkinter-версия не изменяется.
 
@@ -20,6 +20,10 @@ streamlit run app.py
 
 ## Буфер обмена
 Поля Streamlit используют стандартные текстовые элементы браузера: Ctrl+V, Ctrl+C, Ctrl+X, Ctrl+A и контекстное меню браузера. Специальные Tkinter-обработчики из Windows-приложения здесь не нужны.
+
+## Шрифты
+- Для кириллицы в Streamlit Cloud установлен системный пакет `fonts-dejavu-core` через корневой `packages.txt`.
+- Генератор сначала проверяет шрифты внутри `video_engine/fonts`, затем стандартные Linux/Windows-пути.
 
 ## Ограничения
 - Поле сценария — заметка пользователя; оно не генерирует новые AI-сцены.
