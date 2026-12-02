@@ -8,12 +8,11 @@ from __future__ import annotations
 import os
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import streamlit as st
 
 from publishing.media_store import save_upload
-from publishing.store import create_jobs, initialize, list_jobs, list_media, normalize_schedule, register_media
+from publishing.store import create_jobs, initialize, list_jobs, normalize_schedule, register_media
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = Path(os.getenv("PUBLISHING_DB_PATH", ROOT / "data" / "publishing.sqlite3"))
@@ -56,7 +55,7 @@ with st.expander("1. Подготовить публикацию", expanded=True
         with col_date:
             planned_date = st.date_input("Дата публикации", value=date.today() + timedelta(days=1), min_value=date.today())
         with col_time:
-            planned_time = st.time_input("Время публикации", value=time(12, 0), step=300)
+            planned_time = st.time_input("Время публикации", value=time(12, 0), step=timedelta(minutes=5))
         try:
             local_dt = datetime.combine(planned_date, planned_time)
             planned_at = normalize_schedule(local_dt, timezone_name)
@@ -75,8 +74,7 @@ with st.expander("1. Подготовить публикацию", expanded=True
             if upload is not None:
                 try:
                     media = save_upload(upload, upload.name, MEDIA_DIR)
-                    register_media(DB_PATH, media)
-                    media_key = str(media["media_key"])
+                    media_key = register_media(DB_PATH, media)
                 except (ValueError, OSError) as exc:
                     st.error(f"Не удалось сохранить медиа: {exc}")
                     st.stop()
