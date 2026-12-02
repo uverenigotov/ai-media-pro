@@ -46,14 +46,24 @@ with tempfile.TemporaryDirectory() as tmp:
     if made.returncode:
         raise RuntimeError(made.stderr.decode(errors="replace"))
 
+    source_with_audio = root / "source-with-audio.mp4"
+    muxed = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(source_video), "-i", str(tone), "-map", "0:v:0", "-map", "1:a:0",
+         "-c:v", "copy", "-c:a", "aac", "-shortest", str(source_with_audio)],
+        capture_output=True,
+    )
+    if muxed.returncode:
+        raise RuntimeError(muxed.stderr.decode(errors="replace"))
+
     output = root / "studio-smoke.mp4"
     clips = [
         {"name": "GIF V1", "path": gif, "kind": "image", "start": 0.0,
          "end": 0.3, "timeline_start": 0.0, "track": "V1", "effect": "Затемнение"},
-        {"name": "Video V1", "path": source_video, "kind": "video", "start": 0.0,
-         "end": 0.7, "timeline_start": 0.3, "track": "V1", "effect": "Вспышка"},
+        {"name": "Video V1", "path": source_with_audio, "kind": "video", "start": 0.0,
+         "end": 0.7, "timeline_start": 0.3, "track": "V1", "effect": "Вспышка", "keep_source_audio": True, "source_volume": 0.4},
         {"name": "Overlay V2", "path": still, "kind": "image", "start": 0.0,
-         "end": 0.3, "timeline_start": 0.5, "track": "V2", "effect": "Размытие", "overlay_scale": 0.35},
+         "end": 0.3, "timeline_start": 0.5, "track": "V2", "effect": "Размытие", "overlay_scale": 0.35, "overlay_x": 80, "overlay_y": 20, "overlay_opacity": 0.8},
     ]
     audio = [
         {"name": "A1", "path": tone, "start": 0.0, "end": 1.0,
@@ -76,4 +86,4 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError(decoded.stderr.decode(errors="replace"))
     if output.stat().st_size < 1000:
         raise AssertionError("Output MP4 is unexpectedly small")
-    print(f"PASS: {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video + photo; decode OK")
+    print(f"PASS: {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video with source audio + photo; decode OK")
