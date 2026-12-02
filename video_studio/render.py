@@ -69,8 +69,7 @@ def audio_waveform(path: Path, start: float = 0.0, duration: float | None = None
 
 
 def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
-                    size: tuple[int, int], fps: int, transition: float,
-                    crf: int) -> None:
+                    size: tuple[int, int], fps: int, crf: int) -> None:
     """Render V1/V2 visual layers and A1/A2 audio layers onto one MP4 timeline.
 
     Optional source-video audio is mixed with explicit A1/A2 clips.
@@ -123,7 +122,8 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                         "volume": max(0.0, min(2.0, float(clip.get("source_volume", 0.8)))),
                         "name": clip.get("name", source.name),
                     })
-            fade = min(float(transition), duration / 3)
+            fade_in = min(max(0.0, float(clip.get("fade_in", 0.5))), duration / 2)
+            fade_out = min(max(0.0, float(clip.get("fade_out", 0.5))), duration / 2)
             if clip.get("track", "V1") == "V2":
                 overlay_scale = max(0.10, min(1.0, float(clip.get("overlay_scale", 0.35))))
                 visual_fit = f"scale={round(w*overlay_scale)}:{round(h*overlay_scale)}:force_original_aspect_ratio=decrease"
@@ -133,18 +133,11 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                 f"[{idx}:v]trim=duration={_seconds(duration)},setpts=PTS-STARTPTS,"
                 f"{visual_fit},setsar=1,fps={fps},format=rgba"
             )
-            effect = clip.get("effect", "Затемнение")
-            if fade > 0 and effect == "Затемнение":
-                if clip.get("track", "V1") == "V2":
-                    base_filter += f",fade=t=in:st=0:d={_seconds(fade)}:alpha=1"
-                    base_filter += f",fade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)}:alpha=1"
-                else:
-                    base_filter += f",fade=t=in:st=0:d={_seconds(fade)}"
-                    base_filter += f",fade=t=out:st={_seconds(max(0,duration-fade))}:d={_seconds(fade)}"
-            elif fade > 0 and effect == "Вспышка":
-                base_filter += f",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.82:t=fill:enable='between(t,0,{_seconds(fade/2)})'"
-            elif fade > 0 and effect == "Размытие":
-                base_filter += f",gblur=sigma=12:enable='between(t,0,{_seconds(fade)})'"
+            is_overlay = clip.get("track", "V1") == "V2"
+            if fade_in > 0:
+                base_filter += f",fade=t=in:st=0:d={_seconds(fade_in)}" + (":alpha=1" if is_overlay else "")
+            if fade_out > 0:
+                base_filter += f",fade=t=out:st={_seconds(max(0.0, duration-fade_out))}:d={_seconds(fade_out)}" + (":alpha=1" if is_overlay else "")
             if clip.get("track", "V1") == "V2":
                 opacity = max(0.05, min(1.0, float(clip.get("overlay_opacity", 1.0))))
                 base_filter += f",colorchannelmixer=aa={opacity:.3f}"
