@@ -7,6 +7,7 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 - **V1** — primary video/image/GIF lane with trim in/out and timeline placement.
 - **V2** — picture-in-picture / overlay lane with adjustable overlay size, timeline placement and trim.
 - **A1 / A2** — two independent audio lanes with timeline placement, trim, individual volume, fade-in and fade-out.
+- Optional original audio from each video clip, with an independent keep/mute switch and volume control.
 - Timeline visualization with lane labels and clip blocks.
 - Per-clip transition treatments: fade to/from black, flash and blur.
 - MP4 H.264 export, browser preview and download.
@@ -18,8 +19,8 @@ A separate Streamlit browser editor with a real FFmpeg render pipeline for layer
 
 - Timeline positions are edited with numeric controls; drag-and-drop clip movement and a waveform display are not implemented yet.
 - Preview is the rendered MP4, not a live frame-accurate playback monitor.
-- Source audio embedded in video clips is not mixed automatically in this milestone; use A1/A2 for audio.
-- V2 overlays are centered and have a size control; free x/y positioning and alpha/keyframe animation are future improvements.
+- Source video audio can be retained or muted per clip; use A1/A2 for additional music and effects.
+- V2 overlays support percentage-based x/y placement, size and opacity; keyframe animation is a future improvement.
 - Transition effects are applied during export, not previewed live.
 - This is an incremental MVP; run the smoke test before treating a build as verified.
 
