@@ -13,3 +13,10 @@
 .amp-clip.v1{background:#2463a6}.amp-clip.v2{background:#7651a8}.amp-clip.a1{background:#92712c}.amp-clip.a2{background:#2d806b}
 .amp-empty{padding:9px;color:var(--st-text-color);opacity:.6}
 .amp-lane.drop-target .amp-track{outline:2px dashed #7dd3fc;outline-offset:2px;background:color-mix(in srgb,var(--st-secondary-background-color) 55%,#2563eb 45%)}
+
+.amp-clip{padding:6px 9px;display:flex;align-items:center;gap:4px}
+.amp-clip-label{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;pointer-events:none}
+.amp-trim-handle{position:absolute;top:0;bottom:0;width:9px;z-index:3;cursor:ew-resize;background:rgba(255,255,255,.32);touch-action:none}
+.amp-trim-left{left:0;border-radius:4px 0 0 4px}
+.amp-trim-right{right:0;border-radius:0 4px 4px 0}
+.amp-clip.trimming{opacity:.9;outline:2px solid #facc15;z-index:6}
