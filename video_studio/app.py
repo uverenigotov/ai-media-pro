@@ -275,7 +275,7 @@ else:
                 with col3:
                     item["volume"] = st.slider("Громкость", 0.0, 2.0,
                         min(2.0, float(item.get("volume", 0.8))), 0.05, key=f"avol_{item['sha']}")
-                     if st.checkbox("Показать звуковую волну", key=f"awave_{item['sha']}"):
+                    if st.checkbox("Показать звуковую волну", key=f"awave_{item['sha']}"):
                         try:
                             wave = audio_waveform(Path(item["path"]), float(item["start"]),
                                 float(item["end"]) - float(item["start"]))
