@@ -48,7 +48,7 @@ export default function(component) {
         clip.classList.add("dragging");
         clip.setPointerCapture(event.pointerId);
         const move=e=>{
-          const next=Math.max(0,initialLeft+(e.clientX-startX));
+          const next=Math.min(trackWidth-clip.offsetWidth,Math.max(0,initialLeft+(e.clientX-startX)));
           clip.style.left=next+"px";
         };
         const finish=e=>{
