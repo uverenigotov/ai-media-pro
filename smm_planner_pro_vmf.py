@@ -889,7 +889,7 @@ elif menu == "🗂 Медиатека и Video Engine":
                             bridge_url=yandex_bridge_url,
                             path=current_path,
                             offset=0,
-                            limit=100,
+                            limit=1000,
                         )
                     st.session_state["yandex_disk_browser_path"] = current_path
                     st.session_state["yandex_disk_browser_error"] = ""
@@ -996,6 +996,15 @@ elif menu == "🗂 Медиатека и Video Engine":
                                         st.dataframe(pd.read_csv(__import__("io").BytesIO(file_bytes)), use_container_width=True)
                                     except Exception:
                                         st.text(file_bytes.decode("utf-8-sig", errors="replace")[:20000])
+                                elif mime in {
+                                    "application/vnd.ms-excel",
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                }:
+                                    try:
+                                        workbook_preview = pd.read_excel(__import__("io").BytesIO(file_bytes), nrows=100)
+                                        st.dataframe(workbook_preview, use_container_width=True)
+                                    except Exception:
+                                        st.info("Предпросмотр этой таблицы недоступен в текущей сборке. Используйте скачивание файла.")
                                 elif mime in {"text/plain", "application/xml", "text/xml", "application/json"}:
                                     st.code(file_bytes.decode("utf-8-sig", errors="replace")[:30000], language="json" if mime == "application/json" else "xml" if "xml" in mime else "text")
                                 else:
