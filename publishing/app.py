@@ -98,9 +98,6 @@ PLATFORM_RESOURCES = {
     },
 }
 
-PLATFORM_GROUPS = {
-    "Meta — Instagram + Facebook": ("Instagram", "Facebook"),
-}
 DELIVERY_LABELS = {
     "pending": "В очереди — ожидает worker",
     "processing": "Обрабатывается",
