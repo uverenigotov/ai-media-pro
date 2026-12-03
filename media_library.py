@@ -9,7 +9,9 @@ import hashlib
 import io
 import json
 import mimetypes
+import os
 import re
+import shutil
 import sqlite3
 import uuid
 import zipfile
@@ -27,9 +29,16 @@ ALLOWED_IMAGE_TYPES = {
 }
 
 
+def get_media_root(app_dir: str | Path) -> Path:
+    """Return the configured asset directory; cloud/local default stays app-relative."""
+    configured = os.environ.get("AI_MEDIA_PRO_MEDIA_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path(app_dir).resolve() / "media_library" / "assets").resolve()
+
+
 def ensure_media_schema(db_file: str | Path, app_dir: str | Path) -> None:
-    root = Path(app_dir)
-    (root / "media_library" / "assets").mkdir(parents=True, exist_ok=True)
+    get_media_root(app_dir).mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(str(db_file))) as conn:
         conn.execute(
             """
@@ -79,10 +88,11 @@ def save_asset_bytes(
     asset_id = uuid.uuid4().hex
     ext = ALLOWED_IMAGE_TYPES[mime_type]
     stored_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{asset_id[:8]}{ext}"
+    # Keep the historical DB path format so existing post/media links remain valid.
     relative_path = str(Path("media_library") / "assets" / stored_name)
-    root = Path(app_dir).resolve()
-    target = (root / relative_path).resolve()
-    if root not in target.parents:
+    media_root = get_media_root(app_dir)
+    target = (media_root / stored_name).resolve()
+    if media_root not in target.parents:
         raise ValueError("Недопустимый путь к файлу.")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
@@ -137,12 +147,53 @@ def get_media_asset(db_file: str | Path, asset_id: str) -> dict[str, Any] | None
     return dict(row) if row else None
 
 
+def _resolve_asset_path(app_dir: str | Path, asset: dict[str, Any]) -> Path:
+    """Prefer the configured media root, then fall back to the legacy project path."""
+    media_root = get_media_root(app_dir)
+    stored_name = Path(str(asset.get("stored_name") or "")).name
+    candidates = []
+    if stored_name:
+        candidates.append((media_root / stored_name).resolve())
+    app_root = Path(app_dir).resolve()
+    relative = Path(str(asset.get("relative_path") or ""))
+    legacy = (app_root / relative).resolve()
+    if app_root in legacy.parents:
+        candidates.append(legacy)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("Файл медиатеки не найден. Проверьте путь хранения или восстановите файл.")
+
+
 def read_media_asset(app_dir: str | Path, asset: dict[str, Any]) -> bytes:
-    root = Path(app_dir).resolve()
-    target = (root / asset["relative_path"]).resolve()
-    if root not in target.parents or not target.is_file():
-        raise FileNotFoundError("Файл медиатеки не найден. Возможно, временное хранилище было очищено.")
-    return target.read_bytes()
+    return _resolve_asset_path(app_dir, asset).read_bytes()
+
+
+def copy_legacy_assets_to_external(app_dir: str | Path) -> dict[str, int]:
+    """Copy old project-local assets to configured storage without deleting originals."""
+    app_root = Path(app_dir).resolve()
+    legacy_dir = app_root / "media_library" / "assets"
+    target_dir = get_media_root(app_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    skipped = 0
+    if not legacy_dir.exists() or legacy_dir.resolve() == target_dir.resolve():
+        return {"copied": 0, "skipped": 0}
+    for source in legacy_dir.iterdir():
+        if not source.is_file():
+            continue
+        target = target_dir / source.name
+        if target.exists():
+            if hashlib.sha256(target.read_bytes()).digest() != hashlib.sha256(source.read_bytes()).digest():
+                raise FileExistsError(f"Файл с таким именем уже существует и отличается: {target}")
+            skipped += 1
+            continue
+        shutil.copy2(source, target)
+        if hashlib.sha256(target.read_bytes()).digest() != hashlib.sha256(source.read_bytes()).digest():
+            target.unlink(missing_ok=True)
+            raise IOError(f"Проверка копирования не прошла: {source.name}")
+        copied += 1
+    return {"copied": copied, "skipped": skipped}
 
 
 def asset_by_relative_path(db_file: str | Path, relative_path: str) -> dict[str, Any] | None:
