@@ -4,18 +4,14 @@ import json
 import unittest
 from unittest.mock import patch
 
-from yandex_disk_bridge import get_image_from_yandex_disk, YandexDiskBridgeError
-
+from yandex_disk_bridge import (
+    YandexDiskBridgeError,
+    get_file_from_yandex_disk,
+    get_image_from_yandex_disk,
+    list_yandex_disk_files,
+)
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"test-image-bytes"
-RESPONSE = {
-    "ok": True,
-    "filename": "верх.png",
-    "content_type": "image/png",
-    "size": len(PNG),
-    "inline": True,
-    "content_base64": base64.b64encode(PNG).decode("ascii"),
-}
 
 
 class FakeResponse:
@@ -34,37 +30,80 @@ class FakeResponse:
         return self.data
 
 
+def response(payload):
+    envelope = {"statusCode": 200, "body": json.dumps(payload, ensure_ascii=False)}
+    return FakeResponse(json.dumps(envelope).encode("utf-8"))
+
+
 class YandexDiskBridgeTests(unittest.TestCase):
     @patch("urllib.request.urlopen")
-    def test_reads_yandex_function_http_envelope(self, urlopen):
-        envelope = {
-            "statusCode": 200,
-            "headers": {"Content-Type": "application/json"},
-            "body": json.dumps(RESPONSE, ensure_ascii=False),
-        }
-        urlopen.return_value = FakeResponse(json.dumps(envelope).encode("utf-8"))
-
-        image, mime, filename = get_image_from_yandex_disk(
-            "верх.png", api_key="test-key"
-        )
-
-        self.assertEqual(image, PNG)
-        self.assertEqual(mime, "image/png")
-        self.assertEqual(filename, "верх.png")
+    def test_lists_files_in_screens_folder(self, urlopen):
+        urlopen.return_value = response({
+            "ok": True, "folder": "Скрины", "total": 2, "offset": 0,
+            "limit": 100, "has_more": False,
+            "files": [
+                {"name": "верх.png", "size": len(PNG), "type": "image/png"},
+                {"name": "таблица.xls", "size": 2048, "type": "application/vnd.ms-excel"},
+            ],
+        })
+        result = list_yandex_disk_files(api_key="test-key")
+        self.assertEqual(result["folder"], "Скрины")
+        self.assertEqual([x["name"] for x in result["files"]], ["верх.png", "таблица.xls"])
+        self.assertTrue(result["files"][1]["supported"])
         request = urlopen.call_args.args[0]
-        self.assertEqual(json.loads(request.data), {"action": "get", "filename": "верх.png"})
+        self.assertEqual(json.loads(request.data), {"action": "list", "offset": 0, "limit": 100})
         self.assertEqual(request.get_header("X-api-key"), "test-key")
 
     @patch("urllib.request.urlopen")
-    def test_rejects_non_image_payload(self, urlopen):
-        bad = dict(RESPONSE, content_base64=base64.b64encode(b"not an image").decode("ascii"))
-        urlopen.return_value = FakeResponse(json.dumps(bad).encode("utf-8"))
+    def test_downloads_inline_image_and_keeps_legacy_wrapper(self, urlopen):
+        payload = {"ok": True, "filename": "верх.png", "content_type": "image/png",
+                   "size": len(PNG), "inline": True,
+                   "content_base64": base64.b64encode(PNG).decode("ascii")}
+        urlopen.return_value = response(payload)
+        data, mime, filename = get_image_from_yandex_disk("верх.png", api_key="test-key")
+        self.assertEqual((data, mime, filename), (PNG, "image/png", "верх.png"))
+
+    @patch("urllib.request.urlopen")
+    def test_downloads_inline_xls_file(self, urlopen):
+        spreadsheet = b"legacy-xls-test-content"
+        payload = {"ok": True, "filename": "отчёт.xls",
+                   "content_type": "application/vnd.ms-excel",
+                   "size": len(spreadsheet), "inline": True,
+                   "content_base64": base64.b64encode(spreadsheet).decode("ascii")}
+        urlopen.return_value = response(payload)
+        data, metadata = get_file_from_yandex_disk("отчёт.xls", api_key="test-key")
+        self.assertEqual(data, spreadsheet)
+        self.assertEqual(metadata["content_type"], "application/vnd.ms-excel")
+
+    @patch("urllib.request.urlopen")
+    def test_downloads_large_file_using_temporary_https_url(self, urlopen):
+        workbook = b"xlsx-binary-content"
+        payload = {"ok": True, "filename": "таблица.xlsx",
+                   "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                   "size": len(workbook), "inline": False,
+                   "download_url": "https://download.example.test/signed-file"}
+        urlopen.side_effect = [response(payload), FakeResponse(workbook)]
+        data, metadata = get_file_from_yandex_disk("таблица.xlsx", api_key="test-key")
+        self.assertEqual(data, workbook)
+        self.assertEqual(metadata["filename"], "таблица.xlsx")
+        self.assertEqual(urlopen.call_count, 2)
+
+    @patch("urllib.request.urlopen")
+    def test_rejects_unsupported_mime(self, urlopen):
+        urlopen.return_value = response({"ok": True, "filename": "unknown.bin",
+                                         "content_type": "application/octet-stream",
+                                         "size": 2, "inline": True,
+                                         "content_base64": base64.b64encode(b"xx").decode("ascii")})
         with self.assertRaises(YandexDiskBridgeError):
-            get_image_from_yandex_disk("верх.png", api_key="test-key")
+            get_file_from_yandex_disk("unknown.bin", api_key="test-key")
 
     def test_rejects_path_in_filename(self):
         with self.assertRaises(ValueError):
-            get_image_from_yandex_disk("../secret.png", api_key="test-key")
+            get_file_from_yandex_disk("../secret.xml", api_key="test-key")
+
+    def test_rejects_invalid_pagination(self):
+        with self.assertRaises(ValueError):
+            list_yandex_disk_files(api_key="test-key", offset=-1)
 
 
 if __name__ == "__main__":
