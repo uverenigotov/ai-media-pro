@@ -87,6 +87,7 @@ def publish_telegram(
     job: dict[str, Any],
     *,
     media_root: str | Path,
+    db_path: str | Path | None = None,
     token: str | None = None,
     chat_id: str | None = None,
     opener: Callable[..., Any] = urlopen,
@@ -122,7 +123,8 @@ def publish_telegram(
         method = "sendMessage"
         file_info = None
     else:
-        with connect(os.getenv("PUBLISHING_DB_PATH", "data/publishing.sqlite3")) as conn:
+        database = db_path or os.getenv("PUBLISHING_DB_PATH", "data/publishing.sqlite3")
+        with connect(database) as conn:
             media = conn.execute(
                 "SELECT stored_name, mime_type FROM publishing_media WHERE media_key=?",
                 (media_key,),
