@@ -26,6 +26,80 @@ PLATFORM_LABELS = {
     "Facebook": "facebook",
     "VK": "vk",
     "Telegram": "telegram",
+    "MAX": "max",
+    "Google Business Profile": "google_business_profile",
+    "Яндекс Карты": "yandex_maps",
+}
+
+# Только официальные ресурсы платформ. Ссылки не означают, что API уже подключён.
+PLATFORM_RESOURCES = {
+    "YouTube": {
+        "site": "https://www.youtube.com/",
+        "cabinet": "https://studio.youtube.com/",
+        "api": "https://developers.google.com/youtube/data/reference/rest/v3/videos/insert",
+        "guide": "https://support.google.com/youtube/answer/57407?hl=ru",
+        "status": "API загрузки видео существует; подключение и OAuth ещё не настроены.",
+    },
+    "TikTok": {
+        "site": "https://www.tiktok.com/",
+        "cabinet": "https://www.tiktok.com/creator-center",
+        "api": "https://developers.tiktok.com/products/content-posting-api/",
+        "guide": "https://developers.tiktok.com/docs/en/content-posting-api-get-started",
+        "status": "Direct Post требует одобрения приложения и разрешения video.publish; без аудита публикации ограничиваются приватным просмотром.",
+    },
+    "Instagram": {
+        "site": "https://www.instagram.com/",
+        "cabinet": "https://business.facebook.com/latest/home",
+        "api": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+        "guide": "https://business.facebook.com/business/learn/lessons/introduction-meta-business-suite",
+        "status": "API предназначен для профессиональных аккаунтов; медиа должны быть доступны Meta по публичному URL.",
+    },
+    "Facebook": {
+        "site": "https://www.facebook.com/",
+        "cabinet": "https://business.facebook.com/latest/home",
+        "api": "https://developers.facebook.com/docs/pages-api/posts/",
+        "guide": "https://business.facebook.com/business/learn/lessons/introduction-meta-business-suite",
+        "status": "Для публикации через API нужны Page access token и разрешения Meta. Instagram и Facebook можно планировать вместе через Meta Business Suite.",
+    },
+    "VK": {
+        "site": "https://vk.com/",
+        "cabinet": "https://vk.com/groups?act=manage",
+        "api": "https://dev.vk.com/ru/method/wall.post",
+        "guide": "https://dev.vk.com/ru",
+        "status": "Метод wall.post документирован; токен и права сообщества ещё не подключены.",
+    },
+    "Telegram": {
+        "site": "https://web.telegram.org/",
+        "cabinet": "https://t.me/BotFather",
+        "api": "https://core.telegram.org/bots/api",
+        "guide": "https://core.telegram.org/bots/features",
+        "status": "Bot API позволяет боту отправлять сообщения в доступные ему чаты и каналы; это не универсальная публикация в личный профиль.",
+    },
+    "MAX": {
+        "site": "https://max.ru/",
+        "cabinet": "https://business.max.ru/",
+        "api": "https://dev.max.ru/docs-api",
+        "guide": "https://dev.max.ru/docs",
+        "status": "Официальный Bot API поддерживает отправку сообщений; доступ зависит от бота и прав в чате/канале.",
+    },
+    "Google Business Profile": {
+        "site": "https://www.google.com/business/",
+        "cabinet": "https://business.google.com/",
+        "api": "https://developers.google.com/my-business/content/posts-data",
+        "guide": "https://developers.google.com/my-business/content/prereqs",
+        "status": "API localPosts существует, но доступ к Business Profile API требует одобрения проекта Google.",
+    },
+    "Яндекс Карты": {
+        "site": "https://yandex.ru/maps/",
+        "cabinet": "https://business.yandex.ru/",
+        "api": None,
+        "guide": "https://yandex.ru/support/business-priority/ru/",
+        "status": "Официальный кабинет и справка доступны. Публичный API для автоматической публикации постов в Картах не подтверждён; пока планируем ручной переход в кабинет.",
+    },
+}
+
+PLATFORM_GROUPS = {
+    "Meta — Instagram + Facebook": ("Instagram", "Facebook"),
 }
 DELIVERY_LABELS = {
     "pending": "В очереди — ожидает worker",
@@ -45,6 +119,26 @@ st.warning(
     "Очередь сохраняет задания и показывает готовые к обработке публикации. "
     "Платформенные API и серверный запуск worker ещё не подключены: публикации не выполняются."
 )
+
+with st.expander("Справочник платформ: сайты, кабинеты, API и инструкции", expanded=False):
+    st.caption("Все ссылки ведут на официальные ресурсы. Статус описывает доступность API, а не факт подключения к AI MEDIA PRO.")
+    for platform_name, resources in PLATFORM_RESOURCES.items():
+        with st.container(border=True):
+            st.markdown(f"**{platform_name}**")
+            links = [
+                f"[Официальный сайт]({resources['site']})",
+                f"[Кабинет / управление]({resources['cabinet']})",
+            ]
+            if resources.get("api"):
+                links.append(f"[Документация API]({resources['api']})")
+            links.append(f"[Инструкция / справка]({resources['guide']})")
+            st.markdown(" · ".join(links))
+            st.caption(resources["status"])
+    st.info(
+        "Instagram + Facebook: Meta Business Suite позволяет выбрать обе площадки для одной публикации. "
+        "Если позже подключим собственные API-адаптеры, будем вести отдельный статус доставки для каждой площадки, "
+        "чтобы не отправлять один и тот же пост дважды."
+    )
 if "data" in MEDIA_DIR.parts:
     st.info(
         "Сейчас используется локальный каталог медиа. Для сохранности после перезапуска облачного "
