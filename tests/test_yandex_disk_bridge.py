@@ -106,5 +106,26 @@ class YandexDiskBridgeTests(unittest.TestCase):
             list_yandex_disk_files(api_key="test-key", offset=-1)
 
 
+    @patch("urllib.request.urlopen")
+    def test_lists_nested_folder_and_returns_relative_paths(self, urlopen):
+        urlopen.return_value = response({
+            "ok": True, "folder": "Скрины", "path": "Проекты/2026",
+            "total": 2, "offset": 0, "limit": 100, "has_more": False,
+            "folders": [{"name": "Архив", "path": "Проекты/2026/Архив"}],
+            "files": [{"name": "смета.xlsx", "path": "Проекты/2026/смета.xlsx",
+                       "size": 512, "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}],
+        })
+        result = list_yandex_disk_files(api_key="test-key", path="Проекты/2026")
+        self.assertEqual(result["path"], "Проекты/2026")
+        self.assertEqual(result["folders"][0]["path"], "Проекты/2026/Архив")
+        self.assertEqual(result["files"][0]["path"], "Проекты/2026/смета.xlsx")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(json.loads(request.data)["path"], "Проекты/2026")
+
+    def test_rejects_parent_directory_navigation(self):
+        with self.assertRaises(ValueError):
+            list_yandex_disk_files(api_key="test-key", path="../outside")
+
+
 if __name__ == "__main__":
     unittest.main()
