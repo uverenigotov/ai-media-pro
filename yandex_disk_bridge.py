@@ -1,8 +1,4 @@
-"""Secure client for importing images from the AI MEDIA PRO Yandex Disk bridge.
-
-The bridge API key must be supplied by the caller (normally Streamlit Secrets).
-Never commit credentials or print request headers.
-"""
+"""Universal read-only client for the AI MEDIA PRO Yandex Disk bridge."""
 from __future__ import annotations
 
 import base64
@@ -11,10 +7,32 @@ import json
 import urllib.error
 import urllib.request
 from typing import Any
+from urllib.parse import urlparse
 
-ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-MAX_IMAGE_BYTES = 25 * 1024 * 1024
 DEFAULT_BRIDGE_URL = "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg"
+MAX_FILE_BYTES = 500 * 1024 * 1024
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+ALLOWED_FILE_TYPES = IMAGE_TYPES | {
+    "video/mp4", "video/quicktime", "video/x-msvideo",
+    "application/xml", "text/xml", "application/json", "text/csv",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
+}
+EXTENSION_MIME_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".gif": "image/gif",
+    ".mp4": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo",
+    ".xml": "application/xml", ".json": "application/json", ".csv": "text/csv",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+}
 
 
 class YandexDiskBridgeError(RuntimeError):
@@ -24,116 +42,159 @@ class YandexDiskBridgeError(RuntimeError):
 def _decode_bridge_response(raw: bytes) -> dict[str, Any]:
     try:
         envelope = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise YandexDiskBridgeError("Мост вернул ответ, который не является JSON.") from exc
-
-    # Yandex Cloud Functions may wrap the function result in an HTTP envelope.
-    payload: Any = envelope
-    if isinstance(envelope, dict) and isinstance(envelope.get("body"), str):
-        try:
+        payload = envelope
+        if isinstance(envelope, dict) and isinstance(envelope.get("body"), str):
             payload = json.loads(envelope["body"])
-        except json.JSONDecodeError as exc:
-            raise YandexDiskBridgeError("В ответе моста поле body содержит некорректный JSON.") from exc
-
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise YandexDiskBridgeError("Мост вернул некорректный JSON.") from exc
     if not isinstance(payload, dict):
         raise YandexDiskBridgeError("Неожиданный формат ответа моста.")
     if payload.get("ok") is False or payload.get("error"):
-        raise YandexDiskBridgeError(str(payload.get("error") or "Яндекс Диск не вернул файл."))
+        raise YandexDiskBridgeError(str(payload.get("error") or "Ошибка Яндекс Диска."))
     return payload
 
 
-def get_image_from_yandex_disk(
-    filename: str,
-    *,
-    api_key: str,
-    bridge_url: str = DEFAULT_BRIDGE_URL,
-    timeout: int = 30,
-) -> tuple[bytes, str, str]:
-    """Return (image bytes, content type, original filename) for a bridge file."""
-    clean_name = (filename or "").strip()
-    if not clean_name or clean_name in {".", ".."} or "/" in clean_name or "\\" in clean_name:
-        raise ValueError("Укажите имя файла без пути к папке.")
+def _validate_connection(api_key: str, bridge_url: str) -> None:
+    parsed = urlparse(bridge_url)
     if not api_key or not api_key.strip():
         raise ValueError("Не задан YANDEX_DISK_BRIDGE_API_KEY в секретах приложения.")
-    if not bridge_url.startswith("https://"):
-        raise ValueError("Адрес моста должен начинаться с https://.")
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("Адрес моста должен быть корректным HTTPS-адресом.")
 
-    request_body = json.dumps(
-        {"action": "get", "filename": clean_name},
-        ensure_ascii=False,
-    ).encode("utf-8")
+
+def _post_bridge(data: dict[str, Any], *, api_key: str, bridge_url: str, timeout: int) -> dict[str, Any]:
+    _validate_connection(api_key, bridge_url)
     request = urllib.request.Request(
-        bridge_url,
-        data=request_body,
-        headers={
-            "Content-Type": "application/json",
-            "X-API-Key": api_key.strip(),
-        },
+        bridge_url, data=json.dumps(data, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-API-Key": api_key.strip()},
         method="POST",
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read(MAX_IMAGE_BYTES * 2)
+            raw = response.read(MAX_RESPONSE_BYTES)
             if response.status < 200 or response.status >= 300:
                 raise YandexDiskBridgeError(f"Мост вернул HTTP {response.status}.")
     except urllib.error.HTTPError as exc:
         raise YandexDiskBridgeError(f"Мост вернул HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
         raise YandexDiskBridgeError(f"Не удалось связаться с Яндекс Диском: {exc.reason}") from exc
+    return _decode_bridge_response(raw)
 
-    payload = _decode_bridge_response(raw)
-    content_type = str(payload.get("content_type", "")).split(";", 1)[0].strip().lower()
-    if content_type not in ALLOWED_IMAGE_TYPES:
-        raise YandexDiskBridgeError("Получен неподдерживаемый тип файла. Разрешены PNG, JPG, WEBP и GIF.")
 
-    encoded = payload.get("content_base64")
-    if not isinstance(encoded, str) or not encoded:
-        raise YandexDiskBridgeError("В ответе моста отсутствует content_base64.")
-    try:
-        image_bytes = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise YandexDiskBridgeError("Мост вернул повреждённые Base64-данные.") from exc
+def _extension(filename: str) -> str:
+    name = filename.lower()
+    return name[name.rfind("."):] if "." in name else ""
 
-    if not image_bytes:
-        raise YandexDiskBridgeError("Получен пустой файл.")
-    if len(image_bytes) > MAX_IMAGE_BYTES:
-        raise YandexDiskBridgeError("Размер изображения превышает 25 МБ.")
 
-    # Verify the actual file signature instead of trusting only the response header.
+def list_yandex_disk_files(*, api_key: str, bridge_url: str = DEFAULT_BRIDGE_URL,
+                           offset: int = 0, limit: int = 100, timeout: int = 30) -> dict[str, Any]:
+    """List file metadata in the configured Скрины folder."""
+    if offset < 0:
+        raise ValueError("offset не может быть отрицательным.")
+    if not 1 <= limit <= 1000:
+        raise ValueError("limit должен быть от 1 до 1000.")
+    payload = _post_bridge({"action": "list", "offset": offset, "limit": limit},
+                           api_key=api_key, bridge_url=bridge_url, timeout=timeout)
+    if not isinstance(payload.get("files"), list):
+        raise YandexDiskBridgeError("В ответе списка отсутствует массив files.")
+    files = []
+    for item in payload["files"]:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        name = item["name"]
+        mime = str(item.get("type") or EXTENSION_MIME_TYPES.get(_extension(name), "application/octet-stream"))
+        try:
+            size = int(item.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        files.append({"name": name, "size": size, "type": mime,
+                      "modified": item.get("modified"), "supported": mime in ALLOWED_FILE_TYPES})
+    return {"folder": payload.get("folder", "Скрины"),
+            "total": int(payload.get("total") or len(files)),
+            "offset": int(payload.get("offset") or offset),
+            "limit": int(payload.get("limit") or limit),
+            "has_more": bool(payload.get("has_more")), "files": files}
+
+
+def _safe_filename(filename: str) -> str:
+    clean = (filename or "").strip()
+    if not clean or clean in {".", ".."} or "/" in clean or "\\" in clean:
+        raise ValueError("Укажите имя файла без пути к папке.")
+    return clean
+
+
+def _verify_image_signature(data: bytes, mime: str) -> None:
     signatures = {
-        "image/png": image_bytes.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10))),
-        "image/jpeg": image_bytes.startswith(bytes((255, 216, 255))),
-        "image/webp": image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP",
-        "image/gif": image_bytes.startswith((b"GIF87a", b"GIF89a")),
+        "image/png": data.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10))),
+        "image/jpeg": data.startswith(bytes((255, 216, 255))),
+        "image/webp": data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+        "image/gif": data.startswith((b"GIF87a", b"GIF89a")),
     }
-    if not signatures[content_type]:
+    if mime in signatures and not signatures[mime]:
         raise YandexDiskBridgeError("Содержимое файла не соответствует заявленному формату.")
 
-    returned_name = str(payload.get("filename") or clean_name)
-    return image_bytes, content_type, returned_name
+
+def get_file_from_yandex_disk(filename: str, *, api_key: str,
+                              bridge_url: str = DEFAULT_BRIDGE_URL, timeout: int = 60,
+                              max_file_bytes: int = MAX_FILE_BYTES) -> tuple[bytes, dict[str, Any]]:
+    """Download a supported file; return bytes and metadata without importing it into image media."""
+    clean = _safe_filename(filename)
+    payload = _post_bridge({"action": "get", "filename": clean},
+                           api_key=api_key, bridge_url=bridge_url, timeout=timeout)
+    returned_name = str(payload.get("filename") or clean)
+    mime = str(payload.get("content_type") or EXTENSION_MIME_TYPES.get(_extension(returned_name), "")).split(";", 1)[0].lower()
+    if mime not in ALLOWED_FILE_TYPES:
+        raise YandexDiskBridgeError(f"Тип файла не поддерживается: {mime or 'не определён'}.")
+    try:
+        declared_size = int(payload.get("size") or 0)
+    except (TypeError, ValueError):
+        declared_size = 0
+    if declared_size > max_file_bytes:
+        raise YandexDiskBridgeError(f"Файл превышает лимит {max_file_bytes // (1024 * 1024)} МБ.")
+
+    if payload.get("inline") is True:
+        encoded = payload.get("content_base64")
+        if not isinstance(encoded, str) or not encoded:
+            raise YandexDiskBridgeError("В ответе моста отсутствует content_base64.")
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise YandexDiskBridgeError("Мост вернул повреждённые Base64-данные.") from exc
+    else:
+        download_url = payload.get("download_url")
+        parsed = urlparse(download_url or "")
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise YandexDiskBridgeError("Мост не вернул безопасную HTTPS-ссылку скачивания.")
+        try:
+            with urllib.request.urlopen(download_url, timeout=timeout) as response:
+                data = response.read(max_file_bytes + 1)
+        except urllib.error.HTTPError as exc:
+            raise YandexDiskBridgeError(f"Не удалось скачать файл: HTTP {exc.code}.") from exc
+        except urllib.error.URLError as exc:
+            raise YandexDiskBridgeError(f"Не удалось скачать файл: {exc.reason}") from exc
+    if not data:
+        raise YandexDiskBridgeError("Получен пустой файл.")
+    if len(data) > max_file_bytes:
+        raise YandexDiskBridgeError(f"Файл превышает лимит {max_file_bytes // (1024 * 1024)} МБ.")
+    _verify_image_signature(data, mime)
+    return data, {"filename": returned_name, "content_type": mime, "size": len(data),
+                  "modified": payload.get("modified"), "source": "Яндекс Диск/Скрины"}
 
 
-def import_yandex_disk_image(
-    db_file: str,
-    app_dir: str,
-    filename: str,
-    *,
-    api_key: str,
-    bridge_url: str = DEFAULT_BRIDGE_URL,
-) -> dict[str, Any]:
-    """Download one image through the bridge and save it into the existing media library."""
+def get_image_from_yandex_disk(filename: str, *, api_key: str,
+                               bridge_url: str = DEFAULT_BRIDGE_URL, timeout: int = 30) -> tuple[bytes, str, str]:
+    """Backward-compatible wrapper for the existing image-only media library."""
+    data, metadata = get_file_from_yandex_disk(filename, api_key=api_key,
+                                                bridge_url=bridge_url, timeout=timeout)
+    if metadata["content_type"] not in IMAGE_TYPES:
+        raise YandexDiskBridgeError("В текущую графическую медиатеку можно импортировать только изображения.")
+    return data, metadata["content_type"], metadata["filename"]
+
+
+def import_yandex_disk_image(db_file: str, app_dir: str, filename: str, *,
+                             api_key: str, bridge_url: str = DEFAULT_BRIDGE_URL) -> dict[str, Any]:
+    """Save one downloaded image into the existing image-only media library."""
     from media_library import save_asset_bytes
-
-    image_bytes, content_type, returned_name = get_image_from_yandex_disk(
-        filename,
-        api_key=api_key,
-        bridge_url=bridge_url,
-    )
-    return save_asset_bytes(
-        db_file,
-        app_dir,
-        image_bytes,
-        original_name=returned_name,
-        mime_type=content_type,
-        source="Яндекс Диск",
-    )
+    data, mime, returned_name = get_image_from_yandex_disk(filename, api_key=api_key, bridge_url=bridge_url)
+    return save_asset_bytes(db_file, app_dir, data, original_name=returned_name,
+                            mime_type=mime, source="Яндекс Диск")
