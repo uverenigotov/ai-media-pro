@@ -86,14 +86,27 @@ def _extension(filename: str) -> str:
     return name[name.rfind("."):] if "." in name else ""
 
 
+def _safe_relative_path(path: str) -> str:
+    clean = (path or "").strip().strip("/")
+    if not clean:
+        return ""
+    parts = clean.split("/")
+    if any(part in {"", ".", ".."} or "\\\\" in part for part in parts):
+        raise ValueError("Недопустимый путь внутри папки «Скрины».")
+    return "/".join(parts)
+
+
 def list_yandex_disk_files(*, api_key: str, bridge_url: str = DEFAULT_BRIDGE_URL,
-                           offset: int = 0, limit: int = 100, timeout: int = 30) -> dict[str, Any]:
-    """List file metadata in the configured Скрины folder."""
+                           path: str = "", offset: int = 0, limit: int = 100,
+                           timeout: int = 30) -> dict[str, Any]:
+    """List files and subfolders inside the configured Скрины root folder."""
     if offset < 0:
         raise ValueError("offset не может быть отрицательным.")
     if not 1 <= limit <= 1000:
         raise ValueError("limit должен быть от 1 до 1000.")
-    payload = _post_bridge({"action": "list", "offset": offset, "limit": limit},
+    relative_path = _safe_relative_path(path)
+    payload = _post_bridge({"action": "list", "path": relative_path,
+                            "offset": offset, "limit": limit},
                            api_key=api_key, bridge_url=bridge_url, timeout=timeout)
     if not isinstance(payload.get("files"), list):
         raise YandexDiskBridgeError("В ответе списка отсутствует массив files.")
@@ -107,19 +120,26 @@ def list_yandex_disk_files(*, api_key: str, bridge_url: str = DEFAULT_BRIDGE_URL
             size = int(item.get("size") or 0)
         except (TypeError, ValueError):
             size = 0
-        files.append({"name": name, "size": size, "type": mime,
-                      "modified": item.get("modified"), "supported": mime in ALLOWED_FILE_TYPES})
-    return {"folder": payload.get("folder", "Скрины"),
-            "total": int(payload.get("total") or len(files)),
+        files.append({"name": name, "path": item.get("path") or "/".join(x for x in (relative_path, name) if x),
+                      "size": size, "type": mime, "modified": item.get("modified"),
+                      "supported": mime in ALLOWED_FILE_TYPES})
+    folders = []
+    for item in payload.get("folders", []):
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            folders.append({"name": item["name"],
+                            "path": item.get("path") or "/".join(x for x in (relative_path, item["name"]) if x),
+                            "modified": item.get("modified")})
+    return {"folder": payload.get("folder", "Скрины"), "path": relative_path,
+            "total": int(payload.get("total") or len(files) + len(folders)),
             "offset": int(payload.get("offset") or offset),
             "limit": int(payload.get("limit") or limit),
-            "has_more": bool(payload.get("has_more")), "files": files}
+            "has_more": bool(payload.get("has_more")), "folders": folders, "files": files}
 
 
 def _safe_filename(filename: str) -> str:
-    clean = (filename or "").strip()
-    if not clean or clean in {".", ".."} or "/" in clean or "\\" in clean:
-        raise ValueError("Укажите имя файла без пути к папке.")
+    clean = _safe_relative_path(filename)
+    if not clean:
+        raise ValueError("Укажите имя файла.")
     return clean
 
 
