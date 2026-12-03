@@ -112,7 +112,7 @@ def safe_relative_path(value):
     if not clean:
         return ""
     parts = clean.split("/")
-    if any(part in ("", ".", "..") or "\\\\" in part for part in parts):
+    if any(part in ("", ".", "..") or "\\" in part for part in parts):
         return None
     return "/".join(parts)
 
