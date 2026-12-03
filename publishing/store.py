@@ -14,7 +14,7 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 STATUSES = ("draft", "planned", "cancelled")
-PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "vk", "telegram")
+PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "vk", "telegram", "max", "google_business_profile", "yandex_maps")
 
 
 def utc_now() -> str:
@@ -61,7 +61,7 @@ def initialize(db_path: str | Path) -> None:
                 source_post_id TEXT,
                 media_key TEXT,
                 platform TEXT NOT NULL CHECK(platform IN
-                    ('youtube','tiktok','instagram','facebook','vk','telegram')),
+                    ('youtube','tiktok','instagram','facebook','vk','telegram','max','google_business_profile','yandex_maps')),
                 account_id TEXT,
                 title TEXT NOT NULL DEFAULT '',
                 caption TEXT NOT NULL DEFAULT '',
