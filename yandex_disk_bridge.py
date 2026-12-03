@@ -91,7 +91,7 @@ def _safe_relative_path(path: str) -> str:
     if not clean:
         return ""
     parts = clean.split("/")
-    if any(part in {"", ".", ".."} or "\\\\" in part for part in parts):
+    if any(part in {"", ".", ".."} or "\\" in part for part in parts):
         raise ValueError("Недопустимый путь внутри папки «Скрины».")
     return "/".join(parts)
 
