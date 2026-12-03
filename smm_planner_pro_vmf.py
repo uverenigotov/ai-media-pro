@@ -8,7 +8,7 @@ import urllib.request
 import streamlit as st
 
 from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip)
-from yandex_disk_bridge import import_yandex_disk_image
+from yandex_disk_bridge import get_file_from_yandex_disk, import_yandex_disk_image, list_yandex_disk_files
 
 # ==========================================
 # 1. DATABASE MANAGEMENT (Единая база SQLite)
@@ -834,25 +834,25 @@ elif menu == "🗂 Медиатека и Video Engine":
     st.subheader("🗂 Единая медиатека AI MEDIA PRO")
     st.caption("Изображения генератора и загруженные файлы доступны редактору публикаций.")
 
-    # Импорт из Yandex Disk выполняется через общий защищённый bridge.
-    with st.expander("☁️ Импорт с Яндекс Диска", expanded=True):
+    st.markdown(
+        "☁️ **Быстрый доступ:** "
+        "[Открыть папку «Скрины» на Яндекс Диске](https://disk.yandex.ru/client/disk/%D0%A1%D0%BA%D1%80%D0%B8%D0%BD%D1%8B) "
+        "— оригинальная папка в вашем аккаунте Яндекса."
+    )
+
+    # Яндекс Диск: безопасный файловый браузер только для чтения.
+    with st.expander("☁️ Яндекс Диск · файловый браузер", expanded=True):
         st.caption(
-            "Получение одного файла по имени через защищённый мост. "
-            "Список файлов и папок появится после отдельной проверки операции list."
-        )
-        yandex_filename = st.text_input(
-            "Имя изображения в папке «Скрины»",
-            value="верх.png",
-            key="yandex_disk_import_filename",
+            "Просмотр папки «Скрины» и её подпапок. Можно искать, сортировать, "
+            "предварительно просматривать поддерживаемые файлы и импортировать изображения. "
+            "Оригиналы на Яндекс Диске не изменяются."
         )
         try:
             yandex_api_key = str(st.secrets.get("YANDEX_DISK_BRIDGE_API_KEY", "")).strip()
-            yandex_bridge_url = str(
-                st.secrets.get(
-                    "YANDEX_DISK_BRIDGE_URL",
-                    "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg",
-                )
-            ).strip()
+            yandex_bridge_url = str(st.secrets.get(
+                "YANDEX_DISK_BRIDGE_URL",
+                "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg",
+            )).strip()
         except Exception:
             yandex_api_key = ""
             yandex_bridge_url = "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg"
@@ -862,29 +862,182 @@ elif menu == "🗂 Медиатека и Video Engine":
                 "Для подключения добавьте YANDEX_DISK_BRIDGE_API_KEY в Streamlit Secrets. "
                 "Не вставляйте ключ в исходный код или GitHub."
             )
-        if st.button("📥 Импортировать с Яндекс Диска", key="import_yandex_disk_image"):
-            if not yandex_filename.strip():
-                st.warning("Укажите имя файла.")
-            elif not yandex_api_key:
-                st.error("Не настроен секрет YANDEX_DISK_BRIDGE_API_KEY.")
-            else:
+        else:
+            if "yandex_disk_path" not in st.session_state:
+                st.session_state["yandex_disk_path"] = ""
+            current_path = st.session_state["yandex_disk_path"]
+
+            path_col, home_col, parent_col = st.columns([4, 1, 1])
+            with path_col:
+                st.text_input(
+                    "Текущая папка",
+                    value="Яндекс Диск / Скрины" + ("/" + current_path if current_path else ""),
+                    disabled=True,
+                    key="yandex_disk_path_display",
+                )
+            with home_col:
+                if st.button("🏠 Корень", key="yandex_disk_home"):
+                    st.session_state["yandex_disk_path"] = ""
+                    st.rerun()
+            with parent_col:
+                if st.button("⬆️ Вверх", key="yandex_disk_parent", disabled=not current_path):
+                    st.session_state["yandex_disk_path"] = "/".join(current_path.split("/")[:-1])
+                    st.rerun()
+
+            refresh_yandex_files = st.button("🔄 Обновить содержимое папки", key="refresh_yandex_disk_files")
+            cache_key = "yandex_disk_browser_result"
+            cached_path = st.session_state.get("yandex_disk_browser_path")
+            if refresh_yandex_files or cached_path != current_path or st.session_state.get(cache_key) is None:
                 try:
-                    with st.spinner(f"Получаем «{yandex_filename.strip()}» с Яндекс Диска..."):
-                        imported_asset = import_yandex_disk_image(
-                            DB_FILE,
-                            APP_DIR,
-                            yandex_filename.strip(),
+                    with st.spinner("Читаем содержимое папки на Яндекс Диске..."):
+                        st.session_state[cache_key] = list_yandex_disk_files(
                             api_key=yandex_api_key,
                             bridge_url=yandex_bridge_url,
+                            path=current_path,
+                            offset=0,
+                            limit=1000,
                         )
-                    st.session_state["last_yandex_import_id"] = imported_asset["id"]
-                    st.success(
-                        f"Файл «{imported_asset['original_name']}» добавлен в медиатеку "
-                        f"({imported_asset['size_bytes'] // 1024} КБ)."
-                    )
-                    st.rerun()
+                    st.session_state["yandex_disk_browser_path"] = current_path
+                    st.session_state["yandex_disk_browser_error"] = ""
                 except Exception as exc:
-                    st.error(f"Не удалось импортировать файл: {exc}")
+                    st.session_state[cache_key] = None
+                    st.session_state["yandex_disk_browser_error"] = str(exc)
+
+            browser_result = st.session_state.get(cache_key)
+            browser_error = st.session_state.get("yandex_disk_browser_error", "")
+            if browser_error:
+                st.error(f"Не удалось открыть папку: {browser_error}")
+            elif browser_result:
+                folders = browser_result.get("folders", [])
+                files = browser_result.get("files", [])
+                st.caption(
+                    f"Папок: {len(folders)} · Файлов: {len(files)} · "
+                    f"Элементов всего: {browser_result.get('total', len(folders) + len(files))}"
+                )
+
+                if folders:
+                    folder_names = [item["name"] for item in folders]
+                    selected_folder = st.selectbox(
+                        "Открыть подпапку",
+                        folder_names,
+                        key=f"yandex_folder_choice_{current_path or 'root'}",
+                    )
+                    if st.button("📂 Открыть папку", key=f"yandex_open_folder_{current_path or 'root'}"):
+                        target = next(item["path"] for item in folders if item["name"] == selected_folder)
+                        st.session_state["yandex_disk_path"] = target
+                        st.session_state[cache_key] = None
+                        st.rerun()
+
+                search_col, sort_col = st.columns([2, 1])
+                with search_col:
+                    search_text = st.text_input("🔎 Поиск в этой папке", key=f"yandex_search_{current_path or 'root'}")
+                with sort_col:
+                    sort_mode = st.selectbox(
+                        "Сортировка",
+                        ["Имя А–Я", "Имя Я–А", "Сначала новые", "Сначала старые", "Сначала большие"],
+                        key=f"yandex_sort_{current_path or 'root'}",
+                    )
+
+                visible_files = [
+                    item for item in files
+                    if search_text.casefold() in item.get("name", "").casefold()
+                ]
+                if sort_mode == "Имя А–Я":
+                    visible_files.sort(key=lambda item: item.get("name", "").casefold())
+                elif sort_mode == "Имя Я–А":
+                    visible_files.sort(key=lambda item: item.get("name", "").casefold(), reverse=True)
+                elif sort_mode == "Сначала новые":
+                    visible_files.sort(key=lambda item: item.get("modified") or "", reverse=True)
+                elif sort_mode == "Сначала старые":
+                    visible_files.sort(key=lambda item: item.get("modified") or "")
+                else:
+                    visible_files.sort(key=lambda item: int(item.get("size") or 0), reverse=True)
+
+                if visible_files:
+                    rows = []
+                    for item in visible_files:
+                        size_bytes = int(item.get("size") or 0)
+                        rows.append({
+                            "Имя файла": item.get("name", ""),
+                            "Формат": item.get("type", "не определён"),
+                            "Размер": f"{size_bytes / 1024:.1f} КБ" if size_bytes < 1024 * 1024 else f"{size_bytes / (1024 * 1024):.2f} МБ",
+                            "Изменён": item.get("modified") or "—",
+                        })
+                    st.dataframe(rows, use_container_width=True, hide_index=True)
+                    file_options = [item["path"] for item in visible_files]
+                    selected_file_path = st.selectbox(
+                        "Выберите файл для предварительного просмотра",
+                        file_options,
+                        format_func=lambda value: value.rsplit("/", 1)[-1],
+                        key=f"yandex_preview_file_{current_path or 'root'}",
+                    )
+                    selected_file = next(item for item in visible_files if item["path"] == selected_file_path)
+                    preview_col, import_col = st.columns([1, 1])
+                    with preview_col:
+                        preview_clicked = st.button("👁 Предпросмотр файла", key=f"yandex_preview_{current_path or 'root'}")
+                    with import_col:
+                        can_import = selected_file.get("type") in {"image/png", "image/jpeg", "image/webp", "image/gif"}
+                        import_clicked = st.button(
+                            "📥 Импортировать изображение в медиатеку",
+                            disabled=not can_import,
+                            key=f"yandex_import_{current_path or 'root'}",
+                        )
+                    if preview_clicked or import_clicked:
+                        try:
+                            with st.spinner("Получаем файл с Яндекс Диска..."):
+                                file_bytes, file_meta = get_file_from_yandex_disk(
+                                    selected_file_path,
+                                    api_key=yandex_api_key,
+                                    bridge_url=yandex_bridge_url,
+                                )
+                            if preview_clicked:
+                                mime = file_meta["content_type"]
+                                st.markdown(f"**{file_meta['filename']}** · {len(file_bytes) / 1024:.1f} КБ")
+                                if mime in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+                                    st.image(file_bytes, use_container_width=True)
+                                elif mime in {"video/mp4", "video/quicktime", "video/x-msvideo"}:
+                                    st.video(file_bytes)
+                                elif mime == "text/csv":
+                                    try:
+                                        st.dataframe(pd.read_csv(__import__("io").BytesIO(file_bytes)), use_container_width=True)
+                                    except Exception:
+                                        st.text(file_bytes.decode("utf-8-sig", errors="replace")[:20000])
+                                elif mime in {
+                                    "application/vnd.ms-excel",
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                }:
+                                    try:
+                                        workbook_preview = pd.read_excel(__import__("io").BytesIO(file_bytes), nrows=100)
+                                        st.dataframe(workbook_preview, use_container_width=True)
+                                    except Exception:
+                                        st.info("Предпросмотр этой таблицы недоступен в текущей сборке. Используйте скачивание файла.")
+                                elif mime in {"text/plain", "application/xml", "text/xml", "application/json"}:
+                                    st.code(file_bytes.decode("utf-8-sig", errors="replace")[:30000], language="json" if mime == "application/json" else "xml" if "xml" in mime else "text")
+                                else:
+                                    st.info("Для этого формата встроенный просмотр недоступен. Файл можно скачать кнопкой ниже.")
+                                st.download_button(
+                                    "⬇️ Скачать копию файла",
+                                    data=file_bytes,
+                                    file_name=file_meta["filename"].rsplit("/", 1)[-1],
+                                    mime=mime,
+                                    key=f"yandex_download_{current_path or 'root'}",
+                                )
+                            if import_clicked:
+                                imported_asset = import_yandex_disk_image(
+                                    DB_FILE, APP_DIR, selected_file_path,
+                                    api_key=yandex_api_key, bridge_url=yandex_bridge_url,
+                                )
+                                st.session_state["last_yandex_import_id"] = imported_asset["id"]
+                                st.success(f"«{imported_asset['original_name']}» добавлен в графическую медиатеку.")
+                                st.rerun()
+                        except Exception as exc:
+                            st.error(f"Не удалось обработать файл: {exc}")
+                else:
+                    st.info("В этой папке нет файлов, соответствующих поиску.")
+                if browser_result.get("has_more"):
+                    st.info("В папке больше 100 элементов. Сейчас показана первая страница; постраничную загрузку добавим следующим улучшением.")
+            else:
+                st.info("Папка «Скрины» пока не содержит элементов.")
 
     with st.expander("⬆️ Добавить изображения в медиатеку", expanded=True):
         uploads = st.file_uploader(
