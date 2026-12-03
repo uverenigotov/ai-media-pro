@@ -105,11 +105,16 @@ def get_download_link(path, token):
     return result.get("href")
 
 
-def safe_filename(value):
-    return (
-        isinstance(value, str) and bool(value.strip())
-        and value not in (".", "..") and "/" not in value and "\\" not in value
-    )
+def safe_relative_path(value):
+    if not isinstance(value, str):
+        return None
+    clean = value.strip().strip("/")
+    if not clean:
+        return ""
+    parts = clean.split("/")
+    if any(part in ("", ".", "..") or "\\\\" in part for part in parts):
+        return None
+    return "/".join(parts)
 
 
 def handler(event, context):
@@ -145,33 +150,44 @@ def handler(event, context):
                 limit = max(1, min(int(data.get("limit", 100)), 1000))
             except (TypeError, ValueError):
                 return json_response(400, {"ok": False, "error": "Неверные offset или limit"})
-            params = urllib.parse.urlencode({"path": FOLDER, "limit": limit, "offset": offset})
+            relative_path = safe_relative_path(data.get("path", ""))
+            if relative_path is None:
+                return json_response(400, {"ok": False, "error": "Недопустимый путь папки"})
+            disk_path = FOLDER + ("/" + relative_path if relative_path else "")
+            params = urllib.parse.urlencode({"path": disk_path, "limit": limit, "offset": offset})
             result = json.loads(disk_request(YANDEX_API + "?" + params, token))
             embedded = result.get("_embedded", {})
             items = embedded.get("items", [])
             total = int(embedded.get("total", len(items)))
-            files = []
+            files, folders = [], []
             for item in items:
-                if item.get("type") == "file":
-                    name = item.get("name") or ""
+                name = item.get("name") or ""
+                if item.get("type") == "dir":
+                    folders.append({"name": name, "path": "/".join(x for x in (relative_path, name) if x),
+                                    "modified": item.get("modified")})
+                elif item.get("type") == "file":
                     mime = (item.get("mime_type") or EXTENSION_TYPES.get(
                         os.path.splitext(name)[1].lower(), "application/octet-stream"
                     )).lower()
                     files.append({
-                        "name": name, "size": item.get("size", 0),
-                        "type": mime, "modified": item.get("modified"),
+                        "name": name, "path": "/".join(x for x in (relative_path, name) if x),
+                        "size": item.get("size", 0), "type": mime,
+                        "modified": item.get("modified"),
                     })
             return json_response(200, {
-                "ok": True, "folder": "Скрины", "total": total,
-                "offset": offset, "limit": limit,
-                "has_more": offset + len(items) < total, "files": files,
+                "ok": True, "folder": "Скрины", "path": relative_path,
+                "total": total, "offset": offset, "limit": limit,
+                "has_more": offset + len(items) < total,
+                "folders": folders, "files": files,
             })
 
         if action == "get":
-            filename = data.get("filename")
-            if not safe_filename(filename):
-                return json_response(400, {"ok": False, "error": "Недопустимое имя файла"})
-            path = FOLDER + "/" + filename
+            filename = data.get("filename") or data.get("path")
+            relative_path = safe_relative_path(filename)
+            if not relative_path:
+                return json_response(400, {"ok": False, "error": "Недопустимый путь файла"})
+            path = FOLDER + "/" + relative_path
+            filename = relative_path.rsplit("/", 1)[-1]
             params = urllib.parse.urlencode({"path": path})
             metadata = json.loads(disk_request(YANDEX_API + "?" + params, token))
             if metadata.get("type") != "file":
