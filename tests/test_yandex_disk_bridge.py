@@ -51,7 +51,7 @@ class YandexDiskBridgeTests(unittest.TestCase):
         self.assertEqual([x["name"] for x in result["files"]], ["верх.png", "таблица.xls"])
         self.assertTrue(result["files"][1]["supported"])
         request = urlopen.call_args.args[0]
-        self.assertEqual(json.loads(request.data), {"action": "list", "offset": 0, "limit": 100})
+        self.assertEqual(json.loads(request.data), {"action": "list", "path": "", "offset": 0, "limit": 100})
         self.assertEqual(request.get_header("X-api-key"), "test-key")
 
     @patch("urllib.request.urlopen")
