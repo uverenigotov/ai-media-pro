@@ -25,6 +25,15 @@ class PublishingStoreTests(unittest.TestCase):
         self.assertEqual(len(ids), 2)
         self.assertEqual({row["platform"] for row in list_jobs(self.db)}, {"youtube", "telegram"})
 
+    def test_all_nine_platforms_are_accepted(self):
+        platforms = [
+            "youtube", "tiktok", "instagram", "facebook", "vk", "telegram",
+            "max", "google_business_profile", "yandex_maps",
+        ]
+        ids = create_jobs(self.db, platforms=platforms, title="All platforms")
+        self.assertEqual(len(ids), 9)
+        self.assertEqual({row["platform"] for row in list_jobs(self.db)}, set(platforms))
+
     def test_planned_job_requires_time(self):
         with self.assertRaises(ValueError):
             create_jobs(self.db, platforms=["youtube"], status="planned")
