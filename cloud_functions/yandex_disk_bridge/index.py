@@ -1,0 +1,213 @@
+"""Yandex Cloud Function source for the AI MEDIA PRO read-only Disk bridge.
+
+Configure YANDEX_DISK_TOKEN and BRIDGE_API_KEY as environment variables.
+Never commit real credentials. The bridge only lists and downloads files from disk:/Скрины.
+"""
+import os
+import json
+import base64
+import hmac
+import urllib.parse
+import urllib.request
+import urllib.error
+
+YANDEX_API = "https://cloud-api.yandex.net/v1/disk/resources"
+FOLDER = "disk:/Скрины"
+ALLOWED_ORIGIN = "https://uverenigotov.github.io"
+MAX_INLINE_SIZE = 3 * 1024 * 1024
+MAX_FILE_SIZE = 500 * 1024 * 1024
+REQUEST_TIMEOUT = 15
+
+EXTENSION_TYPES = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".webp": "image/webp", ".gif": "image/gif",
+    ".mp4": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo",
+    ".xml": "application/xml", ".json": "application/json", ".csv": "text/csv",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+}
+ALLOWED_TYPES = set(EXTENSION_TYPES.values()) | {"text/xml"}
+
+
+def json_response(status, data):
+    return {
+        "statusCode": status,
+        "headers": {
+            "Content-Type": "application/json; charset=utf-8",
+            "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
+            "Access-Control-Max-Age": "86400",
+            "Vary": "Origin",
+        },
+        "body": json.dumps(data, ensure_ascii=False),
+    }
+
+
+def normalize_event(event):
+    if isinstance(event, dict):
+        return event
+    if isinstance(event, str):
+        try:
+            parsed = json.loads(event)
+            if isinstance(parsed, dict):
+                return parsed
+        except (ValueError, TypeError):
+            pass
+    return {}
+
+
+def get_request_method(event):
+    method = event.get("httpMethod")
+    if not method:
+        context = event.get("requestContext") or {}
+        method = ((context.get("http") or {}).get("method"))
+    return str(method or "").upper()
+
+
+def get_request_data(event):
+    body = event.get("body")
+    if event.get("isBase64Encoded") and isinstance(body, str):
+        try:
+            body = base64.b64decode(body).decode("utf-8")
+        except Exception:
+            return {}
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except (ValueError, TypeError):
+            return {}
+    return body if isinstance(body, dict) else {}
+
+
+def get_header(event, name):
+    for key, value in (event.get("headers") or {}).items():
+        if str(key).lower() == name.lower():
+            return value
+    return None
+
+
+def disk_request(url, token):
+    request = urllib.request.Request(
+        url,
+        headers={"Authorization": "OAuth " + token, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+        return response.read()
+
+
+def get_download_link(path, token):
+    params = urllib.parse.urlencode({"path": path})
+    result = json.loads(disk_request(YANDEX_API + "/download?" + params, token))
+    return result.get("href")
+
+
+def safe_filename(value):
+    return (
+        isinstance(value, str) and bool(value.strip())
+        and value not in (".", "..") and "/" not in value and "\\" not in value
+    )
+
+
+def handler(event, context):
+    event = normalize_event(event)
+    method = get_request_method(event)
+    if method == "OPTIONS":
+        return {"statusCode": 204, "headers": {
+            "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
+            "Access-Control-Max-Age": "86400", "Vary": "Origin",
+        }, "body": ""}
+    if method and method != "POST":
+        return json_response(405, {"ok": False, "error": "Разрешён только POST"})
+
+    try:
+        token = os.environ.get("YANDEX_DISK_TOKEN")
+        api_key = os.environ.get("BRIDGE_API_KEY")
+        if not token or not api_key:
+            return json_response(500, {"ok": False, "error": "Не настроены переменные окружения"})
+
+        data = get_request_data(event)
+        supplied_key = get_header(event, "X-API-Key") or data.get("api_key")
+        if not supplied_key or not hmac.compare_digest(
+            str(supplied_key).encode("utf-8"), api_key.encode("utf-8")
+        ):
+            return json_response(403, {"ok": False, "error": "Доступ запрещён"})
+
+        action = data.get("action", "list")
+        if action == "list":
+            try:
+                offset = max(0, int(data.get("offset", 0)))
+                limit = max(1, min(int(data.get("limit", 100)), 1000))
+            except (TypeError, ValueError):
+                return json_response(400, {"ok": False, "error": "Неверные offset или limit"})
+            params = urllib.parse.urlencode({"path": FOLDER, "limit": limit, "offset": offset})
+            result = json.loads(disk_request(YANDEX_API + "?" + params, token))
+            embedded = result.get("_embedded", {})
+            items = embedded.get("items", [])
+            total = int(embedded.get("total", len(items)))
+            files = []
+            for item in items:
+                if item.get("type") == "file":
+                    name = item.get("name") or ""
+                    mime = (item.get("mime_type") or EXTENSION_TYPES.get(
+                        os.path.splitext(name)[1].lower(), "application/octet-stream"
+                    )).lower()
+                    files.append({
+                        "name": name, "size": item.get("size", 0),
+                        "type": mime, "modified": item.get("modified"),
+                    })
+            return json_response(200, {
+                "ok": True, "folder": "Скрины", "total": total,
+                "offset": offset, "limit": limit,
+                "has_more": offset + len(items) < total, "files": files,
+            })
+
+        if action == "get":
+            filename = data.get("filename")
+            if not safe_filename(filename):
+                return json_response(400, {"ok": False, "error": "Недопустимое имя файла"})
+            path = FOLDER + "/" + filename
+            params = urllib.parse.urlencode({"path": path})
+            metadata = json.loads(disk_request(YANDEX_API + "?" + params, token))
+            if metadata.get("type") != "file":
+                return json_response(400, {"ok": False, "error": "Это не файл"})
+            mime = (metadata.get("mime_type") or EXTENSION_TYPES.get(
+                os.path.splitext(filename)[1].lower(), ""
+            )).lower()
+            if mime not in ALLOWED_TYPES:
+                return json_response(415, {"ok": False, "error": "Формат файла не поддерживается"})
+            size = int(metadata.get("size") or 0)
+            if size > MAX_FILE_SIZE:
+                return json_response(413, {"ok": False, "error": "Файл превышает лимит 500 МБ"})
+            download_url = get_download_link(path, token)
+            if not download_url:
+                return json_response(502, {"ok": False, "error": "Не получена ссылка скачивания"})
+            common = {
+                "ok": True, "filename": filename, "content_type": mime,
+                "size": size, "modified": metadata.get("modified"),
+            }
+            if size > MAX_INLINE_SIZE:
+                common.update({"inline": False, "download_url": download_url})
+                return json_response(200, common)
+            request = urllib.request.Request(download_url)
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                file_data = response.read(MAX_INLINE_SIZE + 1)
+            if len(file_data) > MAX_INLINE_SIZE:
+                common.update({"inline": False, "download_url": download_url})
+                return json_response(200, common)
+            common.update({
+                "size": len(file_data), "inline": True,
+                "content_base64": base64.b64encode(file_data).decode("ascii"),
+            })
+            return json_response(200, common)
+
+        return json_response(400, {"ok": False, "error": "Неизвестное действие"})
+    except urllib.error.HTTPError as error:
+        return json_response(502, {"ok": False, "error": "Ошибка Яндекс Диска", "status": error.code})
+    except Exception:
+        return json_response(500, {"ok": False, "error": "Внутренняя ошибка моста"})
