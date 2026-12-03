@@ -1,8 +1,10 @@
 import json
+import os
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from media_library import (
     ensure_media_schema,
@@ -11,6 +13,7 @@ from media_library import (
     get_media_asset,
     read_media_asset,
     build_video_handoff_zip,
+    copy_legacy_assets_to_external,
 )
 
 
@@ -51,6 +54,35 @@ class MediaLibraryTests(unittest.TestCase):
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
             self.assertEqual(manifest["assets"][0]["asset_id"], saved["id"])
             self.assertEqual(archive.read("assets/scene_01.png"), payload)
+
+    def test_external_storage_and_legacy_copy(self):
+        payload = b"external-media-bytes"
+        external = self.root / "external-media"
+        with patch.dict(os.environ, {"AI_MEDIA_PRO_MEDIA_DIR": str(external)}):
+            saved = save_asset_bytes(
+                self.db, self.root, payload,
+                original_name="external.png",
+                mime_type="image/png",
+            )
+            self.assertEqual((external / saved["stored_name"]).read_bytes(), payload)
+            self.assertEqual(read_media_asset(self.root, saved), payload)
+            self.assertTrue(saved["relative_path"].startswith("media_library/assets/"))
+
+        # Legacy assets remain readable and can be copied without deleting originals.
+        with patch.dict(os.environ, {}, clear=True):
+            legacy = save_asset_bytes(
+                self.db, self.root, b"legacy-bytes",
+                original_name="legacy.png",
+                mime_type="image/png",
+            )
+            legacy_file = self.root / legacy["relative_path"]
+            self.assertTrue(legacy_file.is_file())
+
+        with patch.dict(os.environ, {"AI_MEDIA_PRO_MEDIA_DIR": str(external)}):
+            result = copy_legacy_assets_to_external(self.root)
+            self.assertGreaterEqual(result["copied"], 1)
+            self.assertEqual(read_media_asset(self.root, legacy), b"legacy-bytes")
+            self.assertTrue(legacy_file.is_file(), "Migration must preserve original files")
 
     def test_rejects_unsupported_mime(self):
         with self.assertRaises(ValueError):
