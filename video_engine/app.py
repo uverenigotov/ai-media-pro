@@ -11,10 +11,15 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+import sys
 
 import imageio_ffmpeg
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from branding import load_brand_logo, overlay_brand_logo
 
