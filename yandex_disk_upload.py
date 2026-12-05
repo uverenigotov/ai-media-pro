@@ -43,10 +43,9 @@ def upload_file_to_yandex_disk(
 
     relative_path = _safe_filename(filename)
     mime = str(content_type or "").split(";", 1)[0].strip().lower()
-    expected_mime = EXTENSION_MIME_TYPES.get(
-        "." + relative_path.rsplit(".", 1)[-1].lower()
-        if "." in relative_path.rsplit("/", 1)[-1] else ""
-    )
+    basename = relative_path.rsplit("/", 1)[-1]
+    extension = "." + basename.rsplit(".", 1)[-1].lower() if "." in basename else ""
+    expected_mime = EXTENSION_MIME_TYPES.get(extension)
     if mime not in ALLOWED_FILE_TYPES:
         raise ValueError(f"Формат файла не поддерживается: {mime or 'не определён'}.")
     if expected_mime and expected_mime != mime:
