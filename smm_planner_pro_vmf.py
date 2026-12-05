@@ -7,7 +7,7 @@ import urllib.parse
 import urllib.request
 import streamlit as st
 
-from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip)
+from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip, get_external_media_source)
 from yandex_disk_bridge import get_file_from_yandex_disk, import_yandex_disk_image, list_yandex_disk_files
 
 # ==========================================
@@ -884,7 +884,13 @@ elif menu == "🗂 Медиатека и Video Engine":
                     st.session_state["yandex_disk_path"] = "/".join(current_path.split("/")[:-1])
                     st.rerun()
 
+            page_size = 100
+            offset_key = f"yandex_disk_offset_{current_path or 'root'}"
+            if offset_key not in st.session_state:
+                st.session_state[offset_key] = 0
             refresh_yandex_files = st.button("🔄 Обновить содержимое папки", key="refresh_yandex_disk_files")
+            if refresh_yandex_files:
+                st.session_state[offset_key] = 0
             cache_key = "yandex_disk_browser_result"
             cached_path = st.session_state.get("yandex_disk_browser_path")
             if refresh_yandex_files or cached_path != current_path or st.session_state.get(cache_key) is None:
@@ -894,8 +900,8 @@ elif menu == "🗂 Медиатека и Video Engine":
                             api_key=yandex_api_key,
                             bridge_url=yandex_bridge_url,
                             path=current_path,
-                            offset=0,
-                            limit=1000,
+                            offset=int(st.session_state[offset_key]),
+                            limit=page_size,
                         )
                     st.session_state["yandex_disk_browser_path"] = current_path
                     st.session_state["yandex_disk_browser_error"] = ""
@@ -1028,14 +1034,47 @@ elif menu == "🗂 Медиатека и Video Engine":
                                     api_key=yandex_api_key, bridge_url=yandex_bridge_url,
                                 )
                                 st.session_state["last_yandex_import_id"] = imported_asset["id"]
-                                st.success(f"«{imported_asset['original_name']}» добавлен в графическую медиатеку.")
+                                if imported_asset.get("already_imported"):
+                                    st.info(
+                                        f"«{imported_asset['original_name']}» уже есть в медиатеке. "
+                                        "Повторная копия не создана; связь с файлом на Яндекс Диске обновлена."
+                                    )
+                                else:
+                                    st.success(
+                                        f"«{imported_asset['original_name']}» добавлен в графическую медиатеку."
+                                    )
                                 st.rerun()
                         except Exception as exc:
                             st.error(f"Не удалось обработать файл: {exc}")
                 else:
                     st.info("В этой папке нет файлов, соответствующих поиску.")
-                if browser_result.get("has_more"):
-                    st.info("В папке больше 100 элементов. Сейчас показана первая страница; постраничную загрузку добавим следующим улучшением.")
+                page_offset = int(browser_result.get("offset") or 0)
+                total_items = int(browser_result.get("total") or 0)
+                has_more = bool(browser_result.get("has_more"))
+                if total_items > page_size or page_offset > 0:
+                    prev_col, page_col, next_col = st.columns([1, 2, 1])
+                    with prev_col:
+                        if st.button(
+                            "⬅️ Предыдущая",
+                            key=f"yandex_prev_{current_path or 'root'}",
+                            disabled=page_offset <= 0,
+                        ):
+                            st.session_state[offset_key] = max(0, page_offset - page_size)
+                            st.session_state[cache_key] = None
+                            st.rerun()
+                    with page_col:
+                        current_page = page_offset // page_size + 1
+                        page_count = max(1, (total_items + page_size - 1) // page_size)
+                        st.caption(f"Страница {current_page} из {page_count} · всего элементов: {total_items}")
+                    with next_col:
+                        if st.button(
+                            "Следующая ➡️",
+                            key=f"yandex_next_{current_path or 'root'}",
+                            disabled=not has_more,
+                        ):
+                            st.session_state[offset_key] = page_offset + page_size
+                            st.session_state[cache_key] = None
+                            st.rerun()
             else:
                 st.info("Папка «Скрины» пока не содержит элементов.")
 
@@ -1102,6 +1141,9 @@ elif menu == "🗂 Медиатека и Video Engine":
                     st.image(read_media_asset(APP_DIR, asset), use_container_width=True)
                     st.caption(asset["original_name"])
                     st.caption(f"{asset['source']} · {asset['size_bytes'] // 1024} КБ")
+                    external_source = get_external_media_source(DB_FILE, asset["id"])
+                    if external_source:
+                        st.caption(f"Источник: {external_source['provider']} / {external_source['remote_path']}")
                 except Exception as exc:
                     st.warning(f"{asset['original_name']}: {exc}")
 

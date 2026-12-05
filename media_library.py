@@ -56,6 +56,22 @@ def ensure_media_schema(db_file: str | Path, app_dir: str | Path) -> None:
             )
             """
         )
+        # External-source links are additive: the existing media_assets schema and
+        # historical records remain unchanged.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS media_asset_sources (
+                provider TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                asset_id TEXT NOT NULL,
+                remote_modified TEXT DEFAULT '',
+                remote_size INTEGER DEFAULT 0,
+                remote_sha256 TEXT DEFAULT '',
+                synced_at TEXT NOT NULL,
+                PRIMARY KEY (provider, remote_path)
+            )
+            """
+        )
         conn.commit()
 
 
@@ -145,6 +161,129 @@ def get_media_asset(db_file: str | Path, asset_id: str) -> dict[str, Any] | None
         conn.row_factory = sqlite3.Row
         row = conn.execute("SELECT * FROM media_assets WHERE id = ?", (asset_id,)).fetchone()
     return dict(row) if row else None
+
+
+def find_media_asset_by_sha256(db_file: str | Path, sha256: str) -> dict[str, Any] | None:
+    """Find an existing media record by its content hash."""
+    if not sha256:
+        return None
+    with closing(sqlite3.connect(str(db_file))) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM media_assets WHERE sha256 = ? ORDER BY created_at ASC LIMIT 1",
+            (sha256,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def link_external_media_asset(
+    db_file: str | Path,
+    *,
+    asset_id: str,
+    provider: str,
+    remote_path: str,
+    remote_modified: str = "",
+    remote_size: int = 0,
+    remote_sha256: str = "",
+) -> None:
+    """Remember which external file supplied a media asset, without changing its file."""
+    provider = (provider or "").strip()
+    remote_path = (remote_path or "").strip()
+    if not provider or not remote_path or not asset_id:
+        raise ValueError("Для внешней связи нужны provider, remote_path и asset_id.")
+    if chr(92) in remote_path or remote_path.startswith("/") or any(part in {"", ".", ".."} for part in remote_path.split("/")):
+        raise ValueError("Недопустимый путь внешнего файла.")
+    with closing(sqlite3.connect(str(db_file))) as conn:
+        conn.execute(
+            """
+            INSERT INTO media_asset_sources
+            (provider, remote_path, asset_id, remote_modified, remote_size, remote_sha256, synced_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider, remote_path) DO UPDATE SET
+                asset_id = excluded.asset_id,
+                remote_modified = excluded.remote_modified,
+                remote_size = excluded.remote_size,
+                remote_sha256 = excluded.remote_sha256,
+                synced_at = excluded.synced_at
+            """,
+            (
+                provider, remote_path, asset_id, remote_modified or "",
+                max(0, int(remote_size or 0)), remote_sha256 or "",
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        conn.commit()
+
+
+def get_external_media_source(
+    db_file: str | Path,
+    asset_id: str,
+    provider: str | None = None,
+) -> dict[str, Any] | None:
+    """Return the most recent external source link for an asset."""
+    with closing(sqlite3.connect(str(db_file))) as conn:
+        conn.row_factory = sqlite3.Row
+        if provider:
+            row = conn.execute(
+                """
+                SELECT * FROM media_asset_sources
+                WHERE asset_id = ? AND provider = ?
+                ORDER BY synced_at DESC LIMIT 1
+                """,
+                (asset_id, provider),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM media_asset_sources
+                WHERE asset_id = ? ORDER BY synced_at DESC LIMIT 1
+                """,
+                (asset_id,),
+            ).fetchone()
+    return dict(row) if row else None
+
+
+def import_external_image_bytes(
+    db_file: str | Path,
+    app_dir: str | Path,
+    data: bytes,
+    *,
+    original_name: str,
+    mime_type: str,
+    provider: str,
+    remote_path: str,
+    remote_modified: str = "",
+    remote_size: int = 0,
+) -> dict[str, Any]:
+    """Import an external image once by SHA-256 and preserve its remote origin."""
+    if not data:
+        raise ValueError("Файл пустой.")
+    digest = hashlib.sha256(data).hexdigest()
+    existing = find_media_asset_by_sha256(db_file, digest)
+    if existing:
+        asset = existing
+        already_imported = True
+    else:
+        asset = save_asset_bytes(
+            db_file, app_dir, data,
+            original_name=original_name,
+            mime_type=mime_type,
+            source=provider,
+        )
+        already_imported = False
+    link_external_media_asset(
+        db_file,
+        asset_id=asset["id"],
+        provider=provider,
+        remote_path=remote_path,
+        remote_modified=remote_modified,
+        remote_size=remote_size or len(data),
+        remote_sha256=digest,
+    )
+    result = dict(asset)
+    result["already_imported"] = already_imported
+    result["remote_path"] = remote_path
+    return result
 
 
 def _resolve_asset_path(app_dir: str | Path, asset: dict[str, Any]) -> Path:

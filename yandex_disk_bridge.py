@@ -214,7 +214,20 @@ def get_image_from_yandex_disk(filename: str, *, api_key: str,
 def import_yandex_disk_image(db_file: str, app_dir: str, filename: str, *,
                              api_key: str, bridge_url: str = DEFAULT_BRIDGE_URL) -> dict[str, Any]:
     """Save one downloaded image into the existing image-only media library."""
-    from media_library import save_asset_bytes
-    data, mime, returned_name = get_image_from_yandex_disk(filename, api_key=api_key, bridge_url=bridge_url)
-    return save_asset_bytes(db_file, app_dir, data, original_name=returned_name,
-                            mime_type=mime, source="Яндекс Диск")
+    from media_library import import_external_image_bytes
+    data, metadata = get_file_from_yandex_disk(
+        filename, api_key=api_key, bridge_url=bridge_url
+    )
+    if metadata["content_type"] not in IMAGE_TYPES:
+        raise YandexDiskBridgeError(
+            "В текущую графическую медиатеку можно импортировать только изображения."
+        )
+    return import_external_image_bytes(
+        db_file, app_dir, data,
+        original_name=metadata["filename"],
+        mime_type=metadata["content_type"],
+        provider="Яндекс Диск",
+        remote_path=_safe_filename(filename),
+        remote_modified=str(metadata.get("modified") or ""),
+        remote_size=int(metadata.get("size") or len(data)),
+    )
