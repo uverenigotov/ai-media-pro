@@ -1,0 +1,15 @@
+# Local Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local secrets
+.env
+.env.*
+
+# Local publication database and private media files
+data/publishing.sqlite3
+data/publishing.sqlite3-*
+data/publishing_media/
