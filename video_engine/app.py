@@ -16,6 +16,8 @@ import imageio_ffmpeg
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from branding import load_brand_logo, overlay_brand_logo
+
 APP_VERSION = "1.0.6"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
@@ -202,6 +204,7 @@ class VideoRenderer:
     """Pillow frame compositor + FFmpeg H.264 exporter; no paid AI services."""
     def __init__(self, cfg, progress=lambda n: None):
         self.c, self.progress = cfg, progress
+        self.brand_logo = load_brand_logo() if cfg.get("brand_watermark", False) else None
 
     def frame(self, t):
         c = self.c
@@ -325,7 +328,10 @@ class VideoRenderer:
             for i,line in enumerate(tag_lines):
                 d.text(((w-widths[i])//2,yy+int(h*.012)+i*line_h),line,font=bf,
                        fill=(255,255,255,int(255*fade)))
-        return Image.alpha_composite(base.convert("RGBA"),layer).convert("RGB")
+        rendered = Image.alpha_composite(base.convert("RGBA"),layer).convert("RGB")
+        if self.brand_logo is not None:
+            rendered = overlay_brand_logo(rendered, self.brand_logo)
+        return rendered
 
     def render(self):
         c, = (self.c,)
@@ -454,6 +460,13 @@ def main():
         if music_path:
             st.caption("Аудио загружено: " + Path(music_path).name)
 
+    brand_watermark_video = st.checkbox(
+        "Добавить эмблему «Уверен и Готов» в правый нижний угол видео",
+        value=False,
+        key="brand_watermark_video"
+    )
+    st.caption("Эмблема будет видна на протяжении всего ролика. Загрузка отдельного логотипа выше остаётся независимой.")
+
     st.header("2. Задача и текст ролика")
     brief = st.text_area("Описание замысла / сценарий", height=110,
                          placeholder="Вставьте или напишите сценарий. Ctrl+V, Ctrl+C, Ctrl+X и контекстное меню браузера работают стандартно.")
@@ -483,6 +496,7 @@ def main():
             cfg = {"images":paths,"logo":st.session_state.get("logo_path",""),"music":st.session_state.get("music_path",""),
                    "title":title,"subtitle":subtitle,"tag":tag,"duration":duration,"size":size,
                    "fps":fps,"output":str(Path(workdir)/"preview.mp4"),"transition":transition,
+                   "brand_watermark":brand_watermark_video,
                    "crf":23,"preset":"ultrafast"}
             image = VideoRenderer(cfg).frame(0)
             image.thumbnail((480,600),Image.Resampling.LANCZOS)
@@ -505,6 +519,7 @@ def main():
                "music":st.session_state.get("music_path",""),"title":title,"subtitle":subtitle,
                "tag":tag,"brief":brief,"duration":int(duration),"size":size,"fps":int(fps),
                "output":output,"transition":float(transition),
+               "brand_watermark":brand_watermark_video,
                "crf":int(quality_label.split()[-1].strip(")")),"preset":"ultrafast"}
         progress = st.progress(0)
         status = st.empty()
