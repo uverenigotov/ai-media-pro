@@ -46,10 +46,12 @@ def upload_file_to_yandex_disk(
     basename = relative_path.rsplit("/", 1)[-1]
     extension = "." + basename.rsplit(".", 1)[-1].lower() if "." in basename else ""
     expected_mime = EXTENSION_MIME_TYPES.get(extension)
+    if any(ord(char) < 32 for char in relative_path):
+        raise ValueError("Имя файла содержит недопустимые управляющие символы.")
     if mime not in ALLOWED_FILE_TYPES:
         raise ValueError(f"Формат файла не поддерживается: {mime or 'не определён'}.")
-    if expected_mime and expected_mime != mime:
-        raise ValueError("Расширение файла не соответствует его MIME-типу.")
+    if not expected_mime or expected_mime != mime:
+        raise ValueError("Расширение файла не соответствует поддерживаемому MIME-типу.")
 
     payload = _post_bridge(
         {
