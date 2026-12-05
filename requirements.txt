@@ -3,3 +3,4 @@ pandas
 openpyxl
 google-generativeai
 openai
+Pillow>=10.0.0
