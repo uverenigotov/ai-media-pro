@@ -188,10 +188,10 @@ def link_external_media_asset(
 ) -> None:
     """Remember which external file supplied a media asset, without changing its file."""
     provider = (provider or "").strip()
-    remote_path = (remote_path or "").strip().replace("\\\\", "/")
+    remote_path = (remote_path or "").strip()
     if not provider or not remote_path or not asset_id:
         raise ValueError("Для внешней связи нужны provider, remote_path и asset_id.")
-    if remote_path.startswith("/") or any(part in {"", ".", ".."} for part in remote_path.split("/")):
+    if "\\\\" in remote_path or remote_path.startswith("/") or any(part in {"", ".", ".."} for part in remote_path.split("/")):
         raise ValueError("Недопустимый путь внешнего файла.")
     with closing(sqlite3.connect(str(db_file))) as conn:
         conn.execute(
