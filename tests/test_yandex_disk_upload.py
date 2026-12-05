@@ -73,6 +73,11 @@ class YandexDiskUploadTests(unittest.TestCase):
                 b"x", "payload.exe", content_type="application/octet-stream",
                 api_key="key", bridge_url="https://bridge.example.test",
             )
+        with self.assertRaises(ValueError):
+            upload_file_to_yandex_disk(
+                b"x", "wrong.png", content_type="application/pdf",
+                api_key="key", bridge_url="https://bridge.example.test",
+            )
 
     @patch("yandex_disk_upload.urllib.request.urlopen")
     @patch("yandex_disk_upload._post_bridge")
@@ -92,3 +97,15 @@ class YandexDiskUploadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    @patch("yandex_disk_upload._post_bridge")
+    def test_rejects_non_yandex_signed_upload_host(self, post_bridge):
+        post_bridge.return_value = {
+            "ok": True, "method": "PUT", "path": "image.png",
+            "upload_url": "https://attacker.example.test/signed",
+        }
+        with self.assertRaisesRegex(YandexDiskBridgeError, "безопасную временную ссылку"):
+            upload_file_to_yandex_disk(
+                b"png", "image.png", content_type="image/png",
+                api_key="key", bridge_url="https://bridge.example.test",
+            )
