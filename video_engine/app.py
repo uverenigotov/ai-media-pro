@@ -271,8 +271,8 @@ class VideoRenderer:
             try:
                 with Image.open(c["logo"]) as source:
                     logo = ImageOps.exif_transpose(source).convert("RGBA")
-                logo.thumbnail((int(w*.38), int(h*.13)), Image.Resampling.LANCZOS)
-                layer.alpha_composite(logo, ((w-logo.width)//2, int(h*.065)))
+                logo.thumbnail((int(w*.38/1.5), int(h*.13/1.5)), Image.Resampling.LANCZOS)
+                layer.alpha_composite(logo, (w-logo.width-margin, h-logo.height-margin))
             except Exception:
                 pass
         else:
