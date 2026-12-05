@@ -9,6 +9,7 @@ import streamlit as st
 
 from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip, get_external_media_source)
 from yandex_disk_bridge import get_file_from_yandex_disk, import_yandex_disk_image, list_yandex_disk_files
+from yandex_disk_upload import upload_file_to_yandex_disk
 
 # ==========================================
 # 1. DATABASE MANAGEMENT (Единая база SQLite)
@@ -1107,6 +1108,75 @@ elif menu == "🗂 Медиатека и Video Engine":
 
     media_assets = list_media_assets(DB_FILE)
     st.markdown(f"**Файлов в медиатеке: {len(media_assets)}**")
+
+    # Отправка выбранного файла из центральной медиатеки на Яндекс Диск.
+    with st.expander("☁️ Загрузить файл из медиатеки на Яндекс Диск", expanded=False):
+        try:
+            upload_api_key = str(st.secrets.get("YANDEX_DISK_BRIDGE_API_KEY", "")).strip()
+            upload_bridge_url = str(st.secrets.get(
+                "YANDEX_DISK_BRIDGE_URL",
+                "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg",
+            )).strip()
+        except Exception:
+            upload_api_key = ""
+            upload_bridge_url = "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg"
+
+        if not upload_api_key:
+            st.warning("Для загрузки добавьте YANDEX_DISK_BRIDGE_API_KEY в Streamlit Secrets. Не публикуйте ключ в коде или GitHub.")
+        elif not media_assets:
+            st.info("Сначала добавьте файл в медиатеку.")
+        else:
+            upload_asset_labels = {
+                f"{item['original_name']} · {item['size_bytes'] / 1024:.1f} КБ · {item['id'][:8]}": item["id"]
+                for item in media_assets
+            }
+            upload_selected_label = st.selectbox(
+                "Выберите файл медиатеки",
+                list(upload_asset_labels),
+                key="media_library_yandex_upload_asset",
+            )
+            upload_asset = get_media_asset(DB_FILE, upload_asset_labels[upload_selected_label])
+            if upload_asset:
+                st.caption(
+                    f"Формат: {upload_asset['mime_type']} · "
+                    f"Размер: {upload_asset['size_bytes'] / 1024:.1f} КБ"
+                )
+                upload_target_path = st.text_input(
+                    "Имя файла на Яндекс Диске (папка «Скрины»)",
+                    value=upload_asset["original_name"],
+                    key="media_library_yandex_upload_path",
+                    help="Можно указать подпапку, например: Кампания/обложка.png. Подпапка должна уже существовать.",
+                )
+                upload_overwrite = st.checkbox(
+                    "Разрешить перезапись файла с таким именем",
+                    value=False,
+                    key="media_library_yandex_upload_overwrite",
+                )
+                st.caption("На Диск отправляется копия. Исходный файл в медиатеке не изменяется и не удаляется.")
+                if st.button(
+                    "⬆️ Загрузить выбранный файл на Яндекс Диск",
+                    type="primary",
+                    key="media_library_yandex_upload_submit",
+                ):
+                    try:
+                        upload_bytes = read_media_asset(APP_DIR, upload_asset)
+                        with st.spinner("Загружаем копию на Яндекс Диск..."):
+                            upload_result = upload_file_to_yandex_disk(
+                                upload_bytes,
+                                upload_target_path,
+                                content_type=upload_asset["mime_type"],
+                                api_key=upload_api_key,
+                                bridge_url=upload_bridge_url,
+                                overwrite=upload_overwrite,
+                            )
+                        st.success(
+                            f"Загружено в «Скрины/{upload_result['path']}» "
+                            f"({upload_result['size'] / 1024:.1f} КБ). "
+                            f"Яндекс Диск ответил HTTP {upload_result['upload_status']}."
+                        )
+                    except Exception as exc:
+                        st.error(f"Не удалось загрузить файл: {exc}")
+
     if not media_assets:
         st.info("Пока нет изображений. Создайте обложку в генераторе или загрузите файл выше.")
     else:
