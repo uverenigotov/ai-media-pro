@@ -70,7 +70,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         "позже будет предусмотрен ручной переход в официальный кабинет."
     )
     st.table([
-        {"Площадка": name, "Состояние": "Не подключено · подготовка доступна"},
+        {"Площадка": name, "Состояние": "Не подключено · подготовка доступна"}
         for name in PLATFORM_LABELS
     ])
 
