@@ -14,6 +14,8 @@ from media_library import (
     read_media_asset,
     build_video_handoff_zip,
     copy_legacy_assets_to_external,
+    import_external_image_bytes,
+    get_external_media_source,
 )
 
 
@@ -83,6 +85,32 @@ class MediaLibraryTests(unittest.TestCase):
             self.assertGreaterEqual(result["copied"], 1)
             self.assertEqual(read_media_asset(self.root, legacy), b"legacy-bytes")
             self.assertTrue(legacy_file.is_file(), "Migration must preserve original files")
+
+    def test_external_import_is_deduplicated_and_keeps_remote_origin(self):
+        payload = b"same-yandex-image-bytes"
+        first = import_external_image_bytes(
+            self.db, self.root, payload,
+            original_name="first.png",
+            mime_type="image/png",
+            provider="Яндекс Диск",
+            remote_path="Проекты/first.png",
+            remote_modified="2026-12-05T10:00:00+03:00",
+            remote_size=len(payload),
+        )
+        second = import_external_image_bytes(
+            self.db, self.root, payload,
+            original_name="copy.png",
+            mime_type="image/png",
+            provider="Яндекс Диск",
+            remote_path="Проекты/copy.png",
+            remote_size=len(payload),
+        )
+        self.assertFalse(first["already_imported"])
+        self.assertTrue(second["already_imported"])
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(len(list_media_assets(self.db)), 1)
+        source = get_external_media_source(self.db, first["id"], "Яндекс Диск")
+        self.assertEqual(source["remote_path"], "Проекты/copy.png")
 
     def test_rejects_unsupported_mime(self):
         with self.assertRaises(ValueError):
