@@ -191,7 +191,7 @@ def link_external_media_asset(
     remote_path = (remote_path or "").strip()
     if not provider or not remote_path or not asset_id:
         raise ValueError("Для внешней связи нужны provider, remote_path и asset_id.")
-    if "\\\\" in remote_path or remote_path.startswith("/") or any(part in {"", ".", ".."} for part in remote_path.split("/")):
+    if chr(92) in remote_path or remote_path.startswith("/") or any(part in {"", ".", ".."} for part in remote_path.split("/")):
         raise ValueError("Недопустимый путь внешнего файла.")
     with closing(sqlite3.connect(str(db_file))) as conn:
         conn.execute(
