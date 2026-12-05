@@ -69,6 +69,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         "Подключения платформ пока не настроены. Для неподтверждённых интеграций "
         "позже будет предусмотрен ручной переход в официальный кабинет."
     )
+    st.table([
+        {"Площадка": name, "Состояние": "Не подключено · подготовка доступна"},
+        for name in PLATFORM_LABELS
+    ])
 
     posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
     post_by_id = {str(p.get("id")): p for p in posts}
@@ -204,6 +208,13 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     timezone_name=timezone_name,
                     status="planned" if schedule_mode == "Запланировать" else "draft",
                     source_post_id=source_post_id,
+                    platform_payloads={
+                        PLATFORM_LABELS[name]: {
+                            "source_media_asset_id": asset_id,
+                            "source_media_sha256": media["sha256"] if media_key else None,
+                        }
+                        for name in selected_platforms
+                    } if asset_id else None,
                 )
                 initialize_queue(db_path)
                 st.success(
