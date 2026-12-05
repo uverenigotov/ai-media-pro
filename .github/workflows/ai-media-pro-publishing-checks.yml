@@ -1,0 +1,22 @@
+name: AI MEDIA PRO publishing integration checks
+
+on:
+  push:
+    branches:
+      - feature/ai-media-pro-integrated-publishing
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  python-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile planner and publishing modules
+        run: python -m compileall -q smm_planner_pro_vmf.py media_library.py publishing
