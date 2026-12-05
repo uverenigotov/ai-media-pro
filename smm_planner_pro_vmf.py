@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 import streamlit as st
 
+from branding import apply_brand_watermark
 from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip, get_external_media_source)
 from yandex_disk_bridge import get_file_from_yandex_disk, import_yandex_disk_image, list_yandex_disk_files
 from yandex_disk_upload import upload_file_to_yandex_disk
@@ -581,6 +582,12 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
     with tab4:
         st.subheader("🎨 Генерация обложек и иллюстраций для постов")
         st.markdown("Создавайте сочные обложки под ваш контент по текстовому описанию.")
+        brand_watermark_images = st.checkbox(
+            "Добавить эмблему «Уверен и Готов» в правый нижний угол",
+            value=False,
+            key="brand_watermark_images"
+        )
+        st.caption("Эмблема добавляется в готовый файл и сохраняется в медиатеку. По умолчанию выключена.")
 
         img_col1, img_col2 = st.columns([1.1, 0.9])
 
@@ -711,6 +718,8 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                     "image/webp": "webp",
                                     "image/gif": "gif",
                                 }[content_type]
+                                if st.session_state.get("brand_watermark_images", False):
+                                    image_bytes = apply_brand_watermark(image_bytes)
                                 image_filename = f"pollinations_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.{extension}"
                                 saved_asset = save_asset_bytes(
                                     DB_FILE, APP_DIR, image_bytes,
@@ -752,6 +761,8 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     else:
                         try:
                             uploaded_bytes = returned_image.getvalue()
+                            if st.session_state.get("brand_watermark_images", False):
+                                uploaded_bytes = apply_brand_watermark(uploaded_bytes)
                             saved = save_asset_bytes(
                                 DB_FILE,
                                 APP_DIR,
