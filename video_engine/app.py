@@ -215,15 +215,13 @@ class VideoRenderer:
             idx = min(n - 1, int(t / seg))
             local = (t - idx * seg) / seg
             try:
-                a = cover_image(images[idx], (w, h), 1.0 + .07 * local,
-                                math.sin(t * .35 + idx), math.cos(t * .27 + idx),
+                a = cover_image(images[idx], (w, h), 1.0, 0.0, 0.0,
                                 frame_time=local * seg)
                 base = a
                 if trans > 0 and idx < n - 1 and local > 1 - trans / seg:
                     alpha = min(1, max(0, (local - (1 - trans / seg)) / (trans / seg)))
                     transition_elapsed = max(0.0, (local - (1 - trans / seg)) * seg)
-                    b = cover_image(images[idx + 1], (w, h), 1.0 + .07 * alpha,
-                                    math.sin(t * .35 + idx + 1), math.cos(t * .27 + idx + 1),
+                    b = cover_image(images[idx + 1], (w, h), 1.0, 0.0, 0.0,
                                     frame_time=transition_elapsed)
                     base = Image.blend(a, b, alpha)
                 base = Image.blend(base, Image.new("RGB", (w, h), (0, 0, 0)), .34)
@@ -263,8 +261,13 @@ class VideoRenderer:
             try:
                 with Image.open(c["logo"]) as source:
                     logo = ImageOps.exif_transpose(source).convert("RGBA")
-                logo.thumbnail((int(w*.38), int(h*.13)), Image.Resampling.LANCZOS)
-                layer.alpha_composite(logo, ((w-logo.width)//2, int(h*.065)))
+                logo.thumbnail((int(w*.38/1.5), int(h*.13/1.5)), Image.Resampling.LANCZOS)
+                logo_margin = max(18, int(w*.045))
+                layer.alpha_composite(
+                    logo,
+                    (max(0, w-logo.width-logo_margin),
+                     max(0, h-logo.height-logo_margin))
+                )
             except Exception:
                 pass
         else:
