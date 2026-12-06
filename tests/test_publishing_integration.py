@@ -106,6 +106,11 @@ class PublishingIntegrationTests(unittest.TestCase):
             normalize_schedule(datetime(2026, 10, 25, 2, 30), "Europe/Berlin")
         with self.assertRaisesRegex(ValueError, "Неизвестный часовой пояс"):
             normalize_schedule(datetime(2026, 1, 1, 12, 0), "Not/A_Real_Zone")
+        aware = normalize_schedule(
+            datetime.fromisoformat("2026-01-01T15:00:00+03:00"),
+            "Europe/Berlin",
+        )
+        self.assertEqual(aware, "2026-01-01T12:00:00+00:00")
 
     def test_private_media_signature_hash_and_safe_path(self):
         saved = save_upload(BytesIO(PNG_BYTES), "cover.png", self.media_dir)
