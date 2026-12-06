@@ -43,6 +43,16 @@ DELIVERY_LABELS = {
     "cancelled": "Отменено",
 }
 JOB_LABELS = {"draft": "Черновик", "planned": "Запланировано", "cancelled": "Отменено"}
+MEDIA_EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+
+
+def _asset_upload_name(asset: dict[str, Any]) -> str:
+    """Use the verified MIME type, not a possibly misleading source extension."""
+    original = Path(_clean_text(asset.get("original_name")) or "media")
+    extension = MEDIA_EXTENSIONS.get(_clean_text(asset.get("mime_type")).lower())
+    if not extension:
+        raise ValueError("Этот тип изображения не поддерживается публикациями.")
+    return f"{original.stem or 'media'}{extension}"
 
 
 def _clean_text(value: Any) -> str:
@@ -215,7 +225,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         raise ValueError("Выбранный файл больше не найден в медиатеке.")
                     data = read_media_asset(root, asset)
                     upload = BytesIO(data)
-                    media = save_upload(upload, asset["original_name"], media_dir)
+                    media = save_upload(upload, _asset_upload_name(asset), media_dir)
                     media_key = register_media(db_path, media)
                     if media_key != media["media_key"]:
                         Path(str(media["path"])).unlink(missing_ok=True)
