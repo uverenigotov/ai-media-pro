@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import json
+import math
+import sys
+import tempfile
+import types
+import unittest
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+
+# The UI module only needs Streamlit at render time. A lightweight stub keeps
+# these integration tests independent of Streamlit and avoids installing extras.
+sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
+
+from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
+from publishing.integrated_ui import _clean_text, _post_label
+from publishing.media_store import resolve_media_path, save_upload
+from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
+from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"test-image-payload"
+
+
+class PublishingIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.db = self.root / "publishing.sqlite3"
+        self.media_dir = self.root / "publishing_media"
+        initialize(self.db)
+        initialize_queue(self.db)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_create_one_job_per_platform_and_keep_source_snapshot(self):
+        job_ids = create_jobs(
+            self.db,
+            platforms=["telegram", "vk"],
+            title="Заголовок на момент подготовки",
+            caption="Текст и хэштеги",
+            source_post_id="42",
+            platform_payloads={
+                "telegram": {"source_media_asset_id": "asset-1", "source_media_sha256": "abc"},
+            },
+        )
+        self.assertEqual(len(job_ids), 2)
+        jobs = {job["platform"]: job for job in list_jobs(self.db)}
+        self.assertEqual(set(jobs), {"telegram", "vk"})
+        self.assertEqual(jobs["telegram"]["source_post_id"], "42")
+        self.assertEqual(jobs["telegram"]["title"], "Заголовок на момент подготовки")
+        self.assertEqual(
+            json.loads(jobs["telegram"]["platform_payload"])["source_media_asset_id"],
+            "asset-1",
+        )
+        self.assertEqual(len(get_events(self.db, job_ids[0])), 1)
+
+    def test_planned_jobs_enter_queue_once_and_expired_lease_is_reclaimed(self):
+        create_jobs(
+            self.db,
+            platforms=["telegram"],
+            title="Тест расписания",
+            status="planned",
+            scheduled_at_utc="2026-01-01T10:00:00+00:00",
+        )
+        initialize_queue(self.db)
+        initialize_queue(self.db)
+        first_now = datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc)
+        first_claim = claim_due_jobs(
+            self.db, "worker-a", now=first_now, lease_seconds=10
+        )
+        self.assertEqual(len(first_claim), 1)
+        self.assertEqual(first_claim[0]["attempts"], 1)
+
+        second_claim = claim_due_jobs(
+            self.db,
+            "worker-b",
+            now=first_now + timedelta(seconds=11),
+            lease_seconds=10,
+        )
+        self.assertEqual(len(second_claim), 1)
+        self.assertEqual(second_claim[0]["attempts"], 2)
+        self.assertEqual(second_claim[0]["worker_id"], "worker-b")
+
+        next_status = mark_failed(
+            self.db,
+            second_claim[0]["job_id"],
+            worker_id="worker-b",
+            error_code="TEMPORARY",
+            safe_error_message="Тестовая временная ошибка",
+            retryable=True,
+            max_attempts=3,
+            now=first_now + timedelta(seconds=12),
+        )
+        self.assertEqual(next_status, "pending")
+        self.assertEqual(get_delivery(self.db, second_claim[0]["job_id"])["status"], "pending")
+
+    def test_schedule_timezone_conversion_and_dst_validation(self):
+        normal = normalize_schedule(datetime(2026, 3, 29, 1, 30), "Europe/Berlin")
+        self.assertEqual(normal, "2026-03-29T00:30:00+00:00")
+        with self.assertRaisesRegex(ValueError, "не существует"):
+            normalize_schedule(datetime(2026, 3, 29, 2, 30), "Europe/Berlin")
+        with self.assertRaisesRegex(ValueError, "неоднозначно"):
+            normalize_schedule(datetime(2026, 10, 25, 2, 30), "Europe/Berlin")
+        with self.assertRaisesRegex(ValueError, "Неизвестный часовой пояс"):
+            normalize_schedule(datetime(2026, 1, 1, 12, 0), "Not/A_Real_Zone")
+
+    def test_private_media_signature_hash_and_safe_path(self):
+        saved = save_upload(BytesIO(PNG_BYTES), "cover.png", self.media_dir)
+        media_key = register_media(self.db, saved)
+        self.assertTrue(media_key)
+        path = resolve_media_path(self.media_dir, saved["stored_name"])
+        self.assertEqual(path.read_bytes(), PNG_BYTES)
+        self.assertEqual(saved["sha256"], __import__("hashlib").sha256(PNG_BYTES).hexdigest())
+        with self.assertRaises(ValueError):
+            resolve_media_path(self.media_dir, "../outside.png")
+        with self.assertRaises(ValueError):
+            save_upload(BytesIO(b"not-a-png"), "bad.png", self.media_dir)
+
+    def test_existing_media_library_api_is_compatible_and_original_is_preserved(self):
+        main_db = self.root / "main.sqlite3"
+        app_dir = self.root / "app"
+        app_dir.mkdir()
+        ensure_media_schema(main_db, app_dir)
+        asset = save_asset_bytes(
+            main_db,
+            app_dir,
+            PNG_BYTES,
+            original_name="original.png",
+            mime_type="image/png",
+        )
+        self.assertEqual(len(list_media_assets(main_db)), 1)
+        loaded = get_media_asset(main_db, asset["id"])
+        self.assertIsNotNone(loaded)
+        self.assertEqual(read_media_asset(app_dir, loaded), PNG_BYTES)
+        self.assertTrue((app_dir / asset["relative_path"]).is_file())
+
+    def test_nan_values_are_not_rendered_as_literal_nan(self):
+        self.assertEqual(_clean_text(float("nan")), "")
+        self.assertEqual(_clean_text(None), "")
+        self.assertEqual(_clean_text("  Заголовок  "), "Заголовок")
+        self.assertEqual(
+            _post_label({"id": 7, "title": float("nan"), "pub_date": None}),
+            "#7 · Без заголовка · без даты",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
