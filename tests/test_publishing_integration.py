@@ -145,6 +145,8 @@ class PublishingIntegrationTests(unittest.TestCase):
     def test_nan_values_are_not_rendered_as_literal_nan(self):
         self.assertEqual(_clean_text(float("nan")), "")
         self.assertEqual(_clean_text(None), "")
+        self.assertEqual(_clean_text("NaT"), "")
+        self.assertEqual(_clean_text("<NA>"), "")
         self.assertEqual(_clean_text("  Заголовок  "), "Заголовок")
         self.assertEqual(
             _post_label({"id": 7, "title": float("nan"), "pub_date": None}),
