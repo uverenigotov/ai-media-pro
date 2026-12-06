@@ -12,6 +12,10 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.db_path = self.root / "publishing.sqlite3"
         self.media_dir = self.root / "publishing_media"
+        self.previous_env = {
+            key: os.environ.get(key)
+            for key in ("PUBLISHING_DB_PATH", "PUBLISHING_MEDIA_DIR", "PUBLISHING_TIMEZONE")
+        }
         os.environ["PUBLISHING_DB_PATH"] = str(self.db_path)
         os.environ["PUBLISHING_MEDIA_DIR"] = str(self.media_dir)
         os.environ["PUBLISHING_TIMEZONE"] = "Europe/Moscow"
@@ -22,16 +26,21 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.app_script.write_text(
             "from pathlib import Path\n"
             "import pandas as pd\n"
+            "from media_library import ensure_media_schema\n"
             "from publishing.integrated_ui import render_publications_ui\n"
             f"root = Path({str(self.root)!r})\n"
-            "render_publications_ui(root, root / 'main.sqlite3', pd.DataFrame())\n",
+            "main_db = root / 'main.sqlite3'\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
             encoding="utf-8",
         )
 
     def tearDown(self):
-        os.environ.pop("PUBLISHING_DB_PATH", None)
-        os.environ.pop("PUBLISHING_MEDIA_DIR", None)
-        os.environ.pop("PUBLISHING_TIMEZONE", None)
+        for key, value in self.previous_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self.temp.cleanup()
 
     def test_ui_renders_safe_mode_and_schedule_controls(self):
