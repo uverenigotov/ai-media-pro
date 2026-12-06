@@ -78,6 +78,29 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertEqual(jobs[0]["status"], "draft")
         self.assertEqual(jobs[0]["title"], "UI smoke draft")
 
+    def test_isolated_preview_entrypoint_runs(self):
+        from streamlit.testing.v1 import AppTest
+
+        preview_data = self.root / "isolated_preview_data"
+        keys = ("PUBLISHING_PREVIEW_DATA_DIR", "PUBLISHING_DB_PATH", "PUBLISHING_MEDIA_DIR")
+        previous = {key: os.environ.get(key) for key in keys}
+        try:
+            os.environ["PUBLISHING_PREVIEW_DATA_DIR"] = str(preview_data)
+            os.environ.pop("PUBLISHING_DB_PATH", None)
+            os.environ.pop("PUBLISHING_MEDIA_DIR", None)
+            entrypoint = Path(__file__).resolve().parents[1] / "publishing_preview.py"
+            app = AppTest.from_file(str(entrypoint), default_timeout=20).run()
+            self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+            self.assertTrue(any("ТЕСТОВОЕ ПРИЛОЖЕНИЕ" in item.value for item in app.warning))
+            self.assertTrue((preview_data / "smm_planner_preview.sqlite3").is_file())
+            self.assertTrue((preview_data / "publishing.sqlite3").is_file())
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
     def test_ui_renders_safe_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
 
