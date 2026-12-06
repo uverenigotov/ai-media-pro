@@ -5,7 +5,7 @@ This module only prepares drafts/scheduled jobs. It never sends content to platf
 from __future__ import annotations
 
 import os
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -200,6 +200,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error("Выберите хотя бы одну площадку.")
         elif schedule_mode == "Запланировать" and not planned_at:
             st.error("Проверьте часовой пояс, дату и время.")
+        elif (
+            schedule_mode == "Запланировать"
+            and datetime.fromisoformat(planned_at) <= datetime.now(timezone.utc)
+        ):
+            st.error("Дата и время публикации должны быть в будущем.")
         else:
             media_key = None
             try:
