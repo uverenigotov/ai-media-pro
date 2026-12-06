@@ -57,9 +57,6 @@ class PublishingUiSmokeTests(unittest.TestCase):
             "from media_library import ensure_media_schema\n"
             "from publishing.integrated_ui import render_publications_ui\n"
             f"root = Path({str(self.root)!r})\n"
-            "st.session_state['pub_title_manual'] = 'UI smoke draft'\n"
-            "st.session_state['pub_caption_manual'] = 'Test caption'\n"
-            "st.session_state['pub_platforms_manual'] = ['Telegram']\n"
             "main_db = root / 'main.sqlite3'\n"
             "ensure_media_schema(main_db, root)\n"
             "render_publications_ui(root, main_db, pd.DataFrame())\n",
@@ -67,6 +64,9 @@ class PublishingUiSmokeTests(unittest.TestCase):
         )
         app = AppTest.from_file(str(draft_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        app.text_input(key="pub_title_manual").set_value("UI smoke draft")
+        app.text_area(key="pub_caption_manual").set_value("Test caption")
+        app.multiselect(key="pub_platforms_manual").set_value(["Telegram"])
         submit = next(item for item in app.button if item.label == "💾 Сохранить подготовку")
         submit.click().run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
