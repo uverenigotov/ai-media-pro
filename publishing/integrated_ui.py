@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import streamlit as st
 
@@ -63,6 +64,18 @@ def _clean_text(value: Any) -> str:
     if text.lower() in {"nan", "nat", "<na>"}:
         return ""
     return text
+
+
+def _today_in_timezone(timezone_name: str, now: datetime | None = None) -> date:
+    """Return today's date in the selected IANA timezone, not the server timezone."""
+    try:
+        zone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Неизвестный часовой пояс: {timezone_name}") from exc
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        raise ValueError("Для расчёта даты требуется время с указанием часового пояса.")
+    return current.astimezone(zone).date()
 
 
 def _post_label(post: dict[str, Any]) -> str:
@@ -176,12 +189,17 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         )
         planned_at = None
         if schedule_mode == "Запланировать":
+            try:
+                local_today = _today_in_timezone(timezone_name)
+            except ValueError as exc:
+                st.error(str(exc))
+                local_today = datetime.now(timezone.utc).date()
             col_date, col_time = st.columns(2)
             with col_date:
                 planned_date = st.date_input(
                     "Дата публикации",
-                    value=date.today() + timedelta(days=1),
-                    min_value=date.today(),
+                    value=local_today + timedelta(days=1),
+                    min_value=local_today,
                     key=f"pub_date_{post_key}",
                 )
             with col_time:
