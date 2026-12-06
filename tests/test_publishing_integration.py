@@ -10,9 +10,13 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 
-# The UI module only needs Streamlit at render time. A lightweight stub keeps
-# these integration tests independent of Streamlit and avoids installing extras.
-sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
+# Use real Streamlit when installed so the AppTest smoke suite can run in
+# the same unittest discovery pass. Keep a lightweight fallback for minimal
+# environments that only run the storage/queue integration tests.
+try:
+    import streamlit  # noqa: F401
+except ImportError:
+    sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
 
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
 from publishing.integrated_ui import _asset_upload_name, _clean_text, _post_label, _today_in_timezone
