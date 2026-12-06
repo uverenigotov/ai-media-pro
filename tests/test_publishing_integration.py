@@ -15,7 +15,7 @@ from pathlib import Path
 sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
 
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
-from publishing.integrated_ui import _clean_text, _post_label
+from publishing.integrated_ui import _asset_upload_name, _clean_text, _post_label
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
 from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
@@ -141,6 +141,16 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(loaded)
         self.assertEqual(read_media_asset(app_dir, loaded), PNG_BYTES)
         self.assertTrue((app_dir / asset["relative_path"]).is_file())
+
+    def test_asset_upload_extension_comes_from_verified_mime_type(self):
+        self.assertEqual(
+            _asset_upload_name({"original_name": "cover.jpeg", "mime_type": "image/png"}),
+            "cover.png",
+        )
+        self.assertEqual(
+            _asset_upload_name({"original_name": "cover", "mime_type": "image/jpeg"}),
+            "cover.jpg",
+        )
 
     def test_nan_values_are_not_rendered_as_literal_nan(self):
         self.assertEqual(_clean_text(float("nan")), "")
