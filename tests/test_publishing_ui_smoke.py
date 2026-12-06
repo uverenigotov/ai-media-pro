@@ -51,18 +51,18 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         draft_script = self.root / "draft_app.py"
         draft_script.write_text(
-            "from pathlib import Path\\n"
-            "import pandas as pd\\n"
-            "import streamlit as st\\n"
-            "from media_library import ensure_media_schema\\n"
-            "from publishing.integrated_ui import render_publications_ui\\n"
-            f"root = Path({str(self.root)!r})\\n"
-            "st.session_state['pub_title_manual'] = 'UI smoke draft'\\n"
-            "st.session_state['pub_caption_manual'] = 'Test caption'\\n"
-            "st.session_state['pub_platforms_manual'] = ['Telegram']\\n"
-            "main_db = root / 'main.sqlite3'\\n"
-            "ensure_media_schema(main_db, root)\\n"
-            "render_publications_ui(root, main_db, pd.DataFrame())\\n",
+            "from pathlib import Path\n"
+            "import pandas as pd\n"
+            "import streamlit as st\n"
+            "from media_library import ensure_media_schema\n"
+            "from publishing.integrated_ui import render_publications_ui\n"
+            f"root = Path({str(self.root)!r})\n"
+            "st.session_state['pub_title_manual'] = 'UI smoke draft'\n"
+            "st.session_state['pub_caption_manual'] = 'Test caption'\n"
+            "st.session_state['pub_platforms_manual'] = ['Telegram']\n"
+            "main_db = root / 'main.sqlite3'\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
             encoding="utf-8",
         )
         app = AppTest.from_file(str(draft_script), default_timeout=20).run()
