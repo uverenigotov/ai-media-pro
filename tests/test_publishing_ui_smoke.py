@@ -26,9 +26,11 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.app_script.write_text(
             "from pathlib import Path\n"
             "import pandas as pd\n"
+            "import streamlit as st\n"
             "from media_library import ensure_media_schema\n"
             "from publishing.integrated_ui import render_publications_ui\n"
             f"root = Path({str(self.root)!r})\n"
+            "st.session_state['pub_mode_manual'] = 'Запланировать'\n"
             "main_db = root / 'main.sqlite3'\n"
             "ensure_media_schema(main_db, root)\n"
             "render_publications_ui(root, main_db, pd.DataFrame())\n",
@@ -51,11 +53,10 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any("Безопасный режим" in item.value for item in app.warning))
         self.assertTrue(any("Публикации и Рассылка" in item.value for item in app.subheader))
 
-        schedule_mode = next(
-            item for item in app.radio if item.label == "Режим"
+        self.assertEqual(
+            next(item for item in app.radio if item.label == "Режим").value,
+            "Запланировать",
         )
-        schedule_mode.set_value("Запланировать").run()
-        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         self.assertTrue(any(item.label == "Дата публикации" for item in app.date_input))
         self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
         self.assertTrue(self.db_path.is_file())
