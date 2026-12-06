@@ -15,7 +15,7 @@ from pathlib import Path
 sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
 
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
-from publishing.integrated_ui import _asset_upload_name, _clean_text, _post_label
+from publishing.integrated_ui import _asset_upload_name, _clean_text, _post_label, _today_in_timezone
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
 from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
@@ -141,6 +141,15 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(loaded)
         self.assertEqual(read_media_asset(app_dir, loaded), PNG_BYTES)
         self.assertTrue((app_dir / asset["relative_path"]).is_file())
+
+    def test_today_default_uses_selected_timezone_not_server_timezone(self):
+        utc_now = datetime.fromisoformat("2026-12-06T23:30:00+00:00")
+        self.assertEqual(_today_in_timezone("Europe/Moscow", utc_now).isoformat(), "2026-12-07")
+        self.assertEqual(_today_in_timezone("America/Los_Angeles", utc_now).isoformat(), "2026-12-06")
+        with self.assertRaisesRegex(ValueError, "Неизвестный часовой пояс"):
+            _today_in_timezone("Not/A_Real_Zone", utc_now)
+        with self.assertRaisesRegex(ValueError, "указанием часового пояса"):
+            _today_in_timezone("Europe/Moscow", datetime(2026, 12, 6, 23, 30))
 
     def test_asset_upload_extension_comes_from_verified_mime_type(self):
         self.assertEqual(
