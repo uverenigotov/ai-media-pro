@@ -45,6 +45,39 @@ class PublishingUiSmokeTests(unittest.TestCase):
                 os.environ[key] = value
         self.temp.cleanup()
 
+    def test_ui_saves_a_draft_without_sending(self):
+        from streamlit.testing.v1 import AppTest
+        from publishing.store import list_jobs
+
+        draft_script = self.root / "draft_app.py"
+        draft_script.write_text(
+            "from pathlib import Path\\n"
+            "import pandas as pd\\n"
+            "import streamlit as st\\n"
+            "from media_library import ensure_media_schema\\n"
+            "from publishing.integrated_ui import render_publications_ui\\n"
+            f"root = Path({str(self.root)!r})\\n"
+            "st.session_state['pub_title_manual'] = 'UI smoke draft'\\n"
+            "st.session_state['pub_caption_manual'] = 'Test caption'\\n"
+            "st.session_state['pub_platforms_manual'] = ['Telegram']\\n"
+            "main_db = root / 'main.sqlite3'\\n"
+            "ensure_media_schema(main_db, root)\\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\\n",
+            encoding="utf-8",
+        )
+        app = AppTest.from_file(str(draft_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        submit = next(item for item in app.button if item.label == "💾 Сохранить подготовку")
+        submit.click().run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertTrue(any("Создано отдельных заданий: 1" in item.value for item in app.success))
+
+        jobs = list_jobs(self.db_path)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["platform"], "telegram")
+        self.assertEqual(jobs[0]["status"], "draft")
+        self.assertEqual(jobs[0]["title"], "UI smoke draft")
+
     def test_ui_renders_safe_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
 
