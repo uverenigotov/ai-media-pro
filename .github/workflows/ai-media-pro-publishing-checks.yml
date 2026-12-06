@@ -19,4 +19,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile planner and publishing modules
-        run: python -m compileall -q smm_planner_pro_vmf.py media_library.py publishing
+        run: python -m compileall -q smm_planner_pro_vmf.py media_library.py publishing tests
+      - name: Run publishing integration regression tests
+        run: python -m unittest discover -s tests -v
