@@ -28,7 +28,19 @@ def normalize_schedule(local_value: datetime, timezone_name: str) -> str:
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Неизвестный часовой пояс: {timezone_name}") from exc
     if local_value.tzinfo is None:
-        local_value = local_value.replace(tzinfo=zone)
+        # Validate wall-clock times around DST transitions instead of silently
+        # accepting a nonexistent or ambiguous local time.
+        first = local_value.replace(tzinfo=zone, fold=0)
+        second = local_value.replace(tzinfo=zone, fold=1)
+        roundtrip_first = first.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None)
+        roundtrip_second = second.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None)
+        valid_first = roundtrip_first == local_value
+        valid_second = roundtrip_second == local_value
+        if not valid_first and not valid_second:
+            raise ValueError("Это локальное время не существует из-за перехода на летнее/зимнее время.")
+        if valid_first and valid_second and first.utcoffset() != second.utcoffset():
+            raise ValueError("Это локальное время неоднозначно из-за перехода на зимнее время. Выберите другое время.")
+        local_value = first if valid_first else second
     return local_value.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
