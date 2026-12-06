@@ -45,9 +45,21 @@ DELIVERY_LABELS = {
 JOB_LABELS = {"draft": "Черновик", "planned": "Запланировано", "cancelled": "Отменено"}
 
 
+def _clean_text(value: Any) -> str:
+    """Convert nullable dataframe values to clean display text."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if text.lower() in {"nan", "nat", "<na>"}:
+        return ""
+    return text
+
+
 def _post_label(post: dict[str, Any]) -> str:
-    title = str(post.get("title") or "Без заголовка").strip()
-    return f"#{post.get('id')} · {title} · {post.get('pub_date') or 'без даты'}"
+    post_id = _clean_text(post.get("id")) or "?"
+    title = _clean_text(post.get("title")) or "Без заголовка"
+    pub_date = _clean_text(post.get("pub_date")) or "без даты"
+    return f"#{post_id} · {title} · {pub_date}"
 
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
@@ -98,9 +110,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     source_post = post_by_id.get(source_post_id, {}) if source_post_id else {}
 
     post_key = source_post_id or "manual"
-    title_default = str(source_post.get("title") or "")
-    content_default = str(source_post.get("content") or "")
-    hashtags_default = str(source_post.get("hashtags") or "")
+    title_default = _clean_text(source_post.get("title"))
+    content_default = _clean_text(source_post.get("content"))
+    hashtags_default = _clean_text(source_post.get("hashtags"))
     caption_default = "\n\n".join(x for x in (content_default, hashtags_default) if x.strip())
 
     with st.form("integrated_publishing_prepare"):
@@ -119,7 +131,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         selected_platforms = st.multiselect(
             "Площадки — для каждой будет создано отдельное задание",
             list(PLATFORM_LABELS),
-            default=[str(source_post.get("channel"))] if str(source_post.get("channel")) in PLATFORM_LABELS else [],
+            default=[_clean_text(source_post.get("channel"))]
+            if _clean_text(source_post.get("channel")) in PLATFORM_LABELS else [],
             key=f"pub_platforms_{post_key}",
         )
 
