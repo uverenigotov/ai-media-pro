@@ -104,6 +104,28 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), image_bytes)
             self.assertEqual(result["message_id"], 654)
 
+    def test_webp_is_sent_as_document_not_photo(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "cover.webp"
+            path.write_bytes(b"RIFF" + b"0000" + b"WEBP" + b"image-data")
+            captured = {}
+
+            def fake_open(request, timeout):
+                captured["url"] = request.full_url
+                return FakeResponse({
+                    "ok": True,
+                    "result": {"message_id": 655, "chat": {"id": -100123}},
+                })
+
+            publish_job(
+                {"title": "Пост"},
+                path,
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
+            self.assertTrue(captured["url"].endswith("/sendDocument"))
+
     def test_read_only_connection_check_verifies_channel_post_permission(self):
         payloads = iter([
             {"ok": True, "result": {"id": 55, "username": "publishing_bot"}},
