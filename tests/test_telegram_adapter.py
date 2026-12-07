@@ -104,6 +104,32 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), image_bytes)
             self.assertEqual(result["message_id"], 654)
 
+    def test_mp4_is_sent_as_video(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "short-video.mp4"
+            video_bytes = b"\\x00\\x00\\x00\\x18ftypisom" + b"video-payload"
+            path.write_bytes(video_bytes)
+            captured = {}
+
+            def fake_open(request, timeout):
+                captured["url"] = request.full_url
+                captured["body"] = request.data
+                return FakeResponse({
+                    "ok": True,
+                    "result": {"message_id": 656, "chat": {"id": -100123}},
+                })
+
+            result = publish_job(
+                {"title": "Видео AI MEDIA PRO"},
+                path,
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
+            self.assertTrue(captured["url"].endswith("/sendVideo"))
+            self.assertIn(video_bytes, captured["body"])
+            self.assertEqual(result["message_id"], 656)
+
     def test_webp_is_sent_as_document_not_photo(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "cover.webp"
