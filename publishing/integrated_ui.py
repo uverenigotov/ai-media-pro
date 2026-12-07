@@ -16,6 +16,7 @@ import streamlit as st
 from media_library import get_media_asset, list_media_assets, read_media_asset
 from publishing.media_store import save_upload
 from publishing.queue import get_delivery, initialize_queue
+from publishing.telegram import is_telegram_configured
 from publishing.store import (
     create_jobs,
     get_events,
@@ -109,8 +110,17 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         "Подключения платформ пока не настроены. Для неподтверждённых интеграций "
         "позже будет предусмотрен ручной переход в официальный кабинет."
     )
+    telegram_state = (
+        "Секреты заданы · API ещё не проверен"
+        if is_telegram_configured()
+        else "Не подключено · нужны отдельные реквизиты Publishing"
+    )
     st.table([
-        {"Площадка": name, "Состояние": "Не подключено · подготовка доступна"}
+        {
+            "Площадка": name,
+            "Состояние": telegram_state if name == "Telegram"
+            else "Не подключено · подготовка доступна",
+        }
         for name in PLATFORM_LABELS
     ])
 
