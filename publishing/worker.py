@@ -1,0 +1,94 @@
+"""Explicit Telegram delivery worker for the Publishing queue.
+
+Run this only from a separately configured persistent worker/scheduler.
+It is never started by importing the Streamlit application.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from publishing.media_store import resolve_media_path
+from publishing.queue import claim_due_jobs, mark_failed, mark_published
+from publishing.store import list_media
+from publishing.telegram import TelegramAdapterError, is_telegram_configured, publish_job
+
+
+def run_telegram_worker(
+    db_path: str | Path,
+    media_dir: str | Path,
+    *,
+    worker_id: str | None = None,
+    now: datetime | str | None = None,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Deliver due Telegram jobs only; other platforms remain untouched.
+
+    Automatic retries are intentionally disabled because Telegram send methods
+    do not provide a general idempotency key and retrying an uncertain response
+    could create duplicate posts.
+    """
+    if not is_telegram_configured():
+        raise TelegramAdapterError(
+            "Telegram Publishing не настроен: задайте отдельные секреты Publishing."
+        )
+
+    owner = worker_id or f"telegram-{uuid4().hex[:12]}"
+    claimed = claim_due_jobs(
+        db_path,
+        owner,
+        now=now,
+        limit=limit,
+        platforms=("telegram",),
+    )
+    media_by_key = {item["media_key"]: item for item in list_media(db_path)}
+    results: list[dict[str, Any]] = []
+
+    for job in claimed:
+        try:
+            media_path = None
+            media_key = job.get("media_key")
+            if media_key:
+                media = media_by_key.get(media_key)
+                if not media:
+                    raise TelegramAdapterError(
+                        "Файл публикации не зарегистрирован в приватном хранилище."
+                    )
+                media_path = resolve_media_path(media_dir, media["stored_name"])
+
+            remote = publish_job(job, media_path)
+            mark_published(
+                db_path,
+                job["job_id"],
+                worker_id=owner,
+                remote_post_id=str(remote.get("message_id") or ""),
+                now=now,
+            )
+            results.append({
+                "job_id": job["job_id"],
+                "status": "published",
+                "remote_post_id": remote.get("message_id"),
+            })
+        except (TelegramAdapterError, OSError, ValueError) as exc:
+            safe_message = (
+                str(exc) if isinstance(exc, TelegramAdapterError)
+                else "Не удалось прочитать файл публикации из приватного хранилища."
+            )
+            mark_failed(
+                db_path,
+                job["job_id"],
+                worker_id=owner,
+                error_code="TELEGRAM_DELIVERY_ERROR",
+                safe_error_message=safe_message,
+                retryable=False,
+                now=now,
+            )
+            results.append({
+                "job_id": job["job_id"],
+                "status": "failed",
+                "error": safe_message,
+            })
+
+    return results
