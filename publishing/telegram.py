@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -62,6 +63,76 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str,
         f"--{boundary}--\r\n".encode(),
     ])
     return b"".join(chunks), boundary
+
+
+def _api_get(method: str, token: str, params: dict[str, Any],
+             opener: Callable[..., Any] | None = None) -> dict[str, Any]:
+    query = urlencode(params)
+    request = Request(
+        f"https://api.telegram.org/bot{token}/{method}?{query}",
+        method="GET",
+    )
+    try:
+        with (opener or urlopen)(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, TimeoutError, ValueError) as exc:
+        raise TelegramAdapterError(
+            "Не удалось проверить Telegram API. Проверьте соединение и настройки."
+        ) from exc
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        error_code = payload.get("error_code") if isinstance(payload, dict) else None
+        if error_code == 401:
+            message = "Telegram отклонил токен Publishing-бота."
+        elif error_code == 403:
+            message = "Бот не имеет доступа к выбранному каналу или чату."
+        else:
+            message = "Telegram не подтвердил проверку подключения. Проверьте chat ID и права бота."
+        raise TelegramAdapterError(message)
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise TelegramAdapterError("Telegram вернул некорректный ответ при проверке подключения.")
+    return result
+
+
+def verify_telegram_connection(
+    *,
+    token: str | None = None,
+    chat_id: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Read-only check of bot identity, destination and posting permissions."""
+    bot_token = (token or _secret_value("PUBLISHING_TELEGRAM_BOT_TOKEN")).strip()
+    destination = (chat_id or _secret_value("PUBLISHING_TELEGRAM_CHAT_ID")).strip()
+    if not bot_token or not destination:
+        raise TelegramAdapterError(
+            "Telegram Publishing не настроен: нужны отдельные реквизиты Publishing."
+        )
+
+    bot = _api_get("getMe", bot_token, {}, opener)
+    chat = _api_get("getChat", bot_token, {"chat_id": destination}, opener)
+    member = _api_get(
+        "getChatMember",
+        bot_token,
+        {"chat_id": destination, "user_id": bot.get("id")},
+        opener,
+    )
+    status = member.get("status")
+    if chat.get("type") == "channel":
+        allowed = status == "administrator" and member.get("can_post_messages") is True
+    else:
+        allowed = status in {"administrator", "creator"} or (
+            status == "member" and member.get("can_send_messages") is True
+        )
+    if not allowed:
+        raise TelegramAdapterError(
+            "Бот найден, но не имеет подтверждённого права публикации в выбранном канале/чате."
+        )
+    return {
+        "bot_username": bot.get("username") or "",
+        "chat_title": chat.get("title") or chat.get("username") or destination,
+        "chat_type": chat.get("type") or "",
+        "can_publish": True,
+    }
 
 
 def publish_job(
