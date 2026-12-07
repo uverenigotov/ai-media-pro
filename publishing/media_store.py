@@ -18,6 +18,7 @@ ALLOWED = {
     ".jpeg": ("image/jpeg",),
     ".png": ("image/png",),
     ".webp": ("image/webp",),
+    ".gif": ("image/gif",),
 }
 DEFAULT_MAX_BYTES = 500 * 1024 * 1024
 
@@ -31,6 +32,8 @@ def _sniff(data: bytes, extension: str) -> str:
         return "image/png"
     if extension == ".webp" and len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
+    if extension == ".gif" and data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
     raise ValueError("Формат файла не прошёл проверку сигнатуры.")
 
 
@@ -38,7 +41,7 @@ def save_upload(upload: BinaryIO, original_name: str, root: str | Path,
                 max_bytes: int | None = None) -> dict[str, object]:
     extension = Path(original_name).suffix.lower()
     if extension not in ALLOWED:
-        raise ValueError("Разрешены MP4, MOV, JPG, PNG и WEBP.")
+        raise ValueError("Разрешены MP4, MOV, JPG, PNG, WEBP и GIF.")
     limit = max_bytes if max_bytes is not None else int(os.getenv("PUBLISHING_MAX_UPLOAD_BYTES", DEFAULT_MAX_BYTES))
     if limit < 1:
         raise ValueError("Лимит загрузки должен быть положительным.")
