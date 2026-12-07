@@ -20,11 +20,23 @@ class TelegramAdapterError(RuntimeError):
     """Safe, user-displayable Telegram delivery error."""
 
 
+def _secret_value(name: str) -> str:
+    """Read a dedicated secret from the process environment or Streamlit Secrets."""
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    try:
+        import streamlit as st
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
+
+
 def is_telegram_configured() -> bool:
     """Return whether dedicated Publishing credentials are present."""
     return bool(
-        os.getenv("PUBLISHING_TELEGRAM_BOT_TOKEN", "").strip()
-        and os.getenv("PUBLISHING_TELEGRAM_CHAT_ID", "").strip()
+        _secret_value("PUBLISHING_TELEGRAM_BOT_TOKEN")
+        and _secret_value("PUBLISHING_TELEGRAM_CHAT_ID")
     )
 
 
@@ -62,8 +74,8 @@ def publish_job(
     opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Publish one Telegram job. Network delivery happens only on explicit call."""
-    bot_token = (token or os.getenv("PUBLISHING_TELEGRAM_BOT_TOKEN", "")).strip()
-    destination = (chat_id or os.getenv("PUBLISHING_TELEGRAM_CHAT_ID", "")).strip()
+    bot_token = (token or _secret_value("PUBLISHING_TELEGRAM_BOT_TOKEN")).strip()
+    destination = (chat_id or _secret_value("PUBLISHING_TELEGRAM_CHAT_ID")).strip()
     if not bot_token or not destination:
         raise TelegramAdapterError(
             "Telegram Publishing не настроен: нужны отдельные PUBLISHING_TELEGRAM_BOT_TOKEN и PUBLISHING_TELEGRAM_CHAT_ID."
