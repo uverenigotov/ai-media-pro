@@ -128,6 +128,16 @@ class PublishingIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             save_upload(BytesIO(b"not-a-png"), "bad.png", self.media_dir)
 
+    def test_private_media_store_accepts_gif_animation(self):
+        gif_bytes = b"GIF89a" + b"gif-payload"
+        saved = save_upload(BytesIO(gif_bytes), "gemini-animation.gif", self.media_dir)
+        self.assertEqual(saved["mime_type"], "image/gif")
+        self.assertEqual(saved["size_bytes"], len(gif_bytes))
+        self.assertEqual(
+            resolve_media_path(self.media_dir, saved["stored_name"]).read_bytes(),
+            gif_bytes,
+        )
+
     def test_private_media_store_accepts_mp4_video(self):
         video_bytes = b"\x00\x00\x00\x18ftypisom" + b"video-payload"
         saved = save_upload(BytesIO(video_bytes), "short-video.mp4", self.media_dir)
