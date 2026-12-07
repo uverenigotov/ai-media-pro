@@ -130,6 +130,33 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertIn(video_bytes, captured["body"])
             self.assertEqual(result["message_id"], 656)
 
+    def test_gif_is_sent_as_animation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "gemini-animation.gif"
+            gif_bytes = b"GIF89a" + b"gif-payload"
+            path.write_bytes(gif_bytes)
+            captured = {}
+
+            def fake_open(request, timeout):
+                captured["url"] = request.full_url
+                captured["body"] = request.data
+                return FakeResponse({
+                    "ok": True,
+                    "result": {"message_id": 657, "chat": {"id": -100123}},
+                })
+
+            result = publish_job(
+                {"title": "Анимация Gemini"},
+                path,
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
+            self.assertTrue(captured["url"].endswith("/sendAnimation"))
+            self.assertIn(b'name="animation"', captured["body"])
+            self.assertIn(gif_bytes, captured["body"])
+            self.assertEqual(result["message_id"], 657)
+
     def test_webp_is_sent_as_document_not_photo(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "cover.webp"
