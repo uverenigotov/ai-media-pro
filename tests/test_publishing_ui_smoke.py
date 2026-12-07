@@ -81,12 +81,13 @@ class PublishingUiSmokeTests(unittest.TestCase):
     def test_existing_media_library_asset_can_be_attached_without_moving_original(self):
         from streamlit.testing.v1 import AppTest
         import json
-        from media_library import list_media_assets, read_media_asset, save_asset_bytes
+        from media_library import ensure_media_schema, list_media_assets, read_media_asset, save_asset_bytes
         from publishing.store import list_jobs
 
         main_db = self.root / "main.sqlite3"
         app_dir = self.root / "app"
         app_dir.mkdir(exist_ok=True)
+        ensure_media_schema(main_db, app_dir)
         png_bytes = bytes.fromhex("89504e470d0a1a0a") + b"test-image-payload"
         asset = save_asset_bytes(
             main_db, app_dir, png_bytes,
