@@ -107,7 +107,7 @@ class TelegramAdapterTests(unittest.TestCase):
     def test_mp4_is_sent_as_video(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "short-video.mp4"
-            video_bytes = b"\\x00\\x00\\x00\\x18ftypisom" + b"video-payload"
+            video_bytes = b"\x00\x00\x00\x18ftypisom" + b"video-payload"
             path.write_bytes(video_bytes)
             captured = {}
 
