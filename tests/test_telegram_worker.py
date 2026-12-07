@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from publishing.queue import get_delivery, initialize_queue
+from publishing.queue import claim_due_jobs, get_delivery, initialize_queue
 from publishing.store import create_jobs, initialize
 from publishing.telegram import TelegramAdapterError
 from publishing.worker import run_telegram_worker
@@ -85,6 +85,35 @@ class TelegramWorkerTests(unittest.TestCase):
         delivery = get_delivery(self.db, job_id)
         self.assertEqual(delivery["status"], "failed")
         self.assertEqual(delivery["attempts"], 1)
+
+    def test_telegram_worker_does_not_release_another_platforms_expired_lease(self):
+        ids = create_jobs(
+            self.db,
+            platforms=["telegram", "vk"],
+            title="Scheduled post",
+            status="planned",
+            scheduled_at_utc="2026-12-01T10:00:00+00:00",
+        )
+        initialize_queue(self.db)
+        first_now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        claim_due_jobs(
+            self.db,
+            "shared-test-worker",
+            now=first_now,
+            lease_seconds=1,
+        )
+        later = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+
+        with patch(
+            "publishing.worker.publish_job",
+            return_value={"message_id": 778, "chat_id": -100123456, "platform": "telegram"},
+        ):
+            run_telegram_worker(
+                self.db, self.media_dir, worker_id="telegram-worker", now=later
+            )
+
+        self.assertEqual(get_delivery(self.db, ids[0])["status"], "published")
+        self.assertEqual(get_delivery(self.db, ids[1])["status"], "processing")
 
     def test_worker_refuses_to_claim_jobs_without_credentials(self):
         job_id = create_jobs(
