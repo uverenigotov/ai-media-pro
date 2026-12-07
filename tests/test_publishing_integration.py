@@ -129,7 +129,7 @@ class PublishingIntegrationTests(unittest.TestCase):
             save_upload(BytesIO(b"not-a-png"), "bad.png", self.media_dir)
 
     def test_private_media_store_accepts_mp4_video(self):
-        video_bytes = b"\\x00\\x00\\x00\\x18ftypisom" + b"video-payload"
+        video_bytes = b"\x00\x00\x00\x18ftypisom" + b"video-payload"
         saved = save_upload(BytesIO(video_bytes), "short-video.mp4", self.media_dir)
         self.assertEqual(saved["mime_type"], "video/mp4")
         self.assertEqual(saved["size_bytes"], len(video_bytes))
