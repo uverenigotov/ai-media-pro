@@ -9,7 +9,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 from uuid import uuid4
 
 from publishing.store import connect, utc_now
@@ -104,9 +104,16 @@ def claim_due_jobs(
     now: datetime | str | None = None,
     lease_seconds: int = 300,
     limit: int = 10,
+    platforms: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     if lease_seconds < 1:
         raise ValueError("Срок аренды задачи должен быть положительным.")
+    selected_platforms = tuple(dict.fromkeys(platforms or ()))
+    if selected_platforms:
+        from publishing.store import PLATFORMS
+        invalid = sorted(set(selected_platforms) - set(PLATFORMS))
+        if invalid:
+            raise ValueError("Неподдерживаемые площадки worker: " + ", ".join(invalid))
     current = datetime.fromisoformat(_iso(now))
     cutoff = current.isoformat(timespec="seconds")
     lease_until = (current + timedelta(seconds=lease_seconds)).isoformat(timespec="seconds")
@@ -122,11 +129,21 @@ def claim_due_jobs(
                WHERE status='processing' AND lease_until_utc<=?""",
             (cutoff, cutoff, cutoff),
         )
+        platform_filter = ""
+        query_params: list[Any] = [cutoff]
+        if selected_platforms:
+            placeholders = ",".join("?" for _ in selected_platforms)
+            platform_filter = (
+                f" AND job_id IN (SELECT job_id FROM publication_jobs "
+                f"WHERE platform IN ({placeholders}))"
+            )
+            query_params.extend(selected_platforms)
+        query_params.append(max(1, min(int(limit), 100)))
         rows = conn.execute(
-            """SELECT job_id FROM publication_delivery
-               WHERE status='pending' AND available_at_utc<=?
-               ORDER BY available_at_utc, created_at LIMIT ?""",
-            (cutoff, max(1, min(int(limit), 100))),
+            f"""SELECT job_id FROM publication_delivery
+                WHERE status='pending' AND available_at_utc<=?{platform_filter}
+                ORDER BY available_at_utc, created_at LIMIT ?""",
+            query_params,
         ).fetchall()
         for row in rows:
             job_id = str(row["job_id"])
