@@ -122,12 +122,22 @@ def claim_due_jobs(
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         # A crashed worker cannot hold a task forever. Expired leases return to pending.
+        # When a worker is platform-specific, do not release another platform's leases.
+        lease_filter = ""
+        lease_params: list[Any] = [cutoff, cutoff, cutoff]
+        if selected_platforms:
+            lease_placeholders = ",".join("?" for _ in selected_platforms)
+            lease_filter = (
+                f" AND job_id IN (SELECT job_id FROM publication_jobs "
+                f"WHERE platform IN ({lease_placeholders}))"
+            )
+            lease_params.extend(selected_platforms)
         conn.execute(
-            """UPDATE publication_delivery
-               SET status='pending', worker_id=NULL, lease_until_utc=NULL,
-                   available_at_utc=?, updated_at=?
-               WHERE status='processing' AND lease_until_utc<=?""",
-            (cutoff, cutoff, cutoff),
+            f"""UPDATE publication_delivery
+                SET status='pending', worker_id=NULL, lease_until_utc=NULL,
+                    available_at_utc=?, updated_at=?
+                WHERE status='processing' AND lease_until_utc<=?{lease_filter}""",
+            lease_params,
         )
         platform_filter = ""
         query_params: list[Any] = [cutoff]
