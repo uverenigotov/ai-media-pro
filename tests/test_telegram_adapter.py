@@ -11,6 +11,7 @@ from publishing.telegram import (
     TelegramAdapterError,
     is_telegram_configured,
     publish_job,
+    verify_telegram_connection,
 )
 
 
@@ -102,6 +103,44 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertIn(image_bytes, captured["body"])
             self.assertEqual(path.read_bytes(), image_bytes)
             self.assertEqual(result["message_id"], 654)
+
+    def test_read_only_connection_check_verifies_channel_post_permission(self):
+        payloads = iter([
+            {"ok": True, "result": {"id": 55, "username": "publishing_bot"}},
+            {"ok": True, "result": {"id": -100123, "type": "channel", "title": "AI MEDIA PRO"}},
+            {"ok": True, "result": {"status": "administrator", "can_post_messages": True}},
+        ])
+        methods = []
+
+        def fake_open(request, timeout):
+            methods.append(request.full_url.rsplit("/", 1)[-1].split("?", 1)[0])
+            return FakeResponse(next(payloads))
+
+        result = verify_telegram_connection(
+            token="publishing-test-token",
+            chat_id="@ai_media_pro",
+            opener=fake_open,
+        )
+        self.assertEqual(methods, ["getMe", "getChat", "getChatMember"])
+        self.assertEqual(result["bot_username"], "publishing_bot")
+        self.assertTrue(result["can_publish"])
+
+    def test_read_only_connection_check_rejects_channel_without_post_right(self):
+        payloads = iter([
+            {"ok": True, "result": {"id": 55, "username": "publishing_bot"}},
+            {"ok": True, "result": {"id": -100123, "type": "channel", "title": "AI MEDIA PRO"}},
+            {"ok": True, "result": {"status": "administrator", "can_post_messages": False}},
+        ])
+
+        def fake_open(request, timeout):
+            return FakeResponse(next(payloads))
+
+        with self.assertRaisesRegex(TelegramAdapterError, "права публикации"):
+            verify_telegram_connection(
+                token="publishing-test-token",
+                chat_id="@ai_media_pro",
+                opener=fake_open,
+            )
 
     def test_forbidden_destination_returns_safe_error(self):
         def fake_open(request, timeout):
