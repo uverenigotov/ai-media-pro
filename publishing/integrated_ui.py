@@ -202,8 +202,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             key=f"pub_asset_{post_key}",
         )
         uploaded_media = st.file_uploader(
-            "Или загрузить файл с компьютера (JPG, PNG, WEBP, MP4, MOV)",
-            type=["jpg", "jpeg", "png", "webp", "mp4", "mov"],
+            "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV)",
+            type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov"],
             key=f"pub_upload_{post_key}",
             help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
         )
