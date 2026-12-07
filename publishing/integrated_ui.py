@@ -16,7 +16,7 @@ import streamlit as st
 from media_library import get_media_asset, list_media_assets, read_media_asset
 from publishing.media_store import save_upload
 from publishing.queue import get_delivery, initialize_queue
-from publishing.telegram import is_telegram_configured
+from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from publishing.store import (
     create_jobs,
     get_events,
@@ -123,6 +123,23 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         }
         for name in PLATFORM_LABELS
     ])
+    if is_telegram_configured():
+        if st.button("🔎 Проверить Telegram и права канала", key="publishing_telegram_check"):
+            try:
+                connection = verify_telegram_connection()
+                bot_name = f"@{connection['bot_username']}" if connection["bot_username"] else "бот"
+                st.success(
+                    f"Подключение подтверждено: {bot_name} → "
+                    f"{connection['chat_title']}. Право публикации есть. "
+                    "Тестовое сообщение не отправлялось."
+                )
+            except TelegramAdapterError as exc:
+                st.error(str(exc))
+    else:
+        st.caption(
+            "Для проверки Telegram добавьте отдельные PUBLISHING_TELEGRAM_BOT_TOKEN "
+            "и PUBLISHING_TELEGRAM_CHAT_ID в Secrets основного приложения."
+        )
 
     posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
     post_by_id = {str(p.get("id")): p for p in posts}
