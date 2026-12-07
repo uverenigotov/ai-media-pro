@@ -162,17 +162,25 @@ def publish_job(
         if not path.is_file():
             raise TelegramAdapterError("Файл публикации не найден в приватном хранилище.")
         extension = path.suffix.lower()
-        if extension in {".jpg", ".jpeg", ".png", ".webp"}:
+        if extension in {".jpg", ".jpeg", ".png"}:
             method, file_field = "sendPhoto", "photo"
             mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            max_caption = 1024
+            max_file_bytes = 10 * 1024 * 1024
         elif extension == ".mp4":
             method, file_field = "sendVideo", "video"
             mime_type = "video/mp4"
-            max_caption = 1024
+            max_file_bytes = 50 * 1024 * 1024
+        elif extension in {".webp", ".mov"}:
+            method, file_field = "sendDocument", "document"
+            mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            max_file_bytes = 50 * 1024 * 1024
         else:
-            raise TelegramAdapterError("Telegram Publishing поддерживает JPG, PNG, WEBP и MP4.")
-        if len(text) > max_caption:
+            raise TelegramAdapterError("Telegram Publishing поддерживает JPG, PNG, WEBP, MP4 и MOV.")
+        if path.stat().st_size > max_file_bytes:
+            raise TelegramAdapterError(
+                f"Файл превышает лимит Telegram для выбранного типа отправки ({max_file_bytes // (1024 * 1024)} МБ)."
+            )
+        if len(text) > 1024:
             raise TelegramAdapterError("Текст с медиа превышает лимит подписи Telegram (1024 символа).")
         body, boundary = _multipart(
             {"chat_id": destination, "caption": text},
