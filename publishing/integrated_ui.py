@@ -201,6 +201,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             list(asset_options),
             key=f"pub_asset_{post_key}",
         )
+        uploaded_media = st.file_uploader(
+            "Или загрузить файл с компьютера (JPG, PNG, WEBP, MP4, MOV)",
+            type=["jpg", "jpeg", "png", "webp", "mp4", "mov"],
+            key=f"pub_upload_{post_key}",
+            help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
+        )
 
         schedule_mode = st.radio(
             "Режим",
@@ -262,15 +268,29 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error("Дата и время публикации должны быть в будущем.")
         else:
             media_key = None
+            media = None
+            asset_id = None
             try:
-                asset_id = asset_options.get(selected_asset_label)
-                if asset_id:
+                selected_asset_id = asset_options.get(selected_asset_label)
+                if uploaded_media is not None:
+                    media = save_upload(
+                        BytesIO(uploaded_media.getvalue()),
+                        uploaded_media.name,
+                        media_dir,
+                    )
+                elif selected_asset_id:
+                    asset_id = selected_asset_id
                     asset = get_media_asset(main_db_file, asset_id)
                     if not asset:
                         raise ValueError("Выбранный файл больше не найден в медиатеке.")
                     data = read_media_asset(root, asset)
-                    upload = BytesIO(data)
-                    media = save_upload(upload, _asset_upload_name(asset), media_dir)
+                    media = save_upload(
+                        BytesIO(data),
+                        _asset_upload_name(asset),
+                        media_dir,
+                    )
+
+                if media:
                     media_key = register_media(db_path, media)
                     if media_key != media["media_key"]:
                         Path(str(media["path"])).unlink(missing_ok=True)
@@ -289,10 +309,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     platform_payloads={
                         PLATFORM_LABELS[name]: {
                             "source_media_asset_id": asset_id,
-                            "source_media_sha256": media["sha256"] if media_key else None,
+                            "source_media_sha256": media["sha256"] if media_key and media else None,
+                            "source_media_type": media["mime_type"] if media_key and media else None,
+                            "media_source": "media_library" if asset_id else "direct_upload",
                         }
                         for name in selected_platforms
-                    } if asset_id else None,
+                    } if media_key else None,
                 )
                 initialize_queue(db_path)
                 st.success(
