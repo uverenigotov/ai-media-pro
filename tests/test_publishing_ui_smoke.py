@@ -78,6 +78,58 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertEqual(jobs[0]["status"], "draft")
         self.assertEqual(jobs[0]["title"], "UI smoke draft")
 
+    def test_existing_media_library_asset_can_be_attached_without_moving_original(self):
+        from streamlit.testing.v1 import AppTest
+        import json
+        from media_library import list_media_assets, read_media_asset, save_asset_bytes
+        from publishing.store import list_jobs
+
+        main_db = self.root / "main.sqlite3"
+        app_dir = self.root / "app"
+        app_dir.mkdir(exist_ok=True)
+        png_bytes = b"\\x89PNG\\r\\n\\x1a\\n" + b"test-image-payload"
+        asset = save_asset_bytes(
+            main_db, app_dir, png_bytes,
+            original_name="campaign-cover.png",
+            mime_type="image/png",
+        )
+        original_path = app_dir / asset["relative_path"]
+
+        media_script = self.root / "media_app.py"
+        media_script.write_text(
+            "from pathlib import Path\\n"
+            "import pandas as pd\\n"
+            "import streamlit as st\\n"
+            "from media_library import ensure_media_schema\\n"
+            "from publishing.integrated_ui import render_publications_ui\\n"
+            f"root = Path({str(app_dir)!r})\\n"
+            f"main_db = Path({str(main_db)!r})\\n"
+            "ensure_media_schema(main_db, root)\\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\\n",
+            encoding="utf-8",
+        )
+        app = AppTest.from_file(str(media_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        asset_label = f"{asset['original_name']} · {asset['id'][:8]}"
+        app.selectbox(key="pub_asset_manual").set_value(asset_label)
+        app.text_input(key="pub_title_manual").set_value("Post with media")
+        app.text_area(key="pub_caption_manual").set_value("Caption")
+        app.multiselect(key="pub_platforms_manual").set_value(["Telegram"])
+        next(item for item in app.button if item.label == "💾 Сохранить подготовку").click()
+        app.run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        jobs = list_jobs(self.db_path)
+        self.assertEqual(len(jobs), 1)
+        self.assertTrue(jobs[0]["media_key"])
+        self.assertEqual(jobs[0]["media_name"], "campaign-cover.png")
+        payload = json.loads(jobs[0]["platform_payload"])
+        self.assertEqual(payload["source_media_asset_id"], asset["id"])
+        self.assertEqual(payload["source_media_sha256"], asset["sha256"])
+        self.assertTrue(original_path.is_file())
+        self.assertEqual(read_media_asset(app_dir, asset), png_bytes)
+        self.assertEqual(len(list_media_assets(main_db)), 1)
+
     def test_isolated_preview_entrypoint_runs(self):
         from streamlit.testing.v1 import AppTest
 
