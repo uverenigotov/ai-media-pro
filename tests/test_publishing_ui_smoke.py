@@ -87,7 +87,7 @@ class PublishingUiSmokeTests(unittest.TestCase):
         main_db = self.root / "main.sqlite3"
         app_dir = self.root / "app"
         app_dir.mkdir(exist_ok=True)
-        png_bytes = b"\\x89PNG\\r\\n\\x1a\\n" + b"test-image-payload"
+        png_bytes = bytes.fromhex("89504e470d0a1a0a") + b"test-image-payload"
         asset = save_asset_bytes(
             main_db, app_dir, png_bytes,
             original_name="campaign-cover.png",
@@ -97,15 +97,15 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         media_script = self.root / "media_app.py"
         media_script.write_text(
-            "from pathlib import Path\\n"
-            "import pandas as pd\\n"
-            "import streamlit as st\\n"
-            "from media_library import ensure_media_schema\\n"
-            "from publishing.integrated_ui import render_publications_ui\\n"
-            f"root = Path({str(app_dir)!r})\\n"
-            f"main_db = Path({str(main_db)!r})\\n"
-            "ensure_media_schema(main_db, root)\\n"
-            "render_publications_ui(root, main_db, pd.DataFrame())\\n",
+            "from pathlib import Path\n"
+            "import pandas as pd\n"
+            "import streamlit as st\n"
+            "from media_library import ensure_media_schema\n"
+            "from publishing.integrated_ui import render_publications_ui\n"
+            f"root = Path({str(app_dir)!r})\n"
+            f"main_db = Path({str(main_db)!r})\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
             encoding="utf-8",
         )
         app = AppTest.from_file(str(media_script), default_timeout=20).run()
