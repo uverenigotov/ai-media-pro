@@ -60,11 +60,43 @@ Cloud Function.
   Telegram worker is processing the job; the temporary copy is removed
   afterwards.
 
-## Data boundary
+## Publishing database: Neon PostgreSQL
 
-The current Publishing metadata and queue remain in the Publishing SQLite
-database. This change does not connect Neon or migrate database records.
-Neon remains a future database-provider step.
+The Publishing database can use Neon PostgreSQL through the existing
+`DATABASE_URL` secret. The existing SQLite database remains the fallback when
+that secret is absent.
+
+Add the complete pooled PostgreSQL connection string from Neon to the Secrets
+of the same Streamlit deployment that runs this code:
+
+```toml
+DATABASE_URL = "postgresql://user:password@host/database?sslmode=require"
+```
+
+Do not paste the connection string into GitHub, source code, screenshots, or
+chat. The application reads it directly from Streamlit Secrets; the value is
+never displayed in the UI.
+
+When `DATABASE_URL` is present:
+
+- Publishing tests the connection with `SELECT 1`.
+- The existing Publishing tables are initialized in Neon.
+- On first initialization, existing rows from `data/publishing.sqlite3` are
+  copied to Neon in dependency order. The SQLite source file is not deleted or
+  modified.
+- A migration marker in Neon prevents the same initial copy from running
+  again. Inserts are conflict-safe.
+- The planner calendar reads scheduled Publishing jobs from the same
+  configured database.
+- If Neon cannot be reached, Publishing shows a connection error and does not
+  silently write new records to SQLite.
+
+If `DATABASE_URL` is absent, Publishing continues using its existing SQLite
+database. The PostgreSQL driver is installed from `requirements.txt`.
+
+The Neon check and migration run only when the deployed application actually
+uses this code. Adding a Secret to a different Streamlit deployment or to an
+app running another branch will not activate this integration.
 
 ## Current Bridge limitations
 
