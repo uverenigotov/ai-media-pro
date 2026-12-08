@@ -3,6 +3,7 @@ name: AI MEDIA PRO publishing integration checks
 on:
   push:
     branches:
+      - main
       - feature/ai-media-pro-integrated-publishing
   pull_request:
     branches:
