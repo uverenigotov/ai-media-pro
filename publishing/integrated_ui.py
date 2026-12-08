@@ -270,8 +270,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         ),
                         use_container_width=True,
                     )
-                except (OSError, ValueError) as exc:
-                    st.warning(f"Не удалось показать файл медиатеки: {exc}")
+                except Exception:
+                    st.caption("Файл выбран, но его предпросмотр сейчас недоступен.")
         uploaded_media = st.file_uploader(
             "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV)",
             type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov"],
@@ -434,11 +434,14 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 preview_bytes_by_key[media_key] = b""
                     preview_data = preview_bytes_by_key[media_key]
                     if preview_data:
-                        st.image(
-                            preview_data,
-                            caption=media_record.get("original_name") or "Прикреплённое изображение",
-                            use_container_width=True,
-                        )
+                        try:
+                            st.image(
+                                preview_data,
+                                caption=media_record.get("original_name") or "Прикреплённое изображение",
+                                use_container_width=True,
+                            )
+                        except Exception:
+                            st.caption("Файл прикреплён, но предпросмотр недоступен.")
                     elif media_size > 20 * 1024 * 1024:
                         st.caption("Предпросмотр скрыт: файл больше 20 МБ.")
                     else:
