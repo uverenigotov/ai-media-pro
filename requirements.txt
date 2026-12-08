@@ -4,3 +4,4 @@ openpyxl
 google-generativeai
 openai
 Pillow>=10.0.0
+psycopg[binary]>=3.2,<4
