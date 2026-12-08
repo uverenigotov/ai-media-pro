@@ -127,14 +127,28 @@ class BridgeRequestError(StorageAdapterError):
 
 
 def _secret_value(name: str, default: str = "") -> str:
-    value = os.getenv(name, "").strip()
-    if value:
-        return value
+    """Read Streamlit Cloud Secrets first; use environment variables as fallback.
+
+    Streamlit deployments may also expose an older environment value. Giving
+    the app's explicitly configured Secrets precedence prevents a stale
+    environment setting (for example, provider=local) from silently overriding
+    the Publishing configuration.
+    """
     try:
         import streamlit as st
-        return str(st.secrets.get(name, default)).strip()
+
+        value = st.secrets.get(name)
+        if value is not None:
+            value = str(value).strip()
+            if value:
+                return value
     except Exception:
-        return default
+        # Outside Streamlit, or when no secrets.toml is configured, fall back
+        # to environment variables for local development and deployment.
+        pass
+
+    value = os.getenv(name, "").strip()
+    return value if value else default
 
 
 def get_storage_provider() -> str:
