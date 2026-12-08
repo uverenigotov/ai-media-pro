@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 import streamlit as st
 
+
 from branding import apply_brand_watermark
 from media_library import (ensure_media_schema, save_asset_bytes, list_media_assets, get_media_asset, read_media_asset, asset_by_relative_path, build_video_handoff_zip, get_external_media_source)
 from yandex_disk_bridge import get_file_from_yandex_disk, import_yandex_disk_image, list_yandex_disk_files
@@ -86,6 +87,98 @@ def get_all_posts():
     conn.close()
     return df
 
+def get_publishing_calendar_jobs():
+    """Read planned Publishing jobs from the configured SQLite/Neon store."""
+    db_path = os.getenv(
+        "PUBLISHING_DB_PATH",
+        os.path.join(APP_DIR, "data", "publishing.sqlite3")
+    )
+    try:
+        from publishing.store import connect, get_database_provider
+
+        provider = get_database_provider()
+        if provider == "sqlite" and not os.path.isfile(db_path):
+            return []
+        with connect(db_path) as conn:
+            if getattr(conn, "is_postgres", False):
+                tables = {
+                    row["table_name"] for row in conn.execute(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = 'public'"
+                    ).fetchall()
+                }
+            else:
+                tables = {
+                    row["name"] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+            if not {"publication_jobs", "publishing_media"}.issubset(tables):
+                return []
+            rows = conn.execute(
+                """
+                SELECT
+                    j.job_id AS job_id,
+                    j.source_post_id AS source_post_id,
+                    j.platform AS platform,
+                    j.title AS title,
+                    j.caption AS caption,
+                    j.scheduled_at_utc AS scheduled_at_utc,
+                    j.timezone_name AS timezone_name,
+                    m.original_name AS original_name
+                FROM publication_jobs AS j
+                LEFT JOIN publishing_media AS m ON m.media_key = j.media_key
+                WHERE j.status = 'planned'
+                  AND j.scheduled_at_utc IS NOT NULL
+                ORDER BY j.scheduled_at_utc ASC, j.platform ASC
+                """
+            ).fetchall()
+    except Exception:
+        return []
+
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    platform_labels = {
+        "youtube": "YouTube",
+        "tiktok": "TikTok",
+        "instagram": "Instagram",
+        "facebook": "Facebook",
+        "vk": "VK",
+        "telegram": "Telegram",
+        "max": "MAX",
+        "google_business_profile": "Google Business Profile",
+        "yandex_maps": "Яндекс Карты",
+    }
+    scheduled_jobs = []
+    for row in rows:
+        try:
+            scheduled_utc = datetime.datetime.fromisoformat(str(row["scheduled_at_utc"]))
+            if scheduled_utc.tzinfo is None:
+                continue
+            timezone_name = str(row["timezone_name"] or "UTC")
+            try:
+                local_zone = ZoneInfo(timezone_name)
+            except ZoneInfoNotFoundError:
+                local_zone = datetime.timezone.utc
+                timezone_name = "UTC"
+            local_time = scheduled_utc.astimezone(local_zone)
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+        title = str(row["title"] or "").strip()
+        if not title:
+            title = str(row["caption"] or "").strip().replace("\\n", " ")[:90]
+        scheduled_jobs.append({
+            "job_id": str(row["job_id"]),
+            "source_post_id": str(row["source_post_id"]) if row["source_post_id"] is not None else "",
+            "platform": platform_labels.get(str(row["platform"]), str(row["platform"])),
+            "title": title or "Без заголовка",
+            "scheduled_date": local_time.date().isoformat(),
+            "scheduled_time": local_time.strftime("%H:%M"),
+            "timezone_name": timezone_name,
+            "media_name": str(row["original_name"] or ""),
+        })
+    return scheduled_jobs
 def save_new_post(title, channel, rubric, pub_date, status, content, hashtags="", media_url="", author="SMM ИИ"):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -186,6 +279,7 @@ if menu == "📅 Календарь и Сетка":
     st.subheader("📅 Контент-Календарь и Сетка Публикаций")
     
     df = get_all_posts()
+    publishing_jobs = get_publishing_calendar_jobs()
     
     col1, col2, col3, col4 = st.columns(4)
     with col1:
@@ -319,6 +413,18 @@ if menu == "📅 Календарь и Сетка":
                         delete_post(row['id'])
                         st.success("Публикация удалена.")
                         st.rerun()
+
+        if publishing_jobs:
+            st.markdown("### 📣 Запланировано в Publishing")
+            st.caption("Задания берутся из отдельной базы Publishing и показываются по локальному времени каждого задания.")
+            for job in publishing_jobs:
+                with st.container(border=True):
+                    st.markdown(f"**{job['scheduled_date']} · {job['scheduled_time']} · {job['platform']}**")
+                    st.write(job["title"])
+                    if job["source_post_id"]:
+                        st.caption(f"Связь с исходным постом планировщика: #{job['source_post_id']}")
+                    if job["media_name"]:
+                        st.caption(f"Медиа: {job['media_name']}")
     else:
         st.markdown("### 🗓 Календарь публикаций")
         month_anchor = st.date_input(
@@ -326,8 +432,8 @@ if menu == "📅 Календарь и Сетка":
             value=datetime.date.today().replace(day=1),
             key="calendar_month_anchor"
         )
-        if filtered_df.empty:
-            st.info("Нет постов для отображения.")
+        if filtered_df.empty and not publishing_jobs:
+            st.info("Нет постов или запланированных заданий для отображения.")
         else:
             month_weeks = calendar_module.monthcalendar(month_anchor.year, month_anchor.month)
             day_names = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
@@ -344,14 +450,24 @@ if menu == "📅 Календарь и Сетка":
                         current_day = datetime.date(month_anchor.year, month_anchor.month, day_number)
                         day_key = current_day.isoformat()
                         day_posts = filtered_df[filtered_df["pub_date"] == day_key]
+                        day_jobs = [
+                            job for job in publishing_jobs
+                            if job["scheduled_date"] == day_key
+                        ]
                         st.markdown(f"**{day_number}**")
-                        if day_posts.empty:
+                        if day_posts.empty and not day_jobs:
                             st.caption("—")
                         else:
                             for _, post in day_posts.iterrows():
                                 st.markdown(f"**{post['channel']}**")
                                 st.caption(str(post["title"]))
                                 st.caption(str(post["status"]))
+                            for job in day_jobs:
+                                st.markdown(f"**📣 {job['scheduled_time']} · {job['platform']}**")
+                                st.caption(job["title"])
+                                st.caption("Запланировано · Publishing")
+                                if job["source_post_id"]:
+                                    st.caption(f"Исходный пост #{job['source_post_id']}")
 
 # ==========================================
 # MODULE 2: PRO РЕДАКТОР И AI-ГЕНЕРАТОР
