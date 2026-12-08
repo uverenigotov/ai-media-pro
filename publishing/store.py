@@ -368,6 +368,15 @@ def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
             finally:
                 source.close()
 
+        # Ensure every migrated planned job has a queue row, even if the
+        # source SQLite database predates the delivery-queue table.
+        destination.execute(
+            """INSERT INTO publication_delivery
+               (job_id,status,available_at_utc,created_at,updated_at)
+               SELECT job_id,'pending',COALESCE(scheduled_at_utc,created_at),created_at,updated_at
+               FROM publication_jobs WHERE status='planned'
+               ON CONFLICT (job_id) DO NOTHING"""
+        )
         destination.execute(
             """SELECT setval(
                 pg_get_serial_sequence('publication_events', 'event_id'),
