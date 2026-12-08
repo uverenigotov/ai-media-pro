@@ -83,6 +83,7 @@ def _save_local_upload(upload: BinaryIO, original_name: str, root: str | Path,
         "size_bytes": len(data),
         "sha256": digest,
         "path": str(destination),
+        "storage_provider": "local",
     }
 
 
