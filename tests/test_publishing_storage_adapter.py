@@ -235,5 +235,30 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             resolve_media_path(self.root, "../outside.png")
 
 
+    def test_large_remote_download_streams_from_temporary_signed_url(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        payload = b"large-video-chunk-" * 180000
+        response = {
+            "ok": True,
+            "filename": "video.mp4",
+            "content_type": "video/mp4",
+            "size": len(payload),
+            "inline": False,
+            "download_url": "https://download.example/temporary-signed-url",
+        }
+        target = self.root / "large-video.mp4"
+        with patch("publishing.media_store._bridge_request", return_value=response), patch(
+            "publishing.media_store.urlopen", return_value=BytesIO(payload)
+        ) as download:
+            result = YandexDiskBridge().download_file(
+                "publishing_video.mp4",
+                target,
+                expected_sha256=hashlib.sha256(payload).hexdigest(),
+            )
+        self.assertEqual(result.stat().st_size, len(payload))
+        self.assertEqual(hashlib.sha256(result.read_bytes()).hexdigest(), hashlib.sha256(payload).hexdigest())
+        download.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
