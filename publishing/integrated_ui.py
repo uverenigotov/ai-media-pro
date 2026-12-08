@@ -32,6 +32,7 @@ from publishing.store import (
     register_media,
     get_database_provider,
     test_database_connection,
+    get_migration_status,
     DatabaseConnectionError,
 )
 
@@ -123,6 +124,39 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     if database_status["provider"] == "neon_postgresql":
         st.success("База Publishing: Neon PostgreSQL · подключение SELECT 1 подтверждено")
         st.caption("Существующая SQLite-база сохранена. При первом запуске её данные копируются в Neon без удаления оригинала.")
+        try:
+            migration = get_migration_status(db_path)
+            if migration["completed"]:
+                st.success(
+                    "Миграция SQLite → Neon отмечена как завершённая · "
+                    f"{migration.get('completed_at') or 'время не указано'}"
+                )
+                count_rows = [
+                    {
+                        "Таблица": table,
+                        "SQLite": migration["source_counts"].get(table),
+                        "Neon": migration["destination_counts"].get(table),
+                        "Перенесено по журналу": migration["rows_copied"].get(table, "—"),
+                    }
+                    for table in migration["destination_counts"]
+                ]
+                st.table(count_rows)
+                if not migration["source_exists"]:
+                    st.warning("Исходный SQLite-файл не найден по текущему пути; сравнение исходных данных недоступно.")
+                elif all(
+                    migration["source_counts"].get(table) == migration["destination_counts"].get(table)
+                    for table in migration["destination_counts"]
+                ):
+                    st.success("Количество записей в SQLite и Neon совпадает по всем четырём таблицам.")
+                else:
+                    st.warning(
+                        "Количество строк различается. Это не доказывает потерю данных: "
+                        "в Neon могли быть записи до миграции. Нужна отдельная сверка ключей."
+                    )
+            else:
+                st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
+        except Exception:
+            st.warning("Не удалось прочитать статус миграции. Подключение Neon работает, но перенос пока не подтверждён.")
     else:
         st.info("База Publishing: локальная SQLite. Для подключения Neon задайте DATABASE_URL в Streamlit Secrets.")
 
