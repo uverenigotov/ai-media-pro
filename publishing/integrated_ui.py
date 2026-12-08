@@ -30,6 +30,7 @@ from publishing.store import (
     list_jobs,
     normalize_schedule,
     register_media,
+    get_database_provider,
     test_database_connection,
     DatabaseConnectionError,
 )
@@ -132,10 +133,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     )
     storage_provider = get_storage_provider()
     if storage_provider == "yandex_disk":
-        st.info(
-            "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
-            "Очередь и задания пока остаются в отдельной SQLite-базе Publishing."
-        )
+        if get_database_provider() == "neon_postgresql":
+            st.info(
+                "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
+                "Очередь и задания Publishing хранятся в Neon PostgreSQL."
+            )
+        else:
+            st.info(
+                "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
+                "Очередь и задания хранятся в отдельной SQLite-базе Publishing."
+            )
         if st.button("🔎 Проверить Yandex Disk Bridge", key="publishing_storage_check"):
             try:
                 storage_status = check_connection(media_dir)
