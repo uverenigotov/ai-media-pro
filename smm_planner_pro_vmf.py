@@ -88,35 +88,44 @@ def get_all_posts():
     return df
 
 def get_publishing_calendar_jobs():
-    """Read scheduled Publishing jobs for the planner calendar without mutating its database."""
+    """Read planned Publishing jobs from the configured SQLite/Neon store."""
     db_path = os.getenv(
         "PUBLISHING_DB_PATH",
         os.path.join(APP_DIR, "data", "publishing.sqlite3")
     )
-    if not os.path.isfile(db_path):
-        return []
-
     try:
-        db_uri = "file:" + urllib.parse.quote(os.path.abspath(db_path)) + "?mode=ro"
-        with sqlite3.connect(db_uri, uri=True) as conn:
-            tables = {
-                row[0] for row in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
-            }
+        from publishing.store import connect, get_database_provider
+
+        provider = get_database_provider()
+        if provider == "sqlite" and not os.path.isfile(db_path):
+            return []
+        with connect(db_path) as conn:
+            if getattr(conn, "is_postgres", False):
+                tables = {
+                    row["table_name"] for row in conn.execute(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = 'public'"
+                    ).fetchall()
+                }
+            else:
+                tables = {
+                    row["name"] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
             if not {"publication_jobs", "publishing_media"}.issubset(tables):
                 return []
             rows = conn.execute(
                 """
                 SELECT
-                    j.job_id,
-                    j.source_post_id,
-                    j.platform,
-                    j.title,
-                    j.caption,
-                    j.scheduled_at_utc,
-                    j.timezone_name,
-                    m.original_name
+                    j.job_id AS job_id,
+                    j.source_post_id AS source_post_id,
+                    j.platform AS platform,
+                    j.title AS title,
+                    j.caption AS caption,
+                    j.scheduled_at_utc AS scheduled_at_utc,
+                    j.timezone_name AS timezone_name,
+                    m.original_name AS original_name
                 FROM publication_jobs AS j
                 LEFT JOIN publishing_media AS m ON m.media_key = j.media_key
                 WHERE j.status = 'planned'
@@ -124,7 +133,7 @@ def get_publishing_calendar_jobs():
                 ORDER BY j.scheduled_at_utc ASC, j.platform ASC
                 """
             ).fetchall()
-    except sqlite3.Error:
+    except Exception:
         return []
 
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -143,10 +152,10 @@ def get_publishing_calendar_jobs():
     scheduled_jobs = []
     for row in rows:
         try:
-            scheduled_utc = datetime.datetime.fromisoformat(str(row[5]))
+            scheduled_utc = datetime.datetime.fromisoformat(str(row["scheduled_at_utc"]))
             if scheduled_utc.tzinfo is None:
                 continue
-            timezone_name = str(row[6] or "UTC")
+            timezone_name = str(row["timezone_name"] or "UTC")
             try:
                 local_zone = ZoneInfo(timezone_name)
             except ZoneInfoNotFoundError:
@@ -156,22 +165,20 @@ def get_publishing_calendar_jobs():
         except (TypeError, ValueError, OverflowError):
             continue
 
-        title = str(row[3] or "").strip()
+        title = str(row["title"] or "").strip()
         if not title:
-            title = str(row[4] or "").strip().replace("\\n", " ")[:90]
+            title = str(row["caption"] or "").strip().replace("\\n", " ")[:90]
         scheduled_jobs.append({
-            "job_id": str(row[0]),
-            "source_post_id": str(row[1]) if row[1] is not None else "",
-            "platform": platform_labels.get(str(row[2]), str(row[2])),
+            "job_id": str(row["job_id"]),
+            "source_post_id": str(row["source_post_id"]) if row["source_post_id"] is not None else "",
+            "platform": platform_labels.get(str(row["platform"]), str(row["platform"])),
             "title": title or "Без заголовка",
             "scheduled_date": local_time.date().isoformat(),
             "scheduled_time": local_time.strftime("%H:%M"),
             "timezone_name": timezone_name,
-            "media_name": str(row[7] or ""),
+            "media_name": str(row["original_name"] or ""),
         })
     return scheduled_jobs
-
-
 def save_new_post(title, channel, rubric, pub_date, status, content, hashtags="", media_url="", author="SMM ИИ"):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
