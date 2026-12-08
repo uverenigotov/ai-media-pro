@@ -1,4 +1,4 @@
-"""SQLite persistence for publication drafts and per-platform jobs.
+"""Publishing persistence for SQLite and Neon PostgreSQL.
 
 No network calls or platform publishing are performed in this module.
 """
