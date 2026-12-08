@@ -134,9 +134,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 count_rows = [
                     {
                         "Таблица": table,
-                        "SQLite": migration["source_counts"].get(table),
+                        "SQLite / ожидаемо": migration["source_counts"].get(table),
                         "Neon": migration["destination_counts"].get(table),
-                        "Перенесено по журналу": migration["rows_copied"].get(table, "—"),
+                        "Строк источника по журналу": migration["rows_copied"].get(table, "—"),
                     }
                     for table in migration["destination_counts"]
                 ]
