@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -44,7 +45,77 @@ def normalize_schedule(local_value: datetime, timezone_name: str) -> str:
     return local_value.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def connect(db_path: str | Path) -> sqlite3.Connection:
+class DatabaseConnectionError(RuntimeError):
+    """Safe database connection error; never includes the connection URL."""
+
+
+def get_database_url() -> str:
+    """Read Neon URL from Streamlit Secrets first, then environment."""
+    try:
+        import streamlit as st
+        value = st.secrets.get("DATABASE_URL")
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    except Exception:
+        pass
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def get_database_provider() -> str:
+    return "neon_postgresql" if get_database_url() else "sqlite"
+
+
+class _PostgresConnection:
+    """Small compatibility layer for the existing qmark-based SQLite store API."""
+
+    is_postgres = True
+
+    def __init__(self, raw_connection):
+        self.raw = raw_connection
+
+    @staticmethod
+    def _sql(statement: str) -> str:
+        statement = statement.replace("BEGIN IMMEDIATE", "BEGIN")
+        return statement.replace("?", "%s")
+
+    def execute(self, statement: str, parameters=()):
+        return self.raw.execute(self._sql(statement), parameters)
+
+    def executemany(self, statement: str, parameters):
+        return self.raw.executemany(self._sql(statement), parameters)
+
+    def executescript(self, script: str):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.raw.execute(statement)
+        return None
+
+    def __enter__(self):
+        self.raw.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return self.raw.__exit__(exc_type, exc_value, traceback)
+
+
+def connect(db_path: str | Path):
+    database_url = get_database_url()
+    if database_url:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+            raw = psycopg.connect(
+                database_url,
+                row_factory=dict_row,
+                connect_timeout=10,
+                prepare_threshold=None,
+            )
+            return _PostgresConnection(raw)
+        except Exception as exc:
+            raise DatabaseConnectionError(
+                "Не удалось подключиться к Neon PostgreSQL. Проверьте DATABASE_URL и доступность базы."
+            ) from exc
+
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=15)
@@ -54,10 +125,28 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def test_database_connection(db_path: str | Path) -> dict[str, str]:
+    """Run a minimal SELECT 1 without exposing credentials."""
+    provider = get_database_provider()
+    try:
+        with connect(db_path) as conn:
+            row = conn.execute("SELECT 1 AS connection_ok").fetchone()
+            if row is None or int(row["connection_ok"]) != 1:
+                raise RuntimeError("Unexpected database test result")
+    except DatabaseConnectionError:
+        raise
+    except Exception as exc:
+        raise DatabaseConnectionError(
+            "Проверка базы данных не пройдена. Проверьте настройки подключения."
+        ) from exc
+    return {"provider": provider, "status": "connected"}
+
+
 def initialize(db_path: str | Path) -> None:
     with connect(db_path) as conn:
+        event_id_definition = "BIGSERIAL PRIMARY KEY" if getattr(conn, "is_postgres", False) else "INTEGER PRIMARY KEY AUTOINCREMENT"
         conn.executescript(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS publishing_media (
                 media_key TEXT PRIMARY KEY,
                 original_name TEXT NOT NULL,
@@ -94,7 +183,7 @@ def initialize(db_path: str | Path) -> None:
                 ON publication_jobs(platform, created_at DESC);
 
             CREATE TABLE IF NOT EXISTS publication_events (
-                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id {event_id_definition},
                 job_id TEXT NOT NULL,
                 event_type TEXT NOT NULL,
                 timestamp_utc TEXT NOT NULL,
@@ -214,3 +303,84 @@ def get_events(db_path: str | Path, job_id: str) -> list[dict[str, Any]]:
             (job_id,),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
+    """Copy the existing Publishing SQLite data into Neon once, without deleting SQLite."""
+    if get_database_provider() != "neon_postgresql":
+        return {"migrated": 0, "rows": 0}
+    source_path = Path(db_path)
+    with connect(db_path) as destination:
+        destination.execute(
+            """CREATE TABLE IF NOT EXISTS publishing_migrations (
+                migration_key TEXT PRIMARY KEY,
+                completed_at TEXT NOT NULL,
+                rows_copied TEXT NOT NULL DEFAULT '{}'
+            )"""
+        )
+        marker = destination.execute(
+            "SELECT migration_key FROM publishing_migrations WHERE migration_key=?",
+            ("sqlite-to-neon-v1",),
+        ).fetchone()
+        if marker:
+            return {"migrated": 0, "rows": 0}
+
+        copied: dict[str, int] = {}
+        if source_path.is_file():
+            source = sqlite3.connect(f"file:{source_path.resolve().as_posix()}?mode=ro", uri=True)
+            source.row_factory = sqlite3.Row
+            try:
+                existing = {
+                    row["name"] for row in source.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                for table in (
+                    "publishing_media",
+                    "publication_jobs",
+                    "publication_events",
+                    "publication_delivery",
+                ):
+                    if table not in existing:
+                        continue
+                    columns = [
+                        row["name"] for row in source.execute(
+                            f'PRAGMA table_info("{table}")'
+                        ).fetchall()
+                    ]
+                    if not columns:
+                        continue
+                    rows = source.execute(f'SELECT * FROM "{table}"').fetchall()
+                    if not rows:
+                        copied[table] = 0
+                        continue
+                    column_sql = ", ".join(f'"{name}"' for name in columns)
+                    placeholders = ", ".join("?" for _ in columns)
+                    insert_sql = (
+                        f'INSERT INTO "{table}" ({column_sql}) VALUES ({placeholders}) '
+                        "ON CONFLICT DO NOTHING"
+                    )
+                    destination.executemany(
+                        insert_sql,
+                        [tuple(row[name] for name in columns) for row in rows],
+                    )
+                    copied[table] = len(rows)
+            finally:
+                source.close()
+
+        destination.execute(
+            """SELECT setval(
+                pg_get_serial_sequence('publication_events', 'event_id'),
+                COALESCE((SELECT MAX(event_id) FROM publication_events), 1),
+                EXISTS(SELECT 1 FROM publication_events)
+            )"""
+        )
+        destination.execute(
+            """INSERT INTO publishing_migrations
+               (migration_key, completed_at, rows_copied)
+               VALUES (?, ?, ?)
+               ON CONFLICT (migration_key) DO NOTHING""",
+            ("sqlite-to-neon-v1", utc_now(), json.dumps(copied, ensure_ascii=False)),
+        )
+    return {"migrated": 1, "rows": sum(copied.values())}
+
