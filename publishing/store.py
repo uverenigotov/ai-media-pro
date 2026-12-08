@@ -393,3 +393,66 @@ def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
         )
     return {"migrated": 1, "rows": sum(copied.values())}
 
+def get_migration_status(db_path: str | Path) -> dict[str, Any]:
+    """Read-only comparison of the SQLite source and Neon Publishing row counts."""
+    if get_database_provider() != "neon_postgresql":
+        return {"provider": "sqlite", "completed": False}
+
+    tables = (
+        "publishing_media",
+        "publication_jobs",
+        "publication_events",
+        "publication_delivery",
+    )
+    source_path = Path(db_path)
+    source_counts: dict[str, int | None] = {table: None for table in tables}
+    source_exists = source_path.is_file()
+    if source_exists:
+        source = sqlite3.connect(
+            "file:" + source_path.resolve().as_posix() + "?mode=ro", uri=True
+        )
+        try:
+            available = {
+                row[0] for row in source.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            for table in tables:
+                if table in available:
+                    source_counts[table] = int(
+                        source.execute('SELECT COUNT(*) FROM "' + table + '"').fetchone()[0]
+                    )
+                else:
+                    source_counts[table] = 0
+        finally:
+            source.close()
+
+    with connect(db_path) as destination:
+        marker = destination.execute(
+            "SELECT completed_at, rows_copied FROM publishing_migrations "
+            "WHERE migration_key=?",
+            ("sqlite-to-neon-v1",),
+        ).fetchone()
+        destination_counts: dict[str, int] = {}
+        for table in tables:
+            row = destination.execute(
+                'SELECT COUNT(*) AS row_count FROM "' + table + '"'
+            ).fetchone()
+            destination_counts[table] = int(row["row_count"])
+
+    copied: dict[str, int] = {}
+    if marker:
+        try:
+            copied = json.loads(marker["rows_copied"] or "{}")
+        except (TypeError, ValueError):
+            copied = {}
+
+    return {
+        "provider": "neon_postgresql",
+        "completed": marker is not None,
+        "completed_at": marker["completed_at"] if marker else None,
+        "rows_copied": copied,
+        "source_exists": source_exists,
+        "source_counts": source_counts,
+        "destination_counts": destination_counts,
+    }
