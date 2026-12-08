@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from publishing.queue import claim_due_jobs, get_delivery, initialize_queue
-from publishing.store import create_jobs, initialize
+from publishing.store import create_jobs, initialize, register_media
 from publishing.telegram import TelegramAdapterError
 from publishing.worker import run_telegram_worker
 
@@ -130,6 +131,49 @@ class TelegramWorkerTests(unittest.TestCase):
             run_telegram_worker(self.db, self.media_dir)
 
         self.assertEqual(get_delivery(self.db, job_id)["status"], "pending")
+
+
+    def test_worker_materializes_remote_media_only_for_delivery_attempt(self):
+        media = {
+            "media_key": "remote-media-key",
+            "original_name": "remote-cover.png",
+            "stored_name": "yandex_disk:publishing_remote.png",
+            "mime_type": "image/png",
+            "size_bytes": 100,
+            "sha256": "remote-sha256",
+        }
+        media_key = register_media(self.db, media)
+        job_id = create_jobs(
+            self.db,
+            platforms=["telegram"],
+            title="Remote media post",
+            caption="Caption",
+            media_key=media_key,
+            status="planned",
+            scheduled_at_utc="2026-12-01T10:00:00+00:00",
+        )[0]
+        initialize_queue(self.db)
+        now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+
+        @contextmanager
+        def fake_materialize(root, stored_media):
+            self.assertEqual(stored_media["stored_name"], "yandex_disk:publishing_remote.png")
+            yield self.root / "temporary-remote-cover.png"
+
+        with patch("publishing.worker.materialize_media", side_effect=fake_materialize) as materialize:
+            with patch(
+                "publishing.worker.publish_job",
+                return_value={"message_id": 991, "chat_id": -100123456, "platform": "telegram"},
+            ) as send:
+                results = run_telegram_worker(
+                    self.db, self.media_dir, worker_id="remote-worker", now=now
+                )
+
+        self.assertEqual(results[0]["job_id"], job_id)
+        self.assertEqual(results[0]["status"], "published")
+        materialize.assert_called_once()
+        send.assert_called_once()
+        self.assertEqual(get_delivery(self.db, job_id)["status"], "published")
 
 
 if __name__ == "__main__":
