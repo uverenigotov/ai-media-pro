@@ -193,6 +193,32 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     )
                 else:
                     st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
+
+                # Read-only diagnostics: reveal the exact SQLite source path and
+                # row counts so a missing source can be distinguished from an
+                # empty or differently configured database.
+                st.markdown("**Диагностика источника SQLite (только чтение)**")
+                st.code(str(db_path.resolve()), language=None)
+                if migration.get("source_exists"):
+                    st.success("Файл SQLite найден. Доступно чтение исходной базы.")
+                    st.table([
+                        {
+                            "Таблица": table,
+                            "Строк в SQLite": migration.get("source_counts", {}).get(table),
+                            "Строк в Neon": migration.get("destination_counts", {}).get(table),
+                        }
+                        for table in migration.get("destination_counts", {})
+                    ])
+                else:
+                    st.error(
+                        "Файл SQLite по указанному пути не найден. Автоматический перенос "
+                        "не может завершиться, пока исходный файл недоступен."
+                    )
+                    st.caption(
+                        "Если SQLite находится в другом месте, проверьте секрет/переменную "
+                        "PUBLISHING_DB_PATH в настройках Streamlit. Ничего не удаляйте и "
+                        "не создавайте новую базу вместо исходной."
+                    )
         except Exception:
             st.warning("Не удалось прочитать статус миграции. Подключение Neon работает, но перенос пока не подтверждён.")
     else:
