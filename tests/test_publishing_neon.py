@@ -6,7 +6,7 @@ from publishing.store import (
     get_database_provider,
     initialize,
     list_jobs,
-    test_database_connection,
+    test_database_connection as check_database_connection,
 )
 
 
@@ -61,7 +61,7 @@ def test_sqlite_fallback_still_initializes_and_creates_jobs(tmp_path, monkeypatc
     monkeypatch.setattr("publishing.store.get_database_url", lambda: "")
     db_path = tmp_path / "publishing.sqlite3"
 
-    assert test_database_connection(db_path)["provider"] == "sqlite"
+    assert check_database_connection(db_path)["provider"] == "sqlite"
     initialize(db_path)
     initialize_queue(db_path)
     job_ids = create_jobs(
