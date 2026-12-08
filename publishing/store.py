@@ -187,7 +187,7 @@ def initialize(db_path: str | Path) -> None:
                 job_id TEXT NOT NULL,
                 event_type TEXT NOT NULL,
                 timestamp_utc TEXT NOT NULL,
-                safe_details TEXT NOT NULL DEFAULT '{}',
+                safe_details TEXT NOT NULL DEFAULT '{{}}',
                 FOREIGN KEY(job_id) REFERENCES publication_jobs(job_id) ON DELETE CASCADE
             );
             """
