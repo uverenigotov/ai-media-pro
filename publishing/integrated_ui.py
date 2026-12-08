@@ -14,7 +14,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import streamlit as st
 
 from media_library import get_media_asset, list_media_assets, read_media_asset
-from publishing.media_store import save_upload
+from publishing.media_store import (
+    check_connection,
+    discard_media,
+    get_storage_provider,
+    is_yandex_bridge_configured,
+    save_upload,
+)
 from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from publishing.store import (
@@ -101,11 +107,31 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         "Безопасный режим: здесь создаются только черновики и задания. "
         "Реальная отправка в социальные сети не выполняется."
     )
-    st.info(
-        "Очередь и файлы пока хранятся в локальных путях приложения. "
-        "До подключения и проверки постоянного приватного диска нельзя считать "
-        "сохранность расписания после перезапуска облачного контейнера гарантированной."
-    )
+    storage_provider = get_storage_provider()
+    if storage_provider == "yandex_disk":
+        st.info(
+            "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
+            "Очередь и задания пока остаются в отдельной SQLite-базе Publishing."
+        )
+        if st.button("🔎 Проверить Yandex Disk Bridge", key="publishing_storage_check"):
+            try:
+                storage_status = check_connection(media_dir)
+                st.success(
+                    f"Связь подтверждена: папка «{storage_status.get('folder', 'Скрины')}», "
+                    f"файлов в хранилище: {storage_status.get('total', 0)}."
+                )
+            except (ValueError, OSError) as exc:
+                st.error(f"Проверка хранилища не пройдена: {exc}")
+    else:
+        st.info(
+            "Файлы Publishing пока сохраняются локально в контейнере приложения. "
+            "Для постоянного хранения выберите yandex_disk через PUBLISHING_STORAGE_PROVIDER."
+        )
+        if is_yandex_bridge_configured():
+            st.caption(
+                "Ключ Bridge настроен, но сейчас выбран локальный режим. "
+                "Для переключения задайте PUBLISHING_STORAGE_PROVIDER = yandex_disk."
+            )
     st.caption(
         "Подключения платформ пока не настроены. Для неподтверждённых интеграций "
         "позже будет предусмотрен ручной переход в официальный кабинет."
@@ -273,11 +299,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             try:
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if uploaded_media is not None:
-                    media = save_upload(
-                        BytesIO(uploaded_media.getvalue()),
-                        uploaded_media.name,
-                        media_dir,
-                    )
+                    media = save_upload(uploaded_media, uploaded_media.name, media_dir)
                 elif selected_asset_id:
                     asset_id = selected_asset_id
                     asset = get_media_asset(main_db_file, asset_id)
@@ -293,7 +315,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 if media:
                     media_key = register_media(db_path, media)
                     if media_key != media["media_key"]:
-                        Path(str(media["path"])).unlink(missing_ok=True)
+                        discard_media(media)
 
                 job_ids = create_jobs(
                     db_path,
