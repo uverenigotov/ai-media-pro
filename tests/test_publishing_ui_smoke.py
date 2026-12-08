@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class PublishingUiSmokeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.db_path = self.root / "publishing.sqlite3"
+        self.media_dir = self.root / "publishing_media"
+        self.previous_env = {
+            key: os.environ.get(key)
+            for key in ("PUBLISHING_DB_PATH", "PUBLISHING_MEDIA_DIR", "PUBLISHING_TIMEZONE")
+        }
+        os.environ["PUBLISHING_DB_PATH"] = str(self.db_path)
+        os.environ["PUBLISHING_MEDIA_DIR"] = str(self.media_dir)
+        os.environ["PUBLISHING_TIMEZONE"] = "Europe/Moscow"
+
+        # AppTest executes this tiny entry point through Streamlit's real
+        # script runner while keeping all database/media writes in temp storage.
+        self.app_script = self.root / "app.py"
+        self.app_script.write_text(
+            "from pathlib import Path\n"
+            "import pandas as pd\n"
+            "import streamlit as st\n"
+            "from media_library import ensure_media_schema\n"
+            "from publishing.integrated_ui import render_publications_ui\n"
+            f"root = Path({str(self.root)!r})\n"
+            "st.session_state['pub_mode_manual'] = 'Запланировать'\n"
+            "main_db = root / 'main.sqlite3'\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        for key, value in self.previous_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.temp.cleanup()
+
+    def test_ui_saves_a_draft_without_sending(self):
+        from streamlit.testing.v1 import AppTest
+        from publishing.store import list_jobs
+
+        draft_script = self.root / "draft_app.py"
+        draft_script.write_text(
+            "from pathlib import Path\n"
+            "import pandas as pd\n"
+            "import streamlit as st\n"
+            "from media_library import ensure_media_schema\n"
+            "from publishing.integrated_ui import render_publications_ui\n"
+            f"root = Path({str(self.root)!r})\n"
+            "main_db = root / 'main.sqlite3'\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
+            encoding="utf-8",
+        )
+        app = AppTest.from_file(str(draft_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        app.text_input(key="pub_title_manual").set_value("UI smoke draft")
+        app.text_area(key="pub_caption_manual").set_value("Test caption")
+        app.multiselect(key="pub_platforms_manual").set_value(["Telegram"])
+        submit = next(item for item in app.button if item.label == "💾 Сохранить подготовку")
+        submit.click().run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        # The UI intentionally calls st.rerun() after saving, so the transient
+        # success banner may not remain in AppTest's final rendered tree.
+        jobs = list_jobs(self.db_path)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["platform"], "telegram")
+        self.assertEqual(jobs[0]["status"], "draft")
+        self.assertEqual(jobs[0]["title"], "UI smoke draft")
+
+    def test_existing_media_library_asset_can_be_attached_without_moving_original(self):
+        from streamlit.testing.v1 import AppTest
+        import json
+        from media_library import ensure_media_schema, list_media_assets, read_media_asset, save_asset_bytes
+        from publishing.store import list_jobs
+
+        main_db = self.root / "main.sqlite3"
+        app_dir = self.root / "app"
+        app_dir.mkdir(exist_ok=True)
+        ensure_media_schema(main_db, app_dir)
+        png_bytes = bytes.fromhex("89504e470d0a1a0a") + b"test-image-payload"
+        asset = save_asset_bytes(
+            main_db, app_dir, png_bytes,
+            original_name="campaign-cover.png",
+            mime_type="image/png",
+        )
+        original_path = app_dir / asset["relative_path"]
+
+        media_script = self.root / "media_app.py"
+        media_script.write_text(
+            "from pathlib import Path\n"
+            "import pandas as pd\n"
+            "import streamlit as st\n"
+            "from media_library import ensure_media_schema\n"
+            "from publishing.integrated_ui import render_publications_ui\n"
+            f"root = Path({str(app_dir)!r})\n"
+            f"main_db = Path({str(main_db)!r})\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
+            encoding="utf-8",
+        )
+        app = AppTest.from_file(str(media_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        asset_label = f"{asset['original_name']} · {asset['id'][:8]}"
+        app.selectbox(key="pub_asset_manual").set_value(asset_label)
+        app.text_input(key="pub_title_manual").set_value("Post with media")
+        app.text_area(key="pub_caption_manual").set_value("Caption")
+        app.multiselect(key="pub_platforms_manual").set_value(["Telegram"])
+        next(item for item in app.button if item.label == "💾 Сохранить подготовку").click()
+        app.run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        jobs = list_jobs(self.db_path)
+        self.assertEqual(len(jobs), 1)
+        self.assertTrue(jobs[0]["media_key"])
+        self.assertEqual(jobs[0]["media_name"], "campaign-cover.png")
+        payload = json.loads(jobs[0]["platform_payload"])
+        self.assertEqual(payload["source_media_asset_id"], asset["id"])
+        self.assertEqual(payload["source_media_sha256"], asset["sha256"])
+        self.assertTrue(original_path.is_file())
+        self.assertEqual(read_media_asset(app_dir, asset), png_bytes)
+        self.assertEqual(len(list_media_assets(main_db)), 1)
+
+    def test_isolated_preview_entrypoint_runs(self):
+        from streamlit.testing.v1 import AppTest
+
+        preview_data = self.root / "isolated_preview_data"
+        keys = ("PUBLISHING_PREVIEW_DATA_DIR", "PUBLISHING_DB_PATH", "PUBLISHING_MEDIA_DIR")
+        previous = {key: os.environ.get(key) for key in keys}
+        try:
+            os.environ["PUBLISHING_PREVIEW_DATA_DIR"] = str(preview_data)
+            os.environ.pop("PUBLISHING_DB_PATH", None)
+            os.environ.pop("PUBLISHING_MEDIA_DIR", None)
+            entrypoint = Path(__file__).resolve().parents[1] / "publishing_preview.py"
+            app = AppTest.from_file(str(entrypoint), default_timeout=20).run()
+            self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+            self.assertTrue(any("ТЕСТОВОЕ ПРИЛОЖЕНИЕ" in item.value for item in app.warning))
+            self.assertTrue((preview_data / "smm_planner_preview.sqlite3").is_file())
+            self.assertTrue((preview_data / "publishing.sqlite3").is_file())
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def test_ui_renders_safe_mode_and_schedule_controls(self):
+        from streamlit.testing.v1 import AppTest
+
+        app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertTrue(any("Безопасный режим" in item.value for item in app.warning))
+        self.assertTrue(any("Публикации и Рассылка" in item.value for item in app.subheader))
+
+        self.assertEqual(
+            next(item for item in app.radio if item.label == "Режим").value,
+            "Запланировать",
+        )
+        self.assertTrue(any(item.label == "Дата публикации" for item in app.date_input))
+        self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
+        self.assertTrue(self.db_path.is_file())
+        self.assertTrue(self.media_dir.parent.is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()

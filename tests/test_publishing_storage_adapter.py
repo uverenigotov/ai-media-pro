@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import os
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+from publishing.media_store import (
+    BridgeRequestError,
+    StorageAdapterError,
+    YandexDiskBridge,
+    _put_signed_url,
+    check_connection,
+    materialize_media,
+    resolve_media_path,
+    save_upload,
+)
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"test-image-payload"
+
+
+class FakeResponse:
+    def __init__(self, status=201):
+        self.status = status
+
+    def read(self, size=-1):
+        return b""
+
+    def close(self):
+        pass
+
+
+class FakeHTTPSConnection:
+    instances = []
+
+    def __init__(self, host, port, timeout):
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.headers = {}
+        self.sent = bytearray()
+        self.request_target = None
+        self.__class__.instances.append(self)
+
+    def putrequest(self, method, target):
+        self.method = method
+        self.request_target = target
+
+    def putheader(self, name, value):
+        self.headers[name.lower()] = value
+
+    def endheaders(self):
+        pass
+
+    def send(self, data):
+        self.sent.extend(data)
+
+    def getresponse(self):
+        return FakeResponse(201)
+
+    def close(self):
+        pass
+
+
+class PublishingStorageAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.previous = {
+            key: os.environ.get(key)
+            for key in ("PUBLISHING_STORAGE_PROVIDER", "PUBLISHING_YANDEX_BRIDGE_API_KEY")
+        }
+        os.environ.pop("PUBLISHING_STORAGE_PROVIDER", None)
+        os.environ.pop("PUBLISHING_YANDEX_BRIDGE_API_KEY", None)
+        FakeHTTPSConnection.instances.clear()
+
+    def tearDown(self):
+        for key, value in self.previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.temp.cleanup()
+
+    def _enable_remote(self):
+        os.environ["PUBLISHING_STORAGE_PROVIDER"] = "yandex_disk"
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+
+    def test_local_provider_remains_default_and_compatible(self):
+        saved = save_upload(BytesIO(PNG), "cover.png", self.root)
+        self.assertEqual(saved["storage_provider"], "local")
+        self.assertEqual(resolve_media_path(self.root, saved["stored_name"]).read_bytes(), PNG)
+
+    def test_signed_put_streams_data_without_bridge_api_key(self):
+        with patch("publishing.media_store.http.client.HTTPSConnection", FakeHTTPSConnection):
+            status = _put_signed_url(
+                "https://upload.example/signed/path?token=temporary",
+                BytesIO(PNG),
+                len(PNG),
+                "image/png",
+            )
+        connection = FakeHTTPSConnection.instances[-1]
+        self.assertEqual(status, 201)
+        self.assertEqual(connection.method, "PUT")
+        self.assertEqual(connection.sent, PNG)
+        self.assertEqual(connection.headers["content-length"], str(len(PNG)))
+        self.assertNotIn("x-api-key", connection.headers)
+
+    def test_remote_upload_uses_upload_link_then_signed_put_and_verifies_metadata(self):
+        self._enable_remote()
+        captured = {}
+
+        def bridge(payload, **kwargs):
+            captured.setdefault("payloads", []).append(payload)
+            if payload["action"] == "upload_link":
+                return {"ok": True, "method": "PUT", "upload_url": "https://upload.example/signed"}
+            if payload["action"] == "get":
+                return {
+                    "ok": True,
+                    "filename": payload["path"],
+                    "content_type": "image/png",
+                    "size": len(PNG),
+                    "inline": True,
+                    "content_base64": base64.b64encode(PNG).decode(),
+                }
+            raise AssertionError(payload)
+
+        def put(url, source, size, mime):
+            captured["put"] = (url, source.read(), size, mime)
+            return 201
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge), patch(
+            "publishing.media_store._put_signed_url", side_effect=put
+        ):
+            saved = save_upload(BytesIO(PNG), "cover.png", self.root)
+
+        self.assertEqual(saved["storage_provider"], "yandex_disk")
+        self.assertTrue(saved["stored_name"].startswith("yandex_disk:publishing_"))
+        self.assertIsNone(saved["path"])
+        self.assertEqual(saved["sha256"], hashlib.sha256(PNG).hexdigest())
+        self.assertEqual(captured["put"][1], PNG)
+        self.assertEqual(captured["put"][2:], (len(PNG), "image/png"))
+        self.assertEqual(captured["payloads"][0]["action"], "upload_link")
+        self.assertFalse(captured["payloads"][0]["overwrite"])
+
+    def test_duplicate_remote_upload_is_reused_only_after_checksum_verification(self):
+        self._enable_remote()
+        calls = []
+
+        def bridge(payload, **kwargs):
+            calls.append(payload["action"])
+            if payload["action"] == "upload_link":
+                raise BridgeRequestError("conflict", http_status=502, upstream_status=409)
+            return {
+                "ok": True,
+                "filename": payload["path"],
+                "content_type": "image/png",
+                "size": len(PNG),
+                "inline": True,
+                "content_base64": base64.b64encode(PNG).decode(),
+            }
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge):
+            saved = save_upload(BytesIO(PNG), "cover.png", self.root)
+        self.assertTrue(saved["stored_name"].startswith("yandex_disk:"))
+        self.assertEqual(calls, ["upload_link", "get", "get"])
+
+    def test_remote_download_checks_size_and_sha(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        response = {
+            "ok": True,
+            "filename": "cover.png",
+            "content_type": "image/png",
+            "size": len(PNG),
+            "inline": True,
+            "content_base64": base64.b64encode(PNG).decode(),
+        }
+        target = self.root / "downloaded.png"
+        with patch("publishing.media_store._bridge_request", return_value=response):
+            result = YandexDiskBridge().download_file(
+                "publishing_test.png",
+                target,
+                expected_sha256=hashlib.sha256(PNG).hexdigest(),
+            )
+        self.assertEqual(result.read_bytes(), PNG)
+
+    def test_remote_download_rejects_bad_checksum(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        response = {
+            "ok": True,
+            "size": len(PNG),
+            "inline": True,
+            "content_base64": base64.b64encode(PNG).decode(),
+        }
+        with patch("publishing.media_store._bridge_request", return_value=response):
+            with self.assertRaisesRegex(StorageAdapterError, "Контрольная сумма"):
+                YandexDiskBridge().download_file(
+                    "file.png", self.root / "bad.png", expected_sha256="bad"
+                )
+
+    def test_materialize_remote_file_downloads_to_temporary_local_path(self):
+        media = {
+            "stored_name": "yandex_disk:publishing_test.png",
+            "original_name": "cover.png",
+            "sha256": "abc",
+        }
+
+        def fake_download(remote_path, target, expected_sha256=None):
+            Path(target).write_bytes(PNG)
+            return Path(target)
+
+        with patch.object(YandexDiskBridge, "download_file", side_effect=fake_download):
+            with materialize_media(self.root, media) as path:
+                self.assertEqual(path.read_bytes(), PNG)
+                self.assertTrue(path.is_file())
+            self.assertFalse(path.exists())
+
+    def test_connection_check_uses_read_only_list_action(self):
+        self._enable_remote()
+        with patch(
+            "publishing.media_store._bridge_request",
+            return_value={"ok": True, "folder": "Скрины", "total": 12},
+        ) as request:
+            status = check_connection(self.root)
+        self.assertEqual(status["provider"], "yandex_disk")
+        self.assertEqual(status["total"], 12)
+        self.assertEqual(request.call_args.args[0]["action"], "list")
+
+    def test_local_traversal_protection_remains(self):
+        with self.assertRaises(ValueError):
+            resolve_media_path(self.root, "../outside.png")
+
+
+    def test_large_remote_download_streams_from_temporary_signed_url(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        payload = b"large-video-chunk-" * 180000
+        response = {
+            "ok": True,
+            "filename": "video.mp4",
+            "content_type": "video/mp4",
+            "size": len(payload),
+            "inline": False,
+            "download_url": "https://download.example/temporary-signed-url",
+        }
+        target = self.root / "large-video.mp4"
+        with patch("publishing.media_store._bridge_request", return_value=response), patch(
+            "publishing.media_store.urlopen", return_value=BytesIO(payload)
+        ) as download:
+            result = YandexDiskBridge().download_file(
+                "publishing_video.mp4",
+                target,
+                expected_sha256=hashlib.sha256(payload).hexdigest(),
+            )
+        self.assertEqual(result.stat().st_size, len(payload))
+        self.assertEqual(hashlib.sha256(result.read_bytes()).hexdigest(), hashlib.sha256(payload).hexdigest())
+        download.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

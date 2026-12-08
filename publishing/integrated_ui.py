@@ -1,0 +1,395 @@
+"""Publishing interface embedded in the main AI MEDIA PRO planner.
+
+This module only prepares drafts/scheduled jobs. It never sends content to platforms.
+"""
+from __future__ import annotations
+
+import os
+from datetime import date, datetime, time, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import streamlit as st
+
+from media_library import get_media_asset, list_media_assets, read_media_asset
+from publishing.media_store import (
+    check_connection,
+    discard_media,
+    get_storage_provider,
+    is_yandex_bridge_configured,
+    save_upload,
+)
+from publishing.queue import get_delivery, initialize_queue
+from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
+from publishing.store import (
+    create_jobs,
+    get_events,
+    initialize,
+    list_jobs,
+    normalize_schedule,
+    register_media,
+)
+
+PLATFORM_LABELS = {
+    "YouTube": "youtube",
+    "TikTok": "tiktok",
+    "Instagram": "instagram",
+    "Facebook": "facebook",
+    "VK": "vk",
+    "Telegram": "telegram",
+    "MAX": "max",
+    "Google Business Profile": "google_business_profile",
+    "Яндекс Карты": "yandex_maps",
+}
+DELIVERY_LABELS = {
+    "pending": "В очереди — ожидает worker",
+    "processing": "Обрабатывается",
+    "published": "Опубликовано",
+    "failed": "Ошибка — нужна проверка",
+    "cancelled": "Отменено",
+}
+JOB_LABELS = {"draft": "Черновик", "planned": "Запланировано", "cancelled": "Отменено"}
+MEDIA_EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+
+
+def _asset_upload_name(asset: dict[str, Any]) -> str:
+    """Use the verified MIME type, not a possibly misleading source extension."""
+    original = Path(_clean_text(asset.get("original_name")) or "media")
+    extension = MEDIA_EXTENSIONS.get(_clean_text(asset.get("mime_type")).lower())
+    if not extension:
+        raise ValueError("Этот тип изображения не поддерживается публикациями.")
+    return f"{original.stem or 'media'}{extension}"
+
+
+def _clean_text(value: Any) -> str:
+    """Convert nullable dataframe values to clean display text."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if text.lower() in {"nan", "nat", "<na>"}:
+        return ""
+    return text
+
+
+def _today_in_timezone(timezone_name: str, now: datetime | None = None) -> date:
+    """Return today's date in the selected IANA timezone, not the server timezone."""
+    try:
+        zone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Неизвестный часовой пояс: {timezone_name}") from exc
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        raise ValueError("Для расчёта даты требуется время с указанием часового пояса.")
+    return current.astimezone(zone).date()
+
+
+def _post_label(post: dict[str, Any]) -> str:
+    post_id = _clean_text(post.get("id")) or "?"
+    title = _clean_text(post.get("title")) or "Без заголовка"
+    pub_date = _clean_text(post.get("pub_date")) or "без даты"
+    return f"#{post_id} · {title} · {pub_date}"
+
+
+def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
+    root = Path(app_dir).resolve()
+    db_path = Path(os.getenv("PUBLISHING_DB_PATH", root / "data" / "publishing.sqlite3"))
+    media_dir = Path(os.getenv("PUBLISHING_MEDIA_DIR", root / "data" / "publishing_media"))
+    default_zone = os.getenv("PUBLISHING_TIMEZONE", "Europe/Moscow")
+
+    initialize(db_path)
+    initialize_queue(db_path)
+
+    st.subheader("📣 Публикации и Рассылка")
+    st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
+    st.warning(
+        "Безопасный режим: здесь создаются только черновики и задания. "
+        "Реальная отправка в социальные сети не выполняется."
+    )
+    storage_provider = get_storage_provider()
+    if storage_provider == "yandex_disk":
+        st.info(
+            "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
+            "Очередь и задания пока остаются в отдельной SQLite-базе Publishing."
+        )
+        if st.button("🔎 Проверить Yandex Disk Bridge", key="publishing_storage_check"):
+            try:
+                storage_status = check_connection(media_dir)
+                st.success(
+                    f"Связь подтверждена: папка «{storage_status.get('folder', 'Скрины')}», "
+                    f"файлов в хранилище: {storage_status.get('total', 0)}."
+                )
+            except (ValueError, OSError) as exc:
+                st.error(f"Проверка хранилища не пройдена: {exc}")
+    else:
+        st.info(
+            "Файлы Publishing пока сохраняются локально в контейнере приложения. "
+            "Для постоянного хранения выберите yandex_disk через PUBLISHING_STORAGE_PROVIDER."
+        )
+        if is_yandex_bridge_configured():
+            st.caption(
+                "Ключ Bridge настроен, но сейчас выбран локальный режим. "
+                "Для переключения задайте PUBLISHING_STORAGE_PROVIDER = yandex_disk."
+            )
+    st.caption(
+        "Подключения платформ пока не настроены. Для неподтверждённых интеграций "
+        "позже будет предусмотрен ручной переход в официальный кабинет."
+    )
+    telegram_state = (
+        "Секреты заданы · API ещё не проверен"
+        if is_telegram_configured()
+        else "Не подключено · нужны отдельные реквизиты Publishing"
+    )
+    st.table([
+        {
+            "Площадка": name,
+            "Состояние": telegram_state if name == "Telegram"
+            else "Не подключено · подготовка доступна",
+        }
+        for name in PLATFORM_LABELS
+    ])
+    if is_telegram_configured():
+        if st.button("🔎 Проверить Telegram и права канала", key="publishing_telegram_check"):
+            try:
+                connection = verify_telegram_connection()
+                bot_name = f"@{connection['bot_username']}" if connection["bot_username"] else "бот"
+                st.success(
+                    f"Подключение подтверждено: {bot_name} → "
+                    f"{connection['chat_title']}. Право публикации есть. "
+                    "Тестовое сообщение не отправлялось."
+                )
+            except TelegramAdapterError as exc:
+                st.error(str(exc))
+    else:
+        st.caption(
+            "Для проверки Telegram добавьте отдельные PUBLISHING_TELEGRAM_BOT_TOKEN "
+            "и PUBLISHING_TELEGRAM_CHAT_ID в Secrets основного приложения."
+        )
+
+    posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
+    post_by_id = {str(p.get("id")): p for p in posts}
+    post_choices = ["— Без исходного поста —"] + [
+        _post_label(p) for p in posts
+    ]
+    label_to_id = {
+        _post_label(p): str(p.get("id")) for p in posts
+    }
+
+    st.markdown("### 1. Подготовить публикацию")
+    selected_post_label = st.selectbox(
+        "Взять содержание из сохранённого поста",
+        post_choices,
+        key="publishing_source_post",
+    )
+    source_post_id = label_to_id.get(selected_post_label)
+    source_post = post_by_id.get(source_post_id, {}) if source_post_id else {}
+
+    post_key = source_post_id or "manual"
+    title_default = _clean_text(source_post.get("title"))
+    content_default = _clean_text(source_post.get("content"))
+    hashtags_default = _clean_text(source_post.get("hashtags"))
+    caption_default = "\n\n".join(x for x in (content_default, hashtags_default) if x.strip())
+
+    with st.form("integrated_publishing_prepare"):
+        title = st.text_input("Заголовок", value=title_default, key=f"pub_title_{post_key}")
+        caption = st.text_area(
+            "Текст публикации и хэштеги",
+            value=caption_default,
+            height=180,
+            key=f"pub_caption_{post_key}",
+        )
+        description = st.text_area(
+            "Дополнительное описание (необязательно)",
+            height=90,
+            key=f"pub_description_{post_key}",
+        )
+        selected_platforms = st.multiselect(
+            "Площадки — для каждой будет создано отдельное задание",
+            list(PLATFORM_LABELS),
+            default=[_clean_text(source_post.get("channel"))]
+            if _clean_text(source_post.get("channel")) in PLATFORM_LABELS else [],
+            key=f"pub_platforms_{post_key}",
+        )
+
+        assets = [
+            asset for asset in list_media_assets(main_db_file)
+            if str(asset.get("mime_type") or "").lower() in
+            {"image/jpeg", "image/png", "image/webp"}
+        ]
+        asset_options = {"— Без изображения —": None}
+        for asset in assets:
+            asset_options[
+                f"{asset.get('original_name')} · {str(asset.get('id'))[:8]}"
+            ] = str(asset.get("id"))
+        selected_asset_label = st.selectbox(
+            "Изображение из существующей медиатеки",
+            list(asset_options),
+            key=f"pub_asset_{post_key}",
+        )
+        uploaded_media = st.file_uploader(
+            "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV)",
+            type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov"],
+            key=f"pub_upload_{post_key}",
+            help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
+        )
+
+        schedule_mode = st.radio(
+            "Режим",
+            ["Сохранить черновик", "Запланировать"],
+            horizontal=True,
+            key=f"pub_mode_{post_key}",
+        )
+        timezone_name = st.text_input(
+            "Часовой пояс IANA",
+            value=default_zone,
+            key=f"pub_zone_{post_key}",
+            help="Например, Europe/Moscow или Europe/Berlin",
+        )
+        planned_at = None
+        if schedule_mode == "Запланировать":
+            try:
+                local_today = _today_in_timezone(timezone_name)
+            except ValueError as exc:
+                st.error(str(exc))
+                local_today = datetime.now(timezone.utc).date()
+            col_date, col_time = st.columns(2)
+            with col_date:
+                planned_date = st.date_input(
+                    "Дата публикации",
+                    value=local_today + timedelta(days=1),
+                    min_value=local_today,
+                    key=f"pub_date_{post_key}",
+                )
+            with col_time:
+                planned_time = st.time_input(
+                    "Время публикации",
+                    value=time(12, 0),
+                    step=timedelta(minutes=5),
+                    key=f"pub_time_{post_key}",
+                )
+            try:
+                planned_at = normalize_schedule(
+                    datetime.combine(planned_date, planned_time), timezone_name
+                )
+                st.caption(f"Время сохранится в UTC: {planned_at}")
+            except ValueError as exc:
+                st.error(str(exc))
+
+        submitted = st.form_submit_button(
+            "💾 Сохранить подготовку", type="primary", use_container_width=True
+        )
+
+    if submitted:
+        if not title.strip() and not caption.strip():
+            st.error("Добавьте заголовок или текст публикации.")
+        elif not selected_platforms:
+            st.error("Выберите хотя бы одну площадку.")
+        elif schedule_mode == "Запланировать" and not planned_at:
+            st.error("Проверьте часовой пояс, дату и время.")
+        elif (
+            schedule_mode == "Запланировать"
+            and datetime.fromisoformat(planned_at) <= datetime.now(timezone.utc)
+        ):
+            st.error("Дата и время публикации должны быть в будущем.")
+        else:
+            media_key = None
+            media = None
+            asset_id = None
+            try:
+                selected_asset_id = asset_options.get(selected_asset_label)
+                if uploaded_media is not None:
+                    media = save_upload(uploaded_media, uploaded_media.name, media_dir)
+                elif selected_asset_id:
+                    asset_id = selected_asset_id
+                    asset = get_media_asset(main_db_file, asset_id)
+                    if not asset:
+                        raise ValueError("Выбранный файл больше не найден в медиатеке.")
+                    data = read_media_asset(root, asset)
+                    media = save_upload(
+                        BytesIO(data),
+                        _asset_upload_name(asset),
+                        media_dir,
+                    )
+
+                if media:
+                    media_key = register_media(db_path, media)
+                    if media_key != media["media_key"]:
+                        discard_media(media)
+
+                job_ids = create_jobs(
+                    db_path,
+                    platforms=[PLATFORM_LABELS[name] for name in selected_platforms],
+                    title=title.strip(),
+                    caption=caption.strip(),
+                    description=description.strip(),
+                    media_key=media_key,
+                    scheduled_at_utc=planned_at,
+                    timezone_name=timezone_name,
+                    status="planned" if schedule_mode == "Запланировать" else "draft",
+                    source_post_id=source_post_id,
+                    platform_payloads={
+                        PLATFORM_LABELS[name]: {
+                            "source_media_asset_id": asset_id,
+                            "source_media_sha256": media["sha256"] if media_key and media else None,
+                            "source_media_type": media["mime_type"] if media_key and media else None,
+                            "media_source": "media_library" if asset_id else "direct_upload",
+                        }
+                        for name in selected_platforms
+                    } if media_key else None,
+                )
+                initialize_queue(db_path)
+                st.success(
+                    f"Создано отдельных заданий: {len(job_ids)}. "
+                    "Отправка не выполнялась."
+                )
+                st.rerun()
+            except (ValueError, OSError) as exc:
+                st.error(f"Не удалось сохранить подготовку: {exc}")
+
+    st.markdown("---")
+    st.markdown("### 2. Очередь и подготовленные публикации")
+    jobs = list_jobs(db_path)
+    if not jobs:
+        st.info("Пока нет подготовленных публикаций.")
+        return
+
+    for job in jobs:
+        with st.container(border=True):
+            left, right = st.columns([3, 1])
+            with left:
+                st.markdown(
+                    f"**{job['title'] or 'Без заголовка'}** · "
+                    f"{job['platform'].upper()}"
+                )
+                st.caption(
+                    f"Исходный пост: #{job['source_post_id']}"
+                    if job.get("source_post_id") else "Создано без исходного поста"
+                )
+                st.caption(job["caption"][:260] if job["caption"] else "Без текста")
+                st.caption(f"Медиа: {job.get('media_name') or 'не прикреплено'}")
+                st.caption(
+                    f"UTC: {job.get('scheduled_at_utc') or 'не задано'} · "
+                    f"часовой пояс: {job['timezone_name']}"
+                )
+            with right:
+                delivery = get_delivery(db_path, job["job_id"])
+                status = (
+                    DELIVERY_LABELS.get(delivery["status"], delivery["status"])
+                    if delivery else JOB_LABELS.get(job["status"], job["status"])
+                )
+                st.write(status)
+                if delivery:
+                    st.caption(f"Попытки worker: {delivery['attempts']}")
+                    if delivery.get("safe_error_message"):
+                        st.caption(delivery["safe_error_message"])
+            with st.expander("История задания"):
+                events = get_events(db_path, job["job_id"])
+                if not events:
+                    st.caption("Событий пока нет.")
+                else:
+                    for event in events:
+                        st.caption(
+                            f"{event['timestamp_utc']} · {event['event_type']} · "
+                            f"{event['safe_details']}"
+                        )
