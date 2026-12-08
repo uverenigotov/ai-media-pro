@@ -424,6 +424,24 @@ def get_migration_status(db_path: str | Path) -> dict[str, Any]:
                     )
                 else:
                     source_counts[table] = 0
+            # The migration backfills queue rows for planned jobs that had no
+            # delivery row in the old SQLite database. Compare against that
+            # expected post-migration count, not the pre-migration count.
+            if "publication_jobs" in available:
+                missing_delivery = 0
+                if "publication_delivery" in available:
+                    missing_delivery = int(source.execute(
+                        """SELECT COUNT(*) FROM publication_jobs j
+                           LEFT JOIN publication_delivery d ON d.job_id=j.job_id
+                           WHERE j.status='planned' AND d.job_id IS NULL"""
+                    ).fetchone()[0])
+                else:
+                    missing_delivery = int(source.execute(
+                        "SELECT COUNT(*) FROM publication_jobs WHERE status='planned'"
+                    ).fetchone()[0])
+                source_counts["publication_delivery"] = (
+                    int(source_counts["publication_delivery"] or 0) + missing_delivery
+                )
         finally:
             source.close()
 
