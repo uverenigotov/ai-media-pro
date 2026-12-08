@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from uuid import uuid4
 
-from publishing.store import connect, utc_now
+from publishing.store import connect, migrate_sqlite_to_postgres, utc_now
 
 
 def _iso(value: datetime | str | None) -> str:
@@ -54,11 +54,16 @@ def initialize_queue(db_path: str | Path) -> None:
             """
         )
         conn.execute(
-            """INSERT OR IGNORE INTO publication_delivery
+            """INSERT INTO publication_delivery
                (job_id,status,available_at_utc,created_at,updated_at)
                SELECT job_id,'pending',COALESCE(scheduled_at_utc,created_at),created_at,updated_at
-               FROM publication_jobs WHERE status='planned'"""
+               FROM publication_jobs WHERE status='planned'
+               ON CONFLICT (job_id) DO NOTHING"""
         )
+
+    # When Neon is configured, preserve the old SQLite data by copying it once.
+    # The source database remains untouched and the migration is idempotent.
+    migrate_sqlite_to_postgres(db_path)
 
 
 def enqueue_job(db_path: str | Path, job_id: str, available_at_utc: str | None = None) -> None:
@@ -120,7 +125,7 @@ def claim_due_jobs(
     owner = worker_id or uuid4().hex
     claimed: list[dict[str, Any]] = []
     with connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("BEGIN")
         # A crashed worker cannot hold a task forever. Expired leases return to pending.
         # When a worker is platform-specific, do not release another platform's leases.
         lease_filter = ""
