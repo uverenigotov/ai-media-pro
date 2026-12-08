@@ -131,6 +131,23 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertEqual(read_media_asset(app_dir, asset), png_bytes)
         self.assertEqual(len(list_media_assets(main_db)), 1)
 
+    def test_media_library_gif_and_legacy_png_types_are_supported(self):
+        from publishing.integrated_ui import _asset_media_type, _asset_upload_name
+
+        gif_asset = {
+            "mime_type": "image/gif",
+            "original_name": "Gemini_Generated_Gif_xxse86xxse86xxse.gif",
+        }
+        legacy_png_asset = {
+            "mime_type": "application/octet-stream",
+            "original_name": "AI_Media_pro.png",
+        }
+
+        self.assertEqual(_asset_media_type(gif_asset), "image/gif")
+        self.assertEqual(_asset_upload_name(gif_asset), gif_asset["original_name"])
+        self.assertEqual(_asset_media_type(legacy_png_asset), "image/png")
+        self.assertEqual(_asset_upload_name(legacy_png_asset), "AI_Media_pro.png")
+
     def test_isolated_preview_entrypoint_runs(self):
         from streamlit.testing.v1 import AppTest
 
