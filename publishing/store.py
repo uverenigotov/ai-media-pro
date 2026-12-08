@@ -306,9 +306,14 @@ def get_events(db_path: str | Path, job_id: str) -> list[dict[str, Any]]:
 
 
 def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
-    """Copy the existing Publishing SQLite data into Neon once, without deleting SQLite."""
+    """Copy the existing Publishing SQLite data into Neon once, without deleting SQLite.
+
+    An empty legacy marker is treated as incomplete so a migration that ran before
+    the SQLite file was available can be safely retried later.
+    """
     if get_database_provider() != "neon_postgresql":
         return {"migrated": 0, "rows": 0}
+
     source_path = Path(db_path)
     with connect(db_path) as destination:
         destination.execute(
@@ -319,54 +324,71 @@ def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
             )"""
         )
         marker = destination.execute(
-            "SELECT migration_key FROM publishing_migrations WHERE migration_key=?",
+            "SELECT migration_key, rows_copied FROM publishing_migrations WHERE migration_key=?",
             ("sqlite-to-neon-v1",),
         ).fetchone()
+
+        marker_rows: dict[str, int] = {}
         if marker:
+            try:
+                marker_rows = json.loads(marker["rows_copied"] or "{}")
+            except (TypeError, ValueError):
+                marker_rows = {}
+            if marker_rows:
+                return {"migrated": 0, "rows": 0}
+
+        # Do not record a successful migration when the source file is absent.
+        # This allows a later app start to retry when the persistent SQLite file
+        # becomes available, while leaving Neon and SQLite data untouched.
+        if not source_path.is_file():
             return {"migrated": 0, "rows": 0}
 
         copied: dict[str, int] = {}
-        if source_path.is_file():
-            source = sqlite3.connect(f"file:{source_path.resolve().as_posix()}?mode=ro", uri=True)
-            source.row_factory = sqlite3.Row
-            try:
-                existing = {
+        source = sqlite3.connect(
+            "file:" + source_path.resolve().as_posix() + "?mode=ro", uri=True
+        )
+        source.row_factory = sqlite3.Row
+        try:
+            existing = {
+                row["name"] for row in source.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            for table in (
+                "publishing_media",
+                "publication_jobs",
+                "publication_events",
+                "publication_delivery",
+            ):
+                if table not in existing:
+                    continue
+                columns = [
                     row["name"] for row in source.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table'"
+                        'PRAGMA table_info("' + table + '")'
                     ).fetchall()
-                }
-                for table in (
-                    "publishing_media",
-                    "publication_jobs",
-                    "publication_events",
-                    "publication_delivery",
-                ):
-                    if table not in existing:
-                        continue
-                    columns = [
-                        row["name"] for row in source.execute(
-                            f'PRAGMA table_info("{table}")'
-                        ).fetchall()
-                    ]
-                    if not columns:
-                        continue
-                    rows = source.execute(f'SELECT * FROM "{table}"').fetchall()
-                    if not rows:
-                        copied[table] = 0
-                        continue
-                    column_sql = ", ".join(f'"{name}"' for name in columns)
-                    placeholders = ", ".join("?" for _ in columns)
-                    insert_sql = (
-                        f'INSERT INTO "{table}" ({column_sql}) VALUES ({placeholders}) '
-                        "ON CONFLICT DO NOTHING"
-                    )
-                    destination.executemany(
-                        insert_sql,
-                        [tuple(row[name] for name in columns) for row in rows],
-                    )
-                    copied[table] = len(rows)
-            finally:
-                source.close()
+                ]
+                if not columns:
+                    continue
+                rows = source.execute('SELECT * FROM "' + table + '"').fetchall()
+                copied[table] = len(rows)
+                if not rows:
+                    continue
+                column_sql = ", ".join('"' + name + '"' for name in columns)
+                placeholders = ", ".join("?" for _ in columns)
+                insert_sql = (
+                    'INSERT INTO "' + table + '" (' + column_sql + ') VALUES (' + placeholders + ') '
+                    "ON CONFLICT DO NOTHING"
+                )
+                destination.executemany(
+                    insert_sql,
+                    [tuple(row[name] for name in columns) for row in rows],
+                )
+        finally:
+            source.close()
+
+        # An empty or unrelated SQLite file is not a successful migration.
+        if not copied:
+            return {"migrated": 0, "rows": 0}
 
         # Ensure every migrated planned job has a queue row, even if the
         # source SQLite database predates the delivery-queue table.
@@ -384,13 +406,27 @@ def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
                 EXISTS(SELECT 1 FROM publication_events)
             )"""
         )
-        destination.execute(
-            """INSERT INTO publishing_migrations
-               (migration_key, completed_at, rows_copied)
-               VALUES (?, ?, ?)
-               ON CONFLICT (migration_key) DO NOTHING""",
-            ("sqlite-to-neon-v1", utc_now(), json.dumps(copied, ensure_ascii=False)),
+
+        marker_values = (
+            utc_now(),
+            json.dumps(copied, ensure_ascii=False),
+            "sqlite-to-neon-v1",
         )
+        if marker:
+            destination.execute(
+                """UPDATE publishing_migrations
+                   SET completed_at=?, rows_copied=?
+                   WHERE migration_key=?""",
+                marker_values,
+            )
+        else:
+            destination.execute(
+                """INSERT INTO publishing_migrations
+                   (completed_at, rows_copied, migration_key)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT (migration_key) DO NOTHING""",
+                marker_values,
+            )
     return {"migrated": 1, "rows": sum(copied.values())}
 
 def get_migration_status(db_path: str | Path) -> dict[str, Any]:
@@ -467,7 +503,8 @@ def get_migration_status(db_path: str | Path) -> dict[str, Any]:
 
     return {
         "provider": "neon_postgresql",
-        "completed": marker is not None,
+        "completed": marker is not None and bool(copied),
+        "marker_found": marker is not None,
         "completed_at": marker["completed_at"] if marker else None,
         "rows_copied": copied,
         "source_exists": source_exists,
