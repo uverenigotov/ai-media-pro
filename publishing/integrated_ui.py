@@ -27,11 +27,14 @@ from publishing.telegram import TelegramAdapterError, is_telegram_configured, ve
 from publishing.store import (
     create_jobs,
     get_events,
+    get_database_provider,
     initialize,
     list_jobs,
     list_media,
     normalize_schedule,
     register_media,
+    test_database_connection,
+    DatabaseConnectionError,
 )
 
 PLATFORM_LABELS = {
@@ -129,10 +132,30 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     media_dir = Path(os.getenv("PUBLISHING_MEDIA_DIR", root / "data" / "publishing_media"))
     default_zone = os.getenv("PUBLISHING_TIMEZONE", "Europe/Moscow")
 
-    initialize(db_path)
-    initialize_queue(db_path)
-
     st.subheader("📣 Публикации и Рассылка")
+    try:
+        database_status = test_database_connection(db_path)
+        initialize(db_path)
+        initialize_queue(db_path)
+    except DatabaseConnectionError:
+        st.error(
+            "Не удалось подключиться к базе Publishing. Если задан DATABASE_URL, "
+            "проверьте секрет Neon в Streamlit → Settings → Secrets. "
+            "SQLite-файл не удалён и автоматически не перезаписывается."
+        )
+        return
+    except Exception:
+        st.error(
+            "Не удалось подготовить базу Publishing. Данные не удалялись. "
+            "Проверьте доступность базы и настройки приложения."
+        )
+        return
+
+    if database_status["provider"] == "neon_postgresql":
+        st.success("База Publishing: Neon PostgreSQL · подключение SELECT 1 подтверждено")
+        st.caption("Существующая SQLite-база сохранена. При первом запуске её данные копируются в Neon без удаления оригинала.")
+    else:
+        st.info("База Publishing: локальная SQLite. Для подключения Neon задайте DATABASE_URL в Streamlit Secrets.")
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
     st.warning(
         "Безопасный режим: здесь создаются только черновики и задания. "
