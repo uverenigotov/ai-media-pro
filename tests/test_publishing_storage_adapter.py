@@ -220,7 +220,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
     def test_connection_check_uses_read_only_list_action(self):
-        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        self._enable_remote()
         with patch(
             "publishing.media_store._bridge_request",
             return_value={"ok": True, "folder": "Скрины", "total": 12},
