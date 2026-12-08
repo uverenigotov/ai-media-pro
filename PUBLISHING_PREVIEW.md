@@ -1,30 +1,27 @@
-# Отдельный предпросмотр раздела публикаций AI MEDIA PRO
+# Publishing preview entrypoint (legacy test harness)
 
-Это временная тестовая точка входа. Она нужна, чтобы открыть новый раздел публикаций отдельно от действующего приложения.
+The canonical development branch for Publishing is:
 
-## Как создать отдельный предпросмотр в Streamlit Community Cloud
+`feature/ai-media-pro-integrated-publishing`
 
-1. Откройте Streamlit Community Cloud и выберите **Create app**.
-2. Укажите репозиторий `uverenigotov/ai-media-pro`.
-3. Выберите ветку `feature/ai-media-pro-integrated-publishing`.
-4. В поле **Main file path** укажите `publishing_preview.py`.
-5. Создайте приложение. Не изменяйте настройки уже работающего приложения AI MEDIA PRO.
+The actual integrated Publishing interface is called from the existing
+`smm_planner_pro_vmf.py` navigation menu. It is not necessary to create a
+second Streamlit application to use that integrated interface.
 
-## Безопасность теста
+## About `publishing_preview.py`
 
-- Не нужны API-ключи социальных сетей, OAuth или платные API.
-- Приложение создаёт отдельную тестовую SQLite-базу и отдельную папку файлов.
-- Используются только черновики и запланированные задания; отправка отключена.
-- Файловая система Streamlit Community Cloud может быть временной. Не используйте предпросмотр для хранения настоящих публикаций или важных файлов.
-- Не загружайте конфиденциальные материалы.
-- URL предпросмотра выдаст сам Streamlit после создания приложения.
+This file is retained only as an isolated smoke-test entrypoint. It uses its
+own SQLite database and media directory and is not the production interface.
 
-## Что проверить
+**Do not create a new Streamlit app from this file. Do not change the settings
+of the existing AI MEDIA PRO app based only on this document.** The existing
+app must first be confirmed to run the canonical branch and the
+`smm_planner_pro_vmf.py` main file before branch changes can appear there.
 
-1. Открывается ли раздел без ошибок.
-2. Создаётся ли черновик для одной площадки.
-3. Создаются ли отдельные задания при выборе нескольких площадок.
-4. Отображается ли запланированная дата и выбранный часовой пояс.
-5. Сохраняется ли изображение-копия, не изменяя исходный файл медиатеки.
+## Safety boundaries
 
-Этот файл не является заменой основного приложения и не должен подключаться к рабочей базе публикаций.
+- This preview entrypoint is not the production publishing workflow.
+- It stores test data separately from the main planner.
+- Real social publishing is disabled.
+- Streamlit Community Cloud storage may be ephemeral.
+- Do not upload confidential or irreplaceable files.
