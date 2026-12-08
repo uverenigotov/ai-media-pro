@@ -154,7 +154,14 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         "в Neon могли быть записи до миграции. Нужна отдельная сверка ключей."
                     )
             else:
-                st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
+                if migration.get("marker_found"):
+                    st.warning(
+                        "Найдена старая отметка миграции без списка перенесённых таблиц. "
+                        "Миграция считается неподтверждённой; приложение повторит попытку, "
+                        "если исходный SQLite-файл доступен."
+                    )
+                else:
+                    st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
         except Exception:
             st.warning("Не удалось прочитать статус миграции. Подключение Neon работает, но перенос пока не подтверждён.")
     else:
