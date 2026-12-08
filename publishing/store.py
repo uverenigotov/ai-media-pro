@@ -167,7 +167,7 @@ def initialize(db_path: str | Path) -> None:
                 title TEXT NOT NULL DEFAULT '',
                 caption TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL DEFAULT '',
-                platform_payload TEXT NOT NULL DEFAULT '{}',
+                platform_payload TEXT NOT NULL DEFAULT '{{}}',
                 scheduled_at_utc TEXT,
                 timezone_name TEXT NOT NULL DEFAULT 'UTC',
                 status TEXT NOT NULL CHECK(status IN ('draft','planned','cancelled')),
