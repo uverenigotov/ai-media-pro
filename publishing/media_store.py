@@ -321,9 +321,18 @@ class YandexDiskBridge:
         spool, size, digest, prefix = _prepare_upload(upload, limit)
         try:
             mime_type = _sniff(prefix, extension)
+            # Canonical MIME extensions make .jpg/.jpeg copies share one remote key.
+            canonical_extension = {
+                "image/jpeg": ".jpg",
+                "image/png": ".png",
+                "image/webp": ".webp",
+                "image/gif": ".gif",
+                "video/mp4": ".mp4",
+                "video/quicktime": ".mov",
+            }[mime_type]
             # A deterministic name avoids creating duplicate remote copies.
             # The deployed Bridge stores files inside its configured Скрины folder.
-            remote_path = f"publishing_{digest}{extension}"
+            remote_path = f"publishing_{digest}{canonical_extension}"
             try:
                 link = _bridge_request({
                     "action": "upload_link",
