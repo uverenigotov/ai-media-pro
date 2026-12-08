@@ -19,6 +19,7 @@ from publishing.media_store import (
     discard_media,
     get_storage_provider,
     is_yandex_bridge_configured,
+    materialize_media,
     save_upload,
 )
 from publishing.queue import get_delivery, initialize_queue
@@ -28,6 +29,7 @@ from publishing.store import (
     get_events,
     initialize,
     list_jobs,
+    list_media,
     normalize_schedule,
     register_media,
 )
@@ -51,13 +53,42 @@ DELIVERY_LABELS = {
     "cancelled": "Отменено",
 }
 JOB_LABELS = {"draft": "Черновик", "planned": "Запланировано", "cancelled": "Отменено"}
-MEDIA_EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MEDIA_EXTENSIONS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+MEDIA_SUFFIX_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _asset_media_type(asset: dict[str, Any]) -> str:
+    """Normalize legacy MIME aliases and fall back to the recorded filename extension."""
+    mime_type = _clean_text(asset.get("mime_type")).lower()
+    aliases = {
+        "image/jpg": "image/jpeg",
+        "image/pjpeg": "image/jpeg",
+        "image/x-png": "image/png",
+    }
+    mime_type = aliases.get(mime_type, mime_type)
+    if mime_type in MEDIA_EXTENSIONS:
+        return mime_type
+    original_name = _clean_text(asset.get("original_name"))
+    stored_name = _clean_text(asset.get("stored_name"))
+    suffix = Path(original_name or stored_name).suffix.lower()
+    return MEDIA_SUFFIX_TYPES.get(suffix, "")
 
 
 def _asset_upload_name(asset: dict[str, Any]) -> str:
-    """Use the verified MIME type, not a possibly misleading source extension."""
+    """Use normalized MIME metadata, falling back to the media-library filename."""
     original = Path(_clean_text(asset.get("original_name")) or "media")
-    extension = MEDIA_EXTENSIONS.get(_clean_text(asset.get("mime_type")).lower())
+    extension = MEDIA_EXTENSIONS.get(_asset_media_type(asset))
     if not extension:
         raise ValueError("Этот тип изображения не поддерживается публикациями.")
     return f"{original.stem or 'media'}{extension}"
@@ -214,8 +245,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
         assets = [
             asset for asset in list_media_assets(main_db_file)
-            if str(asset.get("mime_type") or "").lower() in
-            {"image/jpeg", "image/png", "image/webp"}
+            if _asset_media_type(asset) in MEDIA_EXTENSIONS
         ]
         asset_options = {"— Без изображения —": None}
         for asset in assets:
@@ -227,6 +257,21 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             list(asset_options),
             key=f"pub_asset_{post_key}",
         )
+        selected_asset_id_for_preview = asset_options.get(selected_asset_label)
+        if selected_asset_id_for_preview:
+            preview_asset = get_media_asset(main_db_file, selected_asset_id_for_preview)
+            if preview_asset:
+                try:
+                    st.image(
+                        read_media_asset(root, preview_asset),
+                        caption=(
+                            f"Выбрано из медиатеки: {preview_asset['original_name']} · "
+                            f"{_asset_media_type(preview_asset)}"
+                        ),
+                        use_container_width=True,
+                    )
+                except (OSError, ValueError) as exc:
+                    st.warning(f"Не удалось показать файл медиатеки: {exc}")
         uploaded_media = st.file_uploader(
             "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV)",
             type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov"],
@@ -353,6 +398,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     if not jobs:
         st.info("Пока нет подготовленных публикаций.")
         return
+    media_by_key = {
+        str(item["media_key"]): item
+        for item in list_media(db_path)
+        if item.get("media_key")
+    }
+    preview_bytes_by_key: dict[str, bytes] = {}
 
     for job in jobs:
         with st.container(border=True):
@@ -368,6 +419,30 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 )
                 st.caption(job["caption"][:260] if job["caption"] else "Без текста")
                 st.caption(f"Медиа: {job.get('media_name') or 'не прикреплено'}")
+                media_record = media_by_key.get(str(job.get("media_key") or ""))
+                if media_record and str(media_record.get("mime_type") or "").startswith("image/"):
+                    media_key = str(media_record["media_key"])
+                    media_size = int(media_record.get("size_bytes") or 0)
+                    if media_key not in preview_bytes_by_key:
+                        if media_size > 20 * 1024 * 1024:
+                            preview_bytes_by_key[media_key] = b""
+                        else:
+                            try:
+                                with materialize_media(media_dir, media_record) as preview_path:
+                                    preview_bytes_by_key[media_key] = preview_path.read_bytes()
+                            except (OSError, ValueError):
+                                preview_bytes_by_key[media_key] = b""
+                    preview_data = preview_bytes_by_key[media_key]
+                    if preview_data:
+                        st.image(
+                            preview_data,
+                            caption=media_record.get("original_name") or "Прикреплённое изображение",
+                            use_container_width=True,
+                        )
+                    elif media_size > 20 * 1024 * 1024:
+                        st.caption("Предпросмотр скрыт: файл больше 20 МБ.")
+                    else:
+                        st.caption("Предпросмотр временно недоступен; файл остаётся прикреплённым.")
                 st.caption(
                     f"UTC: {job.get('scheduled_at_utc') or 'не задано'} · "
                     f"часовой пояс: {job['timezone_name']}"
