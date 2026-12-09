@@ -120,6 +120,7 @@ with st.expander("1. Материалы — видео, изображения, 
     disk_items = render_yandex_disk_picker(
         key_prefix="video_studio",
         allowed_extensions=IMAGE_TYPES | VIDEO_TYPES | AUDIO_TYPES,
+        wrap_expander=False,
     )
     for item in disk_items:
         ext = Path(item["filename"]).suffix.lower()
