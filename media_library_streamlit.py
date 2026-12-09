@@ -144,9 +144,15 @@ def render_yandex_disk_picker(
             item for item in files
             if Path(str(item.get("name", ""))).suffix.lower() in allowed
         ]
+        video_ext = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
+        video_files = [
+            item for item in files
+            if Path(str(item.get("name", ""))).suffix.lower() in video_ext
+        ]
         other_files = [
             item for item in files
             if Path(str(item.get("name", ""))).suffix.lower() not in allowed
+            and Path(str(item.get("name", ""))).suffix.lower() not in video_ext
         ]
 
         st.markdown(
@@ -161,18 +167,21 @@ def render_yandex_disk_picker(
         if folders:
             st.caption("Подпапок: " + str(len(folders)))
 
-        if other_files:
-            video_ext = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
-            video_files = [
-                item for item in other_files
-                if Path(str(item.get("name", ""))).suffix.lower() in video_ext
-            ]
-            if video_files:
-                st.info(
-                    f"Видео для монтажа в Video Studio: {len(video_files)}. "
-                    "Video Engine Lite принимает фотографии, GIF и аудио, "
-                    "поэтому видеоклипы здесь не предлагаются."
+        if video_files:
+            with st.expander(f"🎬 Видео для монтажа в Video Studio ({len(video_files)})"):
+                st.caption(
+                    "Эти видеоролики доступны на Яндекс.Диске, но не импортируются "
+                    "в Video Engine Lite. Для монтажа откройте Video Studio."
                 )
+                for item in video_files[:50]:
+                    st.write(
+                        f"• {item.get('name', 'Без имени')} · "
+                        f"{_format_size(item.get('size'))}"
+                    )
+                if len(video_files) > 50:
+                    st.caption(f"Показаны первые 50 из {len(video_files)} видео.")
+
+        if other_files:
             with st.expander(f"Другие файлы, не поддерживаемые этим редактором ({len(other_files)})"):
                 for item in other_files[:50]:
                     st.write(
