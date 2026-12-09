@@ -22,8 +22,8 @@ from media_library_streamlit import render_yandex_disk_picker
 
 APP_VERSION = "1.4.2"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
-VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
-AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 FORMATS = {
     "Вертикальный 9:16 — HD": (720, 1280),
     "Вертикальный 9:16 — Full HD": (1080, 1920),
