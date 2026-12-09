@@ -90,6 +90,28 @@ jobs:
                   raise AssertionError(decode.stderr.decode(errors="replace"))
               print(f"PASS: {output.stat().st_size} bytes; video/audio streams and decode OK")
           PY
+      - name: Test FFmpeg metadata parsing with codec metadata commas
+        env:
+          PYTHONPATH: video_engine
+        run: |
+          python - <<'PY'
+          from types import SimpleNamespace
+          from unittest.mock import patch
+          from video_overlay import probe_video
+
+          ffmpeg_output = """Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'sample.mp4':
+            Duration: 00:00:12.50, start: 0.000000, bitrate: 1200 kb/s
+            Stream #0:0: Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps
+            Stream #0:1: Audio: aac (LC), 48000 Hz, stereo, fltp
+          """
+          fake = SimpleNamespace(stderr=ffmpeg_output, stdout="", returncode=1)
+          with patch("video_overlay.subprocess.run", return_value=fake):
+              metadata = probe_video("sample.mp4")
+          assert metadata["duration"] == 12.5, metadata
+          assert (metadata["width"], metadata["height"]) == (1920, 1080), metadata
+          assert metadata["has_audio"] is True, metadata
+          print("PASS: FFmpeg metadata with comma-separated pixel-format details parsed correctly")
+          PY
       - name: Render and validate finished-video overlay mode
         env:
           PYTHONPATH: video_engine
