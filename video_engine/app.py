@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AI MEDIA PRO Video Engine Lite 1.0.3 — Streamlit edition, free local-style montage."""
+"""AI MEDIA PRO Video Engine Lite 1.0.7 — Streamlit edition, free local-style montage."""
 from __future__ import annotations
 
 import hashlib
@@ -28,7 +28,7 @@ from yandex_disk_bridge import (
     list_yandex_disk_files,
 )
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
