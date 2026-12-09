@@ -22,6 +22,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from branding import load_brand_logo, overlay_brand_logo
+from yandex_disk_bridge import (
+    DEFAULT_BRIDGE_URL,
+    get_file_from_yandex_disk,
+    list_yandex_disk_files,
+)
 
 APP_VERSION = "1.0.6"
 FORMATS = {
@@ -396,6 +401,15 @@ def save_upload(upload, folder, prefix):
     target.write_bytes(upload.getbuffer())
     return str(target)
 
+def save_media_bytes(data: bytes, filename: str, folder: str, prefix: str) -> str:
+    """Save a selected media-library/Yandex image into the current video project."""
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"}:
+        raise ValueError("Video Engine принимает изображения и GIF, но не видеоклипы.")
+    target = Path(folder) / f"{prefix}_{time.time_ns()}{suffix}"
+    target.write_bytes(data)
+    return str(target)
+
 def main():
     st.title("🎬 AI MEDIA PRO")
     st.subheader(f"VIDEO ENGINE LITE {APP_VERSION}")
@@ -411,6 +425,166 @@ def main():
         st.session_state.image_paths = []
     if "loaded_image_signatures" not in st.session_state:
         st.session_state.loaded_image_signatures = set()
+
+    # Direct read-only connection to the same Yandex Disk bridge used by the
+    # central media library. Files are copied into this video project only;
+    # originals on Yandex Disk are never modified.
+    with st.expander("☁️ Выбрать изображения и скриншоты с Яндекс Диска", expanded=False):
+        try:
+            yandex_api_key = str(st.secrets.get("YANDEX_DISK_BRIDGE_API_KEY", "")).strip()
+            yandex_bridge_url = str(
+                st.secrets.get("YANDEX_DISK_BRIDGE_URL", DEFAULT_BRIDGE_URL)
+            ).strip()
+        except Exception:
+            yandex_api_key = ""
+            yandex_bridge_url = DEFAULT_BRIDGE_URL
+
+        if not yandex_api_key:
+            st.info(
+                "Для прямого доступа добавьте YANDEX_DISK_BRIDGE_API_KEY "
+                "в Streamlit Secrets. Ключ не нужно вставлять в код."
+            )
+        else:
+            if "video_yandex_disk_path" not in st.session_state:
+                st.session_state.video_yandex_disk_path = ""
+            current_remote_path = st.session_state.video_yandex_disk_path
+
+            nav_left, nav_home, nav_up, nav_refresh = st.columns([5, 1, 1, 1])
+            with nav_left:
+                st.caption(
+                    "Яндекс Диск / Скрины"
+                    + ("/" + current_remote_path if current_remote_path else "")
+                )
+            with nav_home:
+                if st.button("Корень", key="video_yandex_home"):
+                    st.session_state.video_yandex_disk_path = ""
+                    st.rerun()
+            with nav_up:
+                if st.button(
+                    "Вверх",
+                    key="video_yandex_up",
+                    disabled=not current_remote_path,
+                ):
+                    st.session_state.video_yandex_disk_path = "/".join(
+                        current_remote_path.split("/")[:-1]
+                    )
+                    st.rerun()
+            with nav_refresh:
+                refresh_remote = st.button("Обновить", key="video_yandex_refresh")
+
+            listing_key = "video_yandex_listing"
+            cached_remote_path = st.session_state.get("video_yandex_listing_path")
+            if (
+                refresh_remote
+                or cached_remote_path != current_remote_path
+                or st.session_state.get(listing_key) is None
+            ):
+                try:
+                    with st.spinner("Читаем папку на Яндекс Диске..."):
+                        st.session_state[listing_key] = list_yandex_disk_files(
+                            api_key=yandex_api_key,
+                            bridge_url=yandex_bridge_url,
+                            path=current_remote_path,
+                            offset=0,
+                            limit=100,
+                        )
+                    st.session_state.video_yandex_listing_path = current_remote_path
+                    st.session_state.video_yandex_listing_error = ""
+                except Exception as exc:
+                    st.session_state[listing_key] = None
+                    st.session_state.video_yandex_listing_error = str(exc)
+
+            browser_result = st.session_state.get(listing_key)
+            if browser_result is None:
+                st.error(
+                    "Не удалось открыть Яндекс Диск: "
+                    + st.session_state.get("video_yandex_listing_error", "неизвестная ошибка")
+                )
+            else:
+                folders = browser_result.get("folders", [])
+                if folders:
+                    folder_names = [item["name"] for item in folders]
+                    chosen_folder = st.selectbox(
+                        "Подпапка",
+                        ["—"] + folder_names,
+                        key=f"video_yandex_folder_{current_remote_path or 'root'}",
+                    )
+                    if st.button(
+                        "Открыть выбранную папку",
+                        key=f"video_yandex_open_folder_{current_remote_path or 'root'}",
+                        disabled=chosen_folder == "—",
+                    ):
+                        target_folder = next(
+                            item["path"] for item in folders
+                            if item["name"] == chosen_folder
+                        )
+                        st.session_state.video_yandex_disk_path = target_folder
+                        st.session_state[listing_key] = None
+                        st.rerun()
+
+                image_files = [
+                    item for item in browser_result.get("files", [])
+                    if item.get("type") in {
+                        "image/png", "image/jpeg", "image/webp", "image/gif"
+                    }
+                ]
+                if image_files:
+                    remote_labels = {
+                        f"{item['name']} · {int(item.get('size') or 0) / 1024:.1f} КБ": item["path"]
+                        for item in image_files
+                    }
+                    selected_remote_labels = st.multiselect(
+                        "Выберите материалы для текущего видеопроекта",
+                        list(remote_labels),
+                        key=f"video_yandex_files_{current_remote_path or 'root'}",
+                    )
+                    if st.button(
+                        "Добавить выбранные материалы в видеостудию",
+                        type="primary",
+                        key=f"video_yandex_import_{current_remote_path or 'root'}",
+                        disabled=not selected_remote_labels,
+                    ):
+                        added = 0
+                        skipped = 0
+                        for selected_label in selected_remote_labels:
+                            remote_file_path = remote_labels[selected_label]
+                            try:
+                                with st.spinner(f"Загружаем {Path(remote_file_path).name}..."):
+                                    file_bytes, metadata = get_file_from_yandex_disk(
+                                        remote_file_path,
+                                        api_key=yandex_api_key,
+                                        bridge_url=yandex_bridge_url,
+                                    )
+                                if metadata["content_type"] not in {
+                                    "image/png", "image/jpeg", "image/webp", "image/gif"
+                                }:
+                                    raise ValueError("Поддерживаются только изображения и GIF.")
+                                signature = hashlib.sha256(file_bytes).hexdigest()
+                                if signature in st.session_state.loaded_image_signatures:
+                                    skipped += 1
+                                    continue
+                                with Image.open(__import__("io").BytesIO(file_bytes)) as image:
+                                    image.verify()
+                                saved_path = save_media_bytes(
+                                    file_bytes, metadata["filename"], workdir, "yandex"
+                                )
+                                st.session_state.image_paths.append(saved_path)
+                                st.session_state.loaded_image_signatures.add(signature)
+                                added += 1
+                            except Exception as exc:
+                                st.warning(f"{Path(remote_file_path).name}: {exc}")
+                        if added or skipped:
+                            st.success(
+                                f"Добавлено в проект: {added}. Уже были в проекте: {skipped}. "
+                                "Оригиналы на Яндекс Диске не изменены."
+                            )
+                else:
+                    st.caption("В этой папке нет изображений PNG, JPG, WEBP или GIF.")
+                st.caption(
+                    "Видеостудия сейчас монтирует фотографии и GIF. "
+                    "Видеоклипы MP4/MOV/AVI можно хранить на Диске, но они пока не являются входными сценами этого движка."
+                )
+
     if uploads:
         for item in uploads:
             signature = hashlib.sha256(item.getbuffer()).hexdigest()
