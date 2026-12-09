@@ -22,7 +22,7 @@ import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from media_library_streamlit import render_yandex_disk_picker
-from video_overlay import render_video_overlay_mode
+from video_engine.video_overlay import render_video_overlay_mode
 
 APP_VERSION = "1.0.9"
 FORMATS = {
