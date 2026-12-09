@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AI MEDIA PRO Video Engine Lite 1.0.3 — Streamlit edition, free local-style montage."""
+"""AI MEDIA PRO Video Engine Lite 1.0.8 — Streamlit edition, free local-style montage."""
 from __future__ import annotations
 
 import hashlib
