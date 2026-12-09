@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile planner and publishing modules
-        run: python -m compileall -q smm_planner_pro_vmf.py publishing_preview.py media_library.py publishing tests
+        run: python -m compileall -q smm_planner_pro_vmf.py publishing_preview.py media_library.py publishing video_engine tests
       - name: Install test dependencies
         run: python -m pip install "Pillow>=10.0.0" pandas streamlit
       - name: Run Streamlit UI smoke test
