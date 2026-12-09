@@ -257,15 +257,16 @@ def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = Non
                 "-movflags", "+faststart", str(mux_path),
             ]
         else:
-            shutil.move(str(silent_path), str(output))
-            progress(100)
-            return output
+            command = None
 
-        mux = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if mux.returncode:
-            raise RuntimeError("Не удалось собрать звуковые дорожки: " +
-                               mux.stderr.decode("utf-8", "replace")[-1800:])
-        shutil.move(str(mux_path), str(output))
+        if command is not None:
+            mux = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if mux.returncode:
+                raise RuntimeError("Не удалось собрать звуковые дорожки: " +
+                                   mux.stderr.decode("utf-8", "replace")[-1800:])
+            shutil.move(str(mux_path), str(output))
+        else:
+            shutil.move(str(silent_path), str(output))
         silent_path.unlink(missing_ok=True)
 
         verify = subprocess.run(
