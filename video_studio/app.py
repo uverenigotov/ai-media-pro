@@ -4,20 +4,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 import tempfile
 import uuid
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 import streamlit as st
 
 from render import audio_waveform, probe_duration, render_timeline
 from timeline_component import timeline_editor
 from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
+from media_library_streamlit import render_yandex_disk_picker
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
-VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
-AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+# Formats currently enabled in the deployed Yandex Disk Bridge.
+BRIDGE_VIDEO_TYPES = {".mp4", ".mov", ".avi"}
 FORMATS = {
     "Вертикальный 9:16 — HD": (720, 1280),
     "Вертикальный 9:16 — Full HD": (1080, 1920),
@@ -111,6 +119,56 @@ def save_upload(upload) -> tuple[Path, str, str]:
 
 
 with st.expander("1. Материалы — видео, изображения, музыка и звуковые эффекты", expanded=True):
+    disk_items = render_yandex_disk_picker(
+        key_prefix="video_studio",
+        allowed_extensions=IMAGE_TYPES | BRIDGE_VIDEO_TYPES | AUDIO_TYPES,
+        wrap_expander=False,
+    )
+    for item in disk_items:
+        ext = Path(item["filename"]).suffix.lower()
+        digest = hashlib.sha256(item["data"]).hexdigest()
+        target = upload_root / f"{digest[:16]}{ext}"
+        if not target.exists():
+            target.write_bytes(item["data"])
+        if ext in IMAGE_TYPES | VIDEO_TYPES:
+            known = st.session_state.studio_seen_visual_uploads
+            if digest not in known:
+                kind = "image" if ext in IMAGE_TYPES else "video"
+                duration = probe_duration(target)
+                v1_end = max(
+                    [float(x["timeline_start"]) + float(x["end"]) - float(x["start"])
+                     for x in st.session_state.studio_clips if x["track"] == "V1"] + [0.0]
+                )
+                st.session_state.studio_clips.append({
+                    "name": item["filename"], "path": str(target), "sha": digest,
+                    "uid": uuid.uuid4().hex, "kind": kind,
+                    "start": 0.0, "end": duration,
+                    "source_duration": 86400.0 if kind == "image" and ext != ".gif" else duration,
+                    "timeline_start": v1_end, "track": "V1",
+                    "fade_in": 0.5, "fade_out": 0.5, "overlay_scale": 0.35,
+                    "overlay_x": 50.0, "overlay_y": 50.0, "overlay_opacity": 1.0,
+                    "keep_source_audio": True, "source_volume": 0.8,
+                })
+                known.add(digest)
+                st.session_state.studio_seen_visual_uploads = known
+        elif ext in AUDIO_TYPES:
+            known_audio = st.session_state.studio_seen_audio_uploads
+            if digest not in known_audio:
+                duration = probe_duration(target)
+                a1_end = max(
+                    [float(x["timeline_start"]) + float(x["end"]) - float(x["start"])
+                     for x in st.session_state.studio_audio if x["track"] == "A1"] + [0.0]
+                )
+                st.session_state.studio_audio.append({
+                    "name": item["filename"], "path": str(target), "sha": digest,
+                    "uid": uuid.uuid4().hex, "kind": "audio",
+                    "start": 0.0, "end": duration, "source_duration": duration,
+                    "timeline_start": a1_end, "track": "A1",
+                    "volume": 0.8, "fade_in": 0.5, "fade_out": 0.5,
+                })
+                known_audio.add(digest)
+                st.session_state.studio_seen_audio_uploads = known_audio
+
     video_uploads = st.file_uploader(
         "Видео, GIF и изображения",
         type=sorted(x.lstrip(".") for x in IMAGE_TYPES | VIDEO_TYPES),
