@@ -148,6 +148,7 @@ def render_yandex_disk_picker(
         video_files = [
             item for item in files
             if Path(str(item.get("name", ""))).suffix.lower() in video_ext
+            and Path(str(item.get("name", ""))).suffix.lower() not in allowed
         ]
         other_files = [
             item for item in files
