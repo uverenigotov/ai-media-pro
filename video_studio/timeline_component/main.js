@@ -21,8 +21,18 @@ export default function(component) {
   let playhead = Math.max(0, Math.min(total, Number(data?.playhead || 0)));
   let selectedId = data?.selected_id || null;
 
+  // Preserve the horizontal viewport when Streamlit reruns this component.
+  // The DOM may be recreated after every toolbar click, so keep a session-scoped
+  // fallback in the browser as well as reading the previous element when present.
   const old = parentElement.querySelector(".amp-scroll");
-  if (old) old.remove();
+  let savedScrollLeft = 0;
+  try {
+    savedScrollLeft = Number(window.sessionStorage.getItem("amp_video_studio_timeline_scroll") || 0);
+  } catch (_) {}
+  if (old) {
+    if (old.scrollLeft > 0) savedScrollLeft = old.scrollLeft;
+    old.remove();
+  }
   const oldTools = parentElement.querySelector(".amp-tools");
   if (oldTools) oldTools.remove();
   const oldMenu = parentElement.querySelector(".amp-context-menu");
@@ -136,7 +146,11 @@ export default function(component) {
     del.addEventListener("click",()=>{menu.remove();setTriggerValue("deleted",item.id);});
     const copy=document.createElement("button");
     copy.type="button"; copy.textContent="Копировать";
-    copy.addEventListener("click",()=>{menu.remove();setTriggerValue("copied",item.id);});
+    copy.addEventListener("click",()=>{
+      menu.remove();
+      setTriggerValue("selected",item.id);
+      setTriggerValue("copied",item.id);
+    });
     const duplicate=document.createElement("button");
     duplicate.type="button"; duplicate.textContent="Дублировать";
     duplicate.addEventListener("click",()=>{menu.remove();setTriggerValue("duplicated",item.id);});
@@ -267,6 +281,12 @@ export default function(component) {
     inner.appendChild(row);
   }
   scroll.appendChild(inner);lanesRoot.appendChild(scroll);
+  scroll.scrollLeft = Math.max(0, savedScrollLeft);
+  scroll.addEventListener("scroll", () => {
+    try {
+      window.sessionStorage.setItem("amp_video_studio_timeline_scroll", String(scroll.scrollLeft));
+    } catch (_) {}
+  }, {passive:true});
   const keyboardHandler=event=>{
     const typing=["INPUT","TEXTAREA"].includes(event.target?.tagName) ||
       ["INPUT","TEXTAREA"].includes(document.activeElement?.tagName);

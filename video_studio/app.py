@@ -293,7 +293,9 @@ if clips or audio:
             disabled=not selected_action_id,
         )
 
-    copied_id = selected_action_id if copy_clicked else timeline_result.copied
+    # Prefer the exact clip ID emitted by the timeline/context menu. The toolbar
+    # selection is only a fallback because it may lag one Streamlit rerun.
+    copied_id = timeline_result.copied or (selected_action_id if copy_clicked else None)
     if copied_id:
         copied_item = item_lookup.get(str(copied_id))
         if copied_item is not None:
@@ -367,9 +369,22 @@ if clips or audio:
         deleted_item = item_lookup.get(str(deleted_id))
         if deleted_item is not None:
             if str(deleted_id).startswith("v:"):
-                st.session_state.studio_clips = [x for x in clips if x["uid"] != deleted_item["uid"]]
+                remaining_clips = [x for x in clips if x["uid"] != deleted_item["uid"]]
+                st.session_state.studio_clips = remaining_clips
+                # A source is considered imported only while at least one of its
+                # timeline instances exists. This allows re-adding a removed clip
+                # from the Yandex Disk picker or the local uploader.
+                st.session_state.studio_seen_visual_uploads = {
+                    str(x.get("sha")) for x in remaining_clips if x.get("sha")
+                }
             else:
-                st.session_state.studio_audio = [x for x in audio if x["uid"] != deleted_item["uid"]]
+                remaining_audio = [x for x in audio if x["uid"] != deleted_item["uid"]]
+                st.session_state.studio_audio = remaining_audio
+                st.session_state.studio_seen_audio_uploads = {
+                    str(x.get("sha")) for x in remaining_audio if x.get("sha")
+                }
+            if st.session_state.get("studio_selected_id") == str(deleted_id):
+                st.session_state.studio_selected_id = None
             st.rerun()
 
     split_action = timeline_result.split
