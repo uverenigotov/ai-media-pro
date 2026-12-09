@@ -380,7 +380,10 @@ def render_video_overlay_mode(workdir: str) -> None:
 
     try:
         metadata = probe_video(video_path)
-        st.video(video_path)
+        # Keep the source preview compact so it does not dominate the editing controls.
+        preview_col, _ = st.columns([1, 2])
+        with preview_col:
+            st.video(video_path)
         st.caption(
             f"Исходник: {metadata['width']}×{metadata['height']} · "
             f"{metadata['duration']:.1f} сек. · "
@@ -460,7 +463,9 @@ def render_video_overlay_mode(workdir: str) -> None:
         try:
             result = render_video_overlay(cfg, update)
             status.success("Готово: исходное видео оформлено, MP4 проверен декодированием FFmpeg.")
-            st.video(str(result))
+            output_preview_col, _ = st.columns([1, 2])
+            with output_preview_col:
+                st.video(str(result))
             st.download_button("Скачать готовый MP4", data=result.read_bytes(),
                                file_name=safe_name, mime="video/mp4", type="primary")
             st.caption(f"Размер итогового файла: {result.stat().st_size / 1024 / 1024:.2f} МБ")
