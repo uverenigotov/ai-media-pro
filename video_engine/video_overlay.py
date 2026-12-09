@@ -65,15 +65,57 @@ def probe_video(path: str) -> dict:
         [ffmpeg, "-hide_banner", "-i", str(path)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
-    info = result.stderr
-    duration_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
-    video_match = re.search(r"Video:\s*[^,]+,\s*[^,]+,\s*(\d{2,5})x(\d{2,5})", info)
-    if not duration_match or not video_match:
-        raise ValueError("FFmpeg не смог определить длительность и размер видео. Проверьте формат и кодек файла.")
-    hours, minutes, seconds = duration_match.groups()
-    duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-    if duration <= 0:
-        raise ValueError("Видеофайл имеет нулевую длительность.")
+    info = result.stderr or ""
+
+    # FFmpeg versions and containers format the stream description differently.
+    # Parse the video stream line independently from the container duration.
+    video_line = next(
+        (line for line in info.splitlines() if re.search(r"\bVideo:", line)),
+        "",
+    )
+    video_match = re.search(r"\bVideo:.*?\b(\d{2,5})\s*x\s*(\d{2,5})\b", video_line)
+
+    duration_match = re.search(
+        r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info
+    )
+    duration = None
+    if duration_match:
+        hours, minutes, seconds = duration_match.groups()
+        duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+    # Some files (notably certain MOV/MP4 variants) report Duration: N/A.
+    # In that case, ask FFmpeg to walk the video packets and report the last
+    # timestamp. Stream-copying to the null muxer avoids decoding every frame.
+    if duration is None and video_match:
+        timestamp_result = subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "info", "-stats", "-i", str(path),
+                "-map", "0:v:0", "-c:v", "copy", "-f", "null", "-",
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        timestamp_info = (timestamp_result.stderr or "") + "\n" + (timestamp_result.stdout or "")
+        timestamps = re.findall(
+            r"(?:time=|out_time=)(\d+):(\d+):(\d+(?:\.\d+)?)",
+            timestamp_info,
+        )
+        if timestamps:
+            hours, minutes, seconds = timestamps[-1]
+            duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+    if not video_match:
+        detail = video_line.strip() or "Видеопоток не обнаружен."
+        raise ValueError(
+            "FFmpeg не распознал видеопоток или его разрешение. "
+            f"Строка FFmpeg: {detail[:700]}"
+        )
+    if duration is None or duration <= 0:
+        detail = info[-1200:].strip() or "FFmpeg не вернул сведения о файле."
+        raise ValueError(
+            "FFmpeg распознал видео, но не смог определить его длительность. "
+            "Возможно, файл повреждён или в контейнере отсутствуют временные метки. "
+            f"Диагностика FFmpeg: {detail}"
+        )
     if duration > MAX_VIDEO_SECONDS:
         raise ValueError(f"Для облачного Lite пока ограничена длительность ролика: не более {MAX_VIDEO_SECONDS // 60} минут.")
     return {
