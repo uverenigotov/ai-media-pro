@@ -159,9 +159,10 @@ def _compose_frame(frame: Image.Image, cfg: dict, t: float) -> Image.Image:
     subtitle = str(cfg.get("subtitle") or "").strip()
     tag = str(cfg.get("tag") or "").strip()
     max_text_width = int(width * 0.88)
-    title_size = max(22, int(width * 0.055))
-    subtitle_size = max(18, int(width * 0.034))
-    tag_size = max(16, int(width * 0.027))
+    # Slightly stronger text hierarchy for advertising overlays (+20%).
+    title_size = max(22, int(width * 0.055 * 1.20))
+    subtitle_size = max(18, int(width * 0.034 * 1.20))
+    tag_size = max(16, int(width * 0.027 * 1.20))
 
     blocks = []
     if title:
