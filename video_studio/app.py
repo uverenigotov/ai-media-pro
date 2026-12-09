@@ -24,6 +24,8 @@ APP_VERSION = "1.4.2"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+# Formats currently enabled in the deployed Yandex Disk Bridge.
+BRIDGE_VIDEO_TYPES = {".mp4", ".mov", ".avi"}
 FORMATS = {
     "Вертикальный 9:16 — HD": (720, 1280),
     "Вертикальный 9:16 — Full HD": (1080, 1920),
@@ -119,7 +121,7 @@ def save_upload(upload) -> tuple[Path, str, str]:
 with st.expander("1. Материалы — видео, изображения, музыка и звуковые эффекты", expanded=True):
     disk_items = render_yandex_disk_picker(
         key_prefix="video_studio",
-        allowed_extensions=IMAGE_TYPES | VIDEO_TYPES | AUDIO_TYPES,
+        allowed_extensions=IMAGE_TYPES | BRIDGE_VIDEO_TYPES | AUDIO_TYPES,
         wrap_expander=False,
     )
     for item in disk_items:
