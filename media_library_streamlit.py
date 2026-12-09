@@ -6,6 +6,7 @@ filesystems are ephemeral and are deliberately used only as per-project caches.
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -33,10 +34,11 @@ def render_yandex_disk_picker(
     *,
     key_prefix: str,
     allowed_extensions: set[str] | frozenset[str],
+    wrap_expander: bool = True,
 ) -> list[dict[str, Any]]:
     """Render a shared Yandex Disk picker and return newly downloaded project files."""
     imported: list[dict[str, Any]] = []
-    with st.expander("🗂️ Единая медиатека · Яндекс.Диск", expanded=False):
+    container = st.expander("🗂️ Единая медиатека · Яндекс.Диск", expanded=False) if wrap_expander else nullcontext()\n    with container:
         api_key = _secret("YANDEX_DISK_BRIDGE_API_KEY")
         bridge_url = _secret("YANDEX_DISK_BRIDGE_URL", DEFAULT_BRIDGE_URL)
         if not api_key:
