@@ -66,10 +66,31 @@ def probe_video(path: str) -> dict:
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     info = result.stderr
-    duration_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
-    video_match = re.search(r"Video:\s*[^,]+,\s*[^,]+,\s*(\d{2,5})x(\d{2,5})", info)
-    if not duration_match or not video_match:
-        raise ValueError("FFmpeg не смог определить длительность и размер видео. Проверьте формат и кодек файла.")
+    # FFmpeg stream descriptions vary by codec and container. Pixel-format
+    # metadata may itself contain commas (e.g. yuv420p(tv, bt709, progressive)),
+    # so do not assume width/height are the third comma-separated field.
+    duration_match = re.search(
+        r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",
+        info,
+        flags=re.IGNORECASE,
+    )
+    video_match = re.search(
+        r"\bVideo:\s.*?\b(\d{2,5})\s*x\s*(\d{2,5})\b",
+        info,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not video_match:
+        raise ValueError(
+            "FFmpeg не нашёл видеопоток или его разрешение. "
+            "Возможно, файл повреждён либо использует неподдерживаемый кодек. "
+            "Фрагмент ответа FFmpeg: " + info[-900:].strip()
+        )
+    if not duration_match:
+        raise ValueError(
+            "FFmpeg определил видеопоток, но не сообщил длительность файла. "
+            "Проверьте, что видео полностью загружено и файл не повреждён. "
+            "Фрагмент ответа FFmpeg: " + info[-900:].strip()
+        )
     hours, minutes, seconds = duration_match.groups()
     duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     if duration <= 0:
