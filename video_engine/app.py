@@ -400,7 +400,7 @@ def main():
     st.title("🎬 AI MEDIA PRO")
     st.subheader(f"VIDEO ENGINE LITE {APP_VERSION}")
     st.caption("Локальный motion design в браузере · без платных AI-генераций")
-    st.info("Монтаж фотографий и анимированных GIF, текста, логотипа и музыки. GIF сохраняют движение в итоговом MP4. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
+    st.info("Два режима: создание видео из фотографий и GIF или оформление готового видеоролика текстом, логотипом и музыкой. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
     if "workdir" not in st.session_state:
         st.session_state.workdir = tempfile.mkdtemp(prefix="aimediapro_video_")
     workdir = st.session_state.workdir
