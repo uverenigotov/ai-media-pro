@@ -70,13 +70,13 @@ def probe_video(path: str) -> dict:
     # FFmpeg versions and containers format the stream description differently.
     # Parse the video stream line independently from the container duration.
     video_line = next(
-        (line for line in info.splitlines() if re.search(r"\\bVideo:", line)),
+        (line for line in info.splitlines() if re.search(r"\bVideo:", line)),
         "",
     )
-    video_match = re.search(r"\\bVideo:.*?\\b(\\d{2,5})\\s*x\\s*(\\d{2,5})\\b", video_line)
+    video_match = re.search(r"\bVideo:.*?\b(\d{2,5})\s*x\s*(\d{2,5})\b", video_line)
 
     duration_match = re.search(
-        r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", info
+        r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info
     )
     duration = None
     if duration_match:
@@ -94,9 +94,9 @@ def probe_video(path: str) -> dict:
             ],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
-        timestamp_info = (timestamp_result.stderr or "") + "\\n" + (timestamp_result.stdout or "")
+        timestamp_info = (timestamp_result.stderr or "") + "\n" + (timestamp_result.stdout or "")
         timestamps = re.findall(
-            r"(?:time=|out_time=)(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)",
+            r"(?:time=|out_time=)(\d+):(\d+):(\d+(?:\.\d+)?)",
             timestamp_info,
         )
         if timestamps:
@@ -122,7 +122,7 @@ def probe_video(path: str) -> dict:
         "duration": duration,
         "width": int(video_match.group(1)),
         "height": int(video_match.group(2)),
-        "has_audio": bool(re.search(r"\\bAudio:", info)),
+        "has_audio": bool(re.search(r"\bAudio:", info)),
     }
 
 
