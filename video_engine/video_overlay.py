@@ -178,12 +178,24 @@ def _compose_frame(frame: Image.Image, cfg: dict, t: float) -> Image.Image:
         y = max(margin, (height - total_height) // 2)
         for block_index, (lines, font, color, line_gap) in enumerate(blocks):
             for line in lines:
-                box = draw.textbbox((0, 0), line, font=font, stroke_width=max(1, width // 1000))
+                box = draw.textbbox((0, 0), line, font=font)
                 x = (width - (box[2] - box[0])) // 2
-                draw.text((x + 2, y + 3), line, font=font, fill=(0, 0, 0, int(alpha * 0.8)),
-                          stroke_width=max(1, width // 900), stroke_fill=(0, 0, 0, alpha))
-                draw.text((x, y), line, font=font, fill=color,
-                          stroke_width=max(1, width // 1200), stroke_fill=(15, 35, 65, alpha))
+                if block_index == 0:
+                    # Main title: crisp white lettering with a restrained blue-violet glow.
+                    draw.text((x, y), line, font=font, fill=(255, 255, 255, alpha),
+                              stroke_width=max(4, font.size // 7),
+                              stroke_fill=(65, 75, 235, int(alpha * 0.22)))
+                    draw.text((x, y), line, font=font, fill=(255, 255, 255, alpha),
+                              stroke_width=max(2, font.size // 15),
+                              stroke_fill=(25, 175, 255, int(alpha * 0.72)))
+                    draw.text((x, y), line, font=font, fill=(255, 255, 255, alpha))
+                else:
+                    # Supporting line: cool light-blue lettering, softer violet edge.
+                    draw.text((x + 2, y + 3), line, font=font,
+                              fill=(0, 0, 0, int(alpha * 0.65)))
+                    draw.text((x, y), line, font=font, fill=(205, 225, 255, alpha),
+                              stroke_width=max(1, font.size // 28),
+                              stroke_fill=(105, 95, 220, int(alpha * 0.8)))
                 y += int(font.size * line_gap)
             if block_index < len(blocks) - 1:
                 y += int(height * 0.025)
@@ -197,17 +209,40 @@ def _compose_frame(frame: Image.Image, cfg: dict, t: float) -> Image.Image:
         box_width = min(int(width * 0.9), max(widths, default=0) + int(width * 0.07))
         x0 = (width - box_width) // 2
         y0 = height - box_height - margin
+        # AI MEDIA PRO signature: translucent blue-to-violet gradient with a cool luminous edge.
+        panel_width = max(1, box_width)
+        panel_height = max(1, box_height)
+        gradient = Image.new("RGBA", (panel_width, panel_height), (0, 0, 0, 0))
+        gradient_pixels = gradient.load()
+        left_color = (18, 105, 245)
+        right_color = (116, 55, 205)
+        panel_alpha = int(218 * fade)
+        for gx in range(panel_width):
+            ratio = gx / max(1, panel_width - 1)
+            color = tuple(int(left_color[i] * (1 - ratio) + right_color[i] * ratio) for i in range(3))
+            for gy in range(panel_height):
+                gradient_pixels[gx, gy] = (*color, panel_alpha)
+        mask = Image.new("L", (panel_width, panel_height), 0)
+        mask_draw = ImageDraw.Draw(mask)
+        radius = max(8, int(width * 0.018))
+        mask_draw.rounded_rectangle((0, 0, panel_width - 1, panel_height - 1), radius=radius, fill=255)
+        gradient.putalpha(Image.eval(mask, lambda value: int(value * fade)))
+        overlay.alpha_composite(gradient, (x0, y0))
         draw.rounded_rectangle(
             (x0, y0, x0 + box_width, y0 + box_height),
-            radius=max(8, int(width * 0.018)),
-            fill=(5, 20, 42, int(205 * fade)),
-            outline=(125, 190, 255, int(220 * fade)),
+            radius=radius,
+            outline=(150, 210, 255, int(235 * fade)),
             width=max(1, width // 700),
         )
         for index, line in enumerate(lines):
             text_width = widths[index]
-            draw.text(((width - text_width) // 2, y0 + int(height * 0.012) + index * line_height),
-                      line, font=font, fill=(255, 255, 255, alpha))
+            text_x = (width - text_width) // 2
+            text_y = y0 + int(height * 0.012) + index * line_height
+            draw.text((text_x + 2, text_y + 2), line, font=font,
+                      fill=(15, 20, 55, int(alpha * 0.7)))
+            draw.text((text_x, text_y), line, font=font, fill=(255, 255, 255, alpha),
+                      stroke_width=max(1, font.size // 30),
+                      stroke_fill=(35, 65, 145, int(alpha * 0.8)))
 
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
