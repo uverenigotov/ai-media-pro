@@ -293,7 +293,9 @@ if clips or audio:
             disabled=not selected_action_id,
         )
 
-    # Prefer the exact clip ID emitted by the timeline/context menu. The toolbar\n    # selection is only a fallback because it may lag one Streamlit rerun.\n    copied_id = timeline_result.copied or (selected_action_id if copy_clicked else None)
+    # Prefer the exact clip ID emitted by the timeline/context menu. The toolbar
+    # selection is only a fallback because it may lag one Streamlit rerun.
+    copied_id = timeline_result.copied or (selected_action_id if copy_clicked else None)
     if copied_id:
         copied_item = item_lookup.get(str(copied_id))
         if copied_item is not None:
