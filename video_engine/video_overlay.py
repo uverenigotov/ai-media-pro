@@ -89,7 +89,7 @@ def probe_video(path: str) -> dict:
     if duration is None and video_match:
         timestamp_result = subprocess.run(
             [
-                ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
+                ffmpeg, "-hide_banner", "-loglevel", "info", "-stats", "-i", str(path),
                 "-map", "0:v:0", "-c:v", "copy", "-f", "null", "-",
             ],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
