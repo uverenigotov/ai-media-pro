@@ -7,16 +7,23 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import traceback
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 import imageio_ffmpeg
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-APP_VERSION = "1.0.6"
+from media_library_streamlit import render_yandex_disk_picker
+
+APP_VERSION = "1.0.7"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
@@ -398,11 +405,39 @@ def main():
     workdir = st.session_state.workdir
 
     st.header("1. Материалы")
-    uploads = st.file_uploader("Добавить изображения и анимированные GIF", type=["png","jpg","jpeg","webp","bmp","tif","tiff","gif"], accept_multiple_files=True, key="images_upload")
     if "image_paths" not in st.session_state:
         st.session_state.image_paths = []
     if "loaded_image_signatures" not in st.session_state:
         st.session_state.loaded_image_signatures = set()
+
+    disk_items = render_yandex_disk_picker(
+        key_prefix="video_engine",
+        allowed_extensions={
+            ".png", ".jpg", ".jpeg", ".webp", ".gif",
+            ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac",
+        },
+    )
+    for item in disk_items:
+        ext = Path(item["filename"]).suffix.lower()
+        signature = hashlib.sha256(item["data"]).hexdigest()
+        target = Path(workdir) / f"disk_{signature[:16]}{ext}"
+        if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            if signature not in st.session_state.loaded_image_signatures:
+                target.write_bytes(item["data"])
+                try:
+                    with Image.open(target) as image:
+                        image.verify()
+                    st.session_state.image_paths.append(str(target))
+                    st.session_state.loaded_image_signatures.add(signature)
+                except Exception as exc:
+                    target.unlink(missing_ok=True)
+                    st.warning(f"{item['filename']}: файл пропущен — {exc}")
+        elif ext in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}:
+            target.write_bytes(item["data"])
+            st.session_state.music_path = str(target)
+            st.session_state.music_signature = f"yandex-disk:{signature}"
+
+    uploads = st.file_uploader("Добавить изображения и анимированные GIF", type=["png","jpg","jpeg","webp","bmp","tif","tiff","gif"], accept_multiple_files=True, key="images_upload")
     if uploads:
         for item in uploads:
             signature = hashlib.sha256(item.getbuffer()).hexdigest()
