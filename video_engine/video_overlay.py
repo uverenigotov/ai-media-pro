@@ -1,0 +1,427 @@
+"""Overlay titles, logos and music on an existing video in Video Engine Lite.
+
+Uses the bundled FFmpeg binary and Pillow only; no paid APIs or external services.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable
+
+import imageio_ffmpeg
+import streamlit as st
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from media_library_streamlit import render_yandex_disk_picker
+
+VIDEO_TYPES = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
+AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_VIDEO_SECONDS = 300
+
+
+def _font(size: int, bold: bool = False):
+    filename = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    candidates = [
+        f"/usr/share/fonts/truetype/dejavu/{filename}",
+        f"/usr/share/fonts/dejavu/{filename}",
+        str(Path(ImageFont.__file__).resolve().parent / "fonts" / filename),
+    ]
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            try:
+                return ImageFont.truetype(candidate, max(10, int(size)))
+            except Exception:
+                pass
+    return ImageFont.truetype(filename, max(10, int(size)))
+
+
+def _wrap(draw, text: str, font, max_width: int) -> list[str]:
+    lines: list[str] = []
+    for paragraph in str(text).splitlines() or [""]:
+        current = ""
+        for word in paragraph.split():
+            trial = (current + " " + word).strip()
+            if draw.textbbox((0, 0), trial, font=font)[2] <= max_width:
+                current = trial
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+    return lines
+
+
+def probe_video(path: str) -> dict:
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    result = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", str(path)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    info = result.stderr
+    duration_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    video_match = re.search(r"Video:\s*[^,]+,\s*[^,]+,\s*(\d{2,5})x(\d{2,5})", info)
+    if not duration_match or not video_match:
+        raise ValueError("FFmpeg не смог определить длительность и размер видео. Проверьте формат и кодек файла.")
+    hours, minutes, seconds = duration_match.groups()
+    duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    if duration <= 0:
+        raise ValueError("Видеофайл имеет нулевую длительность.")
+    if duration > MAX_VIDEO_SECONDS:
+        raise ValueError(f"Для облачного Lite пока ограничена длительность ролика: не более {MAX_VIDEO_SECONDS // 60} минут.")
+    return {
+        "duration": duration,
+        "width": int(video_match.group(1)),
+        "height": int(video_match.group(2)),
+        "has_audio": bool(re.search(r"\bAudio:", info)),
+    }
+
+
+def _compose_frame(frame: Image.Image, cfg: dict, t: float) -> Image.Image:
+    width, height = frame.size
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    margin = max(18, int(width * 0.045))
+    fade = max(0.0, min(1.0, t / 0.25, (float(cfg["duration"]) - t) / 0.25))
+    alpha = int(220 * fade)
+
+    logo_path = cfg.get("logo") or ""
+    if logo_path and Path(logo_path).is_file():
+        try:
+            with Image.open(logo_path) as source:
+                logo = ImageOps.exif_transpose(source).convert("RGBA")
+            max_width = int(width * float(cfg.get("logo_scale", 0.22)))
+            max_height = int(height * 0.18)
+            logo.thumbnail((max(24, max_width), max(24, max_height)), Image.Resampling.LANCZOS)
+            position = cfg.get("logo_position", "Вверху справа")
+            if position == "Вверху слева":
+                xy = (margin, margin)
+            elif position == "Внизу слева":
+                xy = (margin, height - logo.height - margin)
+            elif position == "Внизу справа":
+                xy = (width - logo.width - margin, height - logo.height - margin)
+            else:
+                xy = (width - logo.width - margin, margin)
+            overlay.alpha_composite(logo, (max(0, xy[0]), max(0, xy[1])))
+        except Exception as exc:
+            raise ValueError(f"Не удалось наложить логотип: {exc}") from exc
+
+    title = str(cfg.get("title") or "").strip()
+    subtitle = str(cfg.get("subtitle") or "").strip()
+    tag = str(cfg.get("tag") or "").strip()
+    max_text_width = int(width * 0.88)
+    title_size = max(22, int(width * 0.055))
+    subtitle_size = max(18, int(width * 0.034))
+    tag_size = max(16, int(width * 0.027))
+
+    blocks = []
+    if title:
+        font = _font(title_size, True)
+        blocks.append((_wrap(draw, title, font, max_text_width), font, (255, 255, 255, alpha), 1.22))
+    if subtitle:
+        font = _font(subtitle_size)
+        blocks.append((_wrap(draw, subtitle, font, max_text_width), font, (205, 230, 255, alpha), 1.35))
+
+    if blocks:
+        heights = [sum(int(font.size * line_gap) for _ in lines) for lines, font, _, line_gap in blocks]
+        total_height = sum(heights) + int(height * 0.025) * (len(blocks) - 1)
+        y = max(margin, (height - total_height) // 2)
+        for block_index, (lines, font, color, line_gap) in enumerate(blocks):
+            for line in lines:
+                box = draw.textbbox((0, 0), line, font=font, stroke_width=max(1, width // 1000))
+                x = (width - (box[2] - box[0])) // 2
+                draw.text((x + 2, y + 3), line, font=font, fill=(0, 0, 0, int(alpha * 0.8)),
+                          stroke_width=max(1, width // 900), stroke_fill=(0, 0, 0, alpha))
+                draw.text((x, y), line, font=font, fill=color,
+                          stroke_width=max(1, width // 1200), stroke_fill=(15, 35, 65, alpha))
+                y += int(font.size * line_gap)
+            if block_index < len(blocks) - 1:
+                y += int(height * 0.025)
+
+    if tag:
+        font = _font(tag_size, True)
+        lines = _wrap(draw, tag, font, int(width * 0.82))
+        line_height = int(font.size * 1.35)
+        box_height = line_height * len(lines) + int(height * 0.025)
+        widths = [draw.textbbox((0, 0), line, font=font)[2] for line in lines]
+        box_width = min(int(width * 0.9), max(widths, default=0) + int(width * 0.07))
+        x0 = (width - box_width) // 2
+        y0 = height - box_height - margin
+        draw.rounded_rectangle(
+            (x0, y0, x0 + box_width, y0 + box_height),
+            radius=max(8, int(width * 0.018)),
+            fill=(5, 20, 42, int(205 * fade)),
+            outline=(125, 190, 255, int(220 * fade)),
+            width=max(1, width // 700),
+        )
+        for index, line in enumerate(lines):
+            text_width = widths[index]
+            draw.text(((width - text_width) // 2, y0 + int(height * 0.012) + index * line_height),
+                      line, font=font, fill=(255, 255, 255, alpha))
+
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
+def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = None) -> Path:
+    progress = progress or (lambda value: None)
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    source = Path(cfg["source"])
+    output = Path(cfg["output"])
+    metadata = probe_video(str(source))
+    width, height = metadata["width"], metadata["height"]
+    fps = int(cfg.get("fps", 25))
+    duration = float(metadata["duration"])
+    frame_count = max(1, int(math.ceil(duration * fps)))
+    silent_path = output.with_name(output.stem + "_silent.mp4")
+    mux_path = output.with_name(output.stem + "_mux.mp4")
+
+    decode_cmd = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(source),
+        "-an", "-vf",
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,fps={fps}",
+        "-frames:v", str(frame_count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ]
+    encode_cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
+        "-r", str(fps), "-i", "-", "-an", "-c:v", "libx264",
+        "-preset", "ultrafast", "-crf", str(cfg.get("crf", 23)),
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(silent_path),
+    ]
+    decoder = subprocess.Popen(decode_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    encoder = subprocess.Popen(encode_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE)
+    frame_bytes = width * height * 3
+    rendered = 0
+    try:
+        for index in range(frame_count):
+            raw = decoder.stdout.read(frame_bytes)
+            if len(raw) != frame_bytes:
+                break
+            frame = Image.frombytes("RGB", (width, height), raw)
+            composed = _compose_frame(frame, cfg, index / fps)
+            encoder.stdin.write(composed.tobytes())
+            rendered += 1
+            if index % max(1, fps // 2) == 0:
+                progress(int(rendered * 85 / frame_count))
+        decoder.stdout.close()
+        decoder_error = decoder.stderr.read().decode("utf-8", "replace")
+        decoder_code = decoder.wait()
+        encoder.stdin.close()
+        encoder_error = encoder.stderr.read().decode("utf-8", "replace")
+        encoder_code = encoder.wait()
+        if decoder_code:
+            raise RuntimeError("Ошибка декодирования исходного видео: " + decoder_error[-1800:])
+        if encoder_code:
+            raise RuntimeError("Ошибка кодирования видео: " + encoder_error[-1800:])
+        if rendered == 0:
+            raise RuntimeError("Из исходного видео не удалось прочитать ни одного кадра.")
+        if rendered < frame_count:
+            duration = rendered / fps
+        has_original_audio = bool(cfg.get("keep_original_audio", True) and metadata["has_audio"])
+        music_path = str(cfg.get("music") or "")
+        if has_original_audio and music_path:
+            command = [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(silent_path), "-i", str(source), "-stream_loop", "-1", "-i", music_path,
+                "-filter_complex",
+                f"[1:a:0]volume={float(cfg.get('original_volume', 0.8))}[orig];"
+                f"[2:a:0]volume={float(cfg.get('music_volume', 0.35))}[music];"
+                "[orig][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                "-map", "0:v:0", "-map", "[aout]", "-t", str(duration),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+                "-movflags", "+faststart", str(mux_path),
+            ]
+        elif has_original_audio:
+            command = [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(silent_path), "-i", str(source),
+                "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+                "-movflags", "+faststart", str(mux_path),
+            ]
+        elif music_path:
+            command = [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(silent_path), "-stream_loop", "-1", "-i", music_path,
+                "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+                "-movflags", "+faststart", str(mux_path),
+            ]
+        else:
+            command = None
+
+        if command is not None:
+            mux = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if mux.returncode:
+                raise RuntimeError("Не удалось собрать звуковые дорожки: " +
+                                   mux.stderr.decode("utf-8", "replace")[-1800:])
+            shutil.move(str(mux_path), str(output))
+        else:
+            shutil.move(str(silent_path), str(output))
+        silent_path.unlink(missing_ok=True)
+
+        verify = subprocess.run(
+            [ffmpeg, "-v", "error", "-i", str(output), "-f", "null", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if verify.returncode:
+            raise RuntimeError("Проверка итогового MP4 не пройдена: " +
+                               verify.stderr.decode("utf-8", "replace")[-1500:])
+        progress(100)
+        return output
+    except Exception:
+        for process in (decoder, encoder):
+            try:
+                process.kill()
+            except Exception:
+                pass
+        silent_path.unlink(missing_ok=True)
+        mux_path.unlink(missing_ok=True)
+        raise
+
+
+def _save_upload(upload, folder: str, prefix: str) -> str:
+    suffix = Path(upload.name).suffix.lower()
+    target = Path(folder) / f"{prefix}_{time.time_ns()}{suffix}"
+    target.write_bytes(upload.getbuffer())
+    return str(target)
+
+
+def render_video_overlay_mode(workdir: str) -> None:
+    st.header("Оформить готовое видео")
+    st.info("Загрузите готовый ролик, добавьте логотип, рекламные надписи и музыку. Исходный видеоряд сохраняется; поверх него накладываются выбранные элементы.")
+    st.caption("Поддержка контейнеров MP4, MOV, AVI, MKV и WEBM зависит также от кодека внутри файла. Максимальная длительность одного ролика в Lite — 5 минут.")
+
+    disk_items = render_yandex_disk_picker(
+        key_prefix="video_engine_overlay",
+        allowed_extensions=VIDEO_TYPES | AUDIO_TYPES | IMAGE_TYPES,
+    )
+    for item in disk_items:
+        ext = Path(item["filename"]).suffix.lower()
+        signature = hashlib.sha256(item["data"]).hexdigest()
+        target = Path(workdir) / f"overlay_disk_{signature[:16]}{ext}"
+        if ext in VIDEO_TYPES:
+            if signature != st.session_state.get("overlay_video_signature"):
+                target.write_bytes(item["data"])
+                st.session_state.overlay_video_path = str(target)
+                st.session_state.overlay_video_signature = signature
+        elif ext in AUDIO_TYPES:
+            target.write_bytes(item["data"])
+            st.session_state.overlay_music_path = str(target)
+        elif ext in IMAGE_TYPES:
+            target.write_bytes(item["data"])
+            st.session_state.overlay_logo_path = str(target)
+
+    uploaded_video = st.file_uploader(
+        "Готовое видео с компьютера", type=["mp4", "mov", "avi", "mkv", "webm", "m4v"],
+        key="overlay_video_upload",
+    )
+    if uploaded_video:
+        signature = hashlib.sha256(uploaded_video.getbuffer()).hexdigest()
+        if signature != st.session_state.get("overlay_video_upload_signature"):
+            st.session_state.overlay_video_path = _save_upload(uploaded_video, workdir, "source_video")
+            st.session_state.overlay_video_upload_signature = signature
+
+    video_path = st.session_state.get("overlay_video_path", "")
+    if not video_path or not Path(video_path).is_file():
+        st.warning("Сначала выберите видео на Яндекс.Диске или загрузите его с компьютера.")
+        return
+
+    try:
+        metadata = probe_video(video_path)
+        st.video(video_path)
+        st.caption(
+            f"Исходник: {metadata['width']}×{metadata['height']} · "
+            f"{metadata['duration']:.1f} сек. · "
+            + ("есть исходная звуковая дорожка" if metadata["has_audio"] else "исходной звуковой дорожки нет")
+        )
+    except Exception as exc:
+        st.error(f"Не удалось прочитать видео: {exc}")
+        return
+
+    col_logo, col_music = st.columns(2)
+    with col_logo:
+        logo_upload = st.file_uploader("Логотип (PNG с прозрачностью предпочтительнее)", type=["png", "jpg", "jpeg", "webp"], key="overlay_logo_upload")
+        if logo_upload:
+            signature = hashlib.sha256(logo_upload.getbuffer()).hexdigest()
+            if signature != st.session_state.get("overlay_logo_upload_signature"):
+                st.session_state.overlay_logo_path = _save_upload(logo_upload, workdir, "overlay_logo")
+                st.session_state.overlay_logo_upload_signature = signature
+        logo_path = st.session_state.get("overlay_logo_path", "")
+        if logo_path and Path(logo_path).is_file():
+            st.caption("Логотип выбран: " + Path(logo_path).name)
+            logo_position = st.selectbox("Положение логотипа", ["Вверху справа", "Вверху слева", "Внизу справа", "Внизу слева"], key="overlay_logo_position")
+            logo_scale = st.slider("Размер логотипа", 0.08, 0.40, 0.22, 0.01, key="overlay_logo_scale")
+        else:
+            logo_position, logo_scale = "Вверху справа", 0.22
+    with col_music:
+        music_upload = st.file_uploader("Музыка (необязательно)", type=["mp3", "wav", "m4a", "aac", "ogg", "flac"], key="overlay_music_upload")
+        if music_upload:
+            signature = hashlib.sha256(music_upload.getbuffer()).hexdigest()
+            if signature != st.session_state.get("overlay_music_upload_signature"):
+                st.session_state.overlay_music_path = _save_upload(music_upload, workdir, "overlay_music")
+                st.session_state.overlay_music_upload_signature = signature
+        music_path = st.session_state.get("overlay_music_path", "")
+        if music_path and Path(music_path).is_file():
+            st.caption("Музыка выбрана: " + Path(music_path).name)
+
+    st.subheader("Надписи поверх видео")
+    title = st.text_input("Главный заголовок", placeholder="Например: Ремонт телевизоров в Армавире", key="overlay_title")
+    subtitle = st.text_input("Дополнительная надпись", placeholder="Например: Ремонт подсветки и блоков питания", key="overlay_subtitle")
+    tag = st.text_input("Нижняя рекламная плашка", placeholder="Например: Звоните +7 929 850-19-93", key="overlay_tag")
+
+    audio_col1, audio_col2 = st.columns(2)
+    with audio_col1:
+        keep_audio = st.checkbox("Сохранить звук исходного видео", value=metadata["has_audio"], key="overlay_keep_audio")
+        original_volume = st.slider("Громкость исходного звука", 0.0, 1.5, 0.8, 0.05, key="overlay_original_volume")
+    with audio_col2:
+        if music_path and Path(music_path).is_file():
+            music_volume = st.slider("Громкость добавленной музыки", 0.0, 1.5, 0.35, 0.05, key="overlay_music_volume")
+        else:
+            music_volume = 0.35
+            st.caption("Добавьте музыку, чтобы появилась настройка её громкости.")
+
+    output_name = st.text_input("Имя итогового MP4", "video_with_advertising.mp4", key="overlay_output_name")
+    if st.button("НАЛОЖИТЬ ТЕКСТ, ЛОГОТИП И МУЗЫКУ", type="primary", use_container_width=True, key="overlay_render"):
+        if not any([title.strip(), subtitle.strip(), tag.strip(), logo_path]):
+            st.error("Добавьте хотя бы одну надпись или логотип.")
+            return
+        safe_name = Path(output_name.strip() or "video_with_advertising.mp4").name
+        if not safe_name.lower().endswith(".mp4"):
+            safe_name += ".mp4"
+        output = Path(workdir) / safe_name
+        progress = st.progress(0)
+        status = st.empty()
+
+        def update(value: int):
+            value = max(0, min(100, int(value)))
+            progress.progress(value, text=f"Обработка видео… {value}%")
+            status.info(f"Обработка видео… {value}%")
+
+        cfg = {
+            "source": video_path, "output": str(output), "duration": metadata["duration"],
+            "title": title, "subtitle": subtitle, "tag": tag, "logo": logo_path,
+            "logo_position": logo_position, "logo_scale": logo_scale,
+            "music": music_path, "keep_original_audio": keep_audio,
+            "original_volume": original_volume, "music_volume": music_volume,
+            "fps": 25, "crf": 23,
+        }
+        try:
+            result = render_video_overlay(cfg, update)
+            status.success("Готово: исходное видео оформлено, MP4 проверен декодированием FFmpeg.")
+            st.video(str(result))
+            st.download_button("Скачать готовый MP4", data=result.read_bytes(),
+                               file_name=safe_name, mime="video/mp4", type="primary")
+            st.caption(f"Размер итогового файла: {result.stat().st_size / 1024 / 1024:.2f} МБ")
+            st.session_state.overlay_last_output = str(result)
+        except Exception as exc:
+            status.error(f"Не удалось обработать видео: {exc}")

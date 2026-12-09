@@ -22,8 +22,9 @@ import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from media_library_streamlit import render_yandex_disk_picker
+from video_engine.video_overlay import render_video_overlay_mode
 
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
@@ -399,10 +400,20 @@ def main():
     st.title("🎬 AI MEDIA PRO")
     st.subheader(f"VIDEO ENGINE LITE {APP_VERSION}")
     st.caption("Локальный motion design в браузере · без платных AI-генераций")
-    st.info("Монтаж фотографий и анимированных GIF, текста, логотипа и музыки. GIF сохраняют движение в итоговом MP4. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
+    st.info("Два режима: создание видео из фотографий и GIF или оформление готового видеоролика текстом, логотипом и музыкой. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
     if "workdir" not in st.session_state:
         st.session_state.workdir = tempfile.mkdtemp(prefix="aimediapro_video_")
     workdir = st.session_state.workdir
+
+    mode = st.radio(
+        "Режим работы",
+        ["Создать видео из изображений", "Оформить готовое видео"],
+        horizontal=True,
+        key="video_engine_mode",
+    )
+    if mode == "Оформить готовое видео":
+        render_video_overlay_mode(workdir)
+        return
 
     st.header("1. Материалы")
     if "image_paths" not in st.session_state:
