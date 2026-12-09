@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from media_library_streamlit import render_yandex_disk_picker
 
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
