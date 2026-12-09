@@ -38,7 +38,8 @@ def render_yandex_disk_picker(
 ) -> list[dict[str, Any]]:
     """Render a shared Yandex Disk picker and return newly downloaded project files."""
     imported: list[dict[str, Any]] = []
-    container = st.expander("🗂️ Единая медиатека · Яндекс.Диск", expanded=False) if wrap_expander else nullcontext()\n    with container:
+    container = st.expander("🗂️ Единая медиатека · Яндекс.Диск", expanded=False) if wrap_expander else nullcontext()
+    with container:
         api_key = _secret("YANDEX_DISK_BRIDGE_API_KEY")
         bridge_url = _secret("YANDEX_DISK_BRIDGE_URL", DEFAULT_BRIDGE_URL)
         if not api_key:
