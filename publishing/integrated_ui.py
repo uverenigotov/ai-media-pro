@@ -185,21 +185,35 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         "в Neon могли быть записи до миграции. Нужна отдельная сверка ключей."
                     )
             else:
-                if migration.get("marker_found"):
-                    st.warning(
-                        "Найдена старая отметка миграции без списка перенесённых таблиц. "
-                        "Миграция считается неподтверждённой; приложение повторит попытку, "
-                        "если исходный SQLite-файл доступен."
+                if not migration.get("source_exists"):
+                    st.info(
+                        "Neon PostgreSQL подготовлен как основная база Publishing. "
+                        "Исходная SQLite-база не найдена; перенос старых записей не требуется. "
+                        "Новые черновики и запланированные публикации будут сохраняться в Neon."
                     )
+                    if migration.get("marker_found"):
+                        st.caption(
+                            "В Neon осталась старая отметка миграции без списка перенесённых таблиц. "
+                            "Она не считается подтверждением переноса и не мешает работе новой базы."
+                        )
+                    else:
+                        st.caption(
+                            "Отметка о переносе SQLite отсутствует. Для новой базы это нормально: "
+                            "источник старых данных не обнаружен."
+                        )
                 else:
-                    st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
+                    if migration.get("marker_found"):
+                        st.warning(
+                            "Найдена старая отметка миграции без списка перенесённых таблиц. "
+                            "Миграция считается неподтверждённой; приложение повторит попытку, "
+                            "если исходный SQLite-файл доступен."
+                        )
+                    else:
+                        st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
 
-                # Read-only diagnostics: reveal the exact SQLite source path and
-                # row counts so a missing source can be distinguished from an
-                # empty or differently configured database.
-                st.markdown("**Диагностика источника SQLite (только чтение)**")
-                st.code(str(db_path.resolve()), language=None)
-                if migration.get("source_exists"):
+                    # Read-only diagnostics are shown only when the legacy source exists.
+                    st.markdown("**Диагностика источника SQLite (только чтение)**")
+                    st.code(str(db_path.resolve()), language=None)
                     st.success("Файл SQLite найден. Доступно чтение исходной базы.")
                     st.table([
                         {
@@ -209,16 +223,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         }
                         for table in migration.get("destination_counts", {})
                     ])
-                else:
-                    st.error(
-                        "Файл SQLite по указанному пути не найден. Автоматический перенос "
-                        "не может завершиться, пока исходный файл недоступен."
-                    )
-                    st.caption(
-                        "Если SQLite находится в другом месте, проверьте секрет/переменную "
-                        "PUBLISHING_DB_PATH в настройках Streamlit. Ничего не удаляйте и "
-                        "не создавайте новую базу вместо исходной."
-                    )
         except Exception:
             st.warning("Не удалось прочитать статус миграции. Подключение Neon работает, но перенос пока не подтверждён.")
     else:
