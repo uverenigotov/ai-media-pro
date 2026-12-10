@@ -149,8 +149,8 @@ class PublishingIntegrationTests(unittest.TestCase):
         )
 
     def test_private_media_store_preserves_mov_and_avi_original_bytes(self):
-        mov_bytes = b"\\x00\\x00\\x00\\x18ftypqt  " + b"mov-payload"
-        avi_bytes = b"RIFF" + b"\\x10\\x00\\x00\\x00" + b"AVI " + b"avi-payload"
+        mov_bytes = b"\x00\x00\x00\x18ftypqt  " + b"mov-payload"
+        avi_bytes = b"RIFF" + b"\x10\x00\x00\x00" + b"AVI " + b"avi-payload"
         for filename, payload, expected_mime in (
             ("camera.mov", mov_bytes, "video/quicktime"),
             ("camera.avi", avi_bytes, "video/x-msvideo"),
