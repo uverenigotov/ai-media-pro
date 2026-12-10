@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 import imageio_ffmpeg
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from render import audio_waveform, probe_duration, render_timeline
 from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
@@ -118,3 +118,118 @@ with tempfile.TemporaryDirectory() as tmp:
     if probe_duration(output) < 1.7:
         raise AssertionError("Timeline was cut off before the longer audio clip ended")
     print(f"PASS: waveform + {output.stat().st_size} bytes; V1 + V2 + A1 + A2 + GIF + video with source audio + photo; decode OK")
+
+
+# Export regression: read the actual presets from app.py without importing the Streamlit UI.
+import ast
+app_tree = ast.parse((Path(__file__).with_name("app.py")).read_text(encoding="utf-8"))
+formats_node = next(
+    node.value
+    for node in app_tree.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "FORMATS" for target in node.targets)
+)
+formats = ast.literal_eval(formats_node)
+required_ratios = {(9, 16), (4, 5), (16, 9), (1, 1)}
+actual_ratios = {
+    (width // __import__("math").gcd(width, height),
+     height // __import__("math").gcd(width, height))
+    for width, height in formats.values()
+}
+if not required_ratios.issubset(actual_ratios):
+    raise AssertionError(f"Missing standard aspect ratios: {required_ratios - actual_ratios}")
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    landscape = root / "landscape-corners.png"
+    pattern = Image.new("RGB", (320, 180), (80, 80, 80))
+    draw = ImageDraw.Draw(pattern)
+    draw.rectangle((0, 0, 39, 39), fill=(255, 0, 0))
+    draw.rectangle((280, 0, 319, 39), fill=(0, 255, 0))
+    draw.rectangle((0, 140, 39, 179), fill=(0, 0, 255))
+    draw.rectangle((280, 140, 319, 179), fill=(255, 255, 0))
+    pattern.save(landscape)
+
+    for index, (label, dimensions) in enumerate(formats.items()):
+        width, height = dimensions
+        export = root / f"preset-{index}.mp4"
+        render_timeline(
+            [{
+                "name": label, "path": landscape, "kind": "image",
+                "start": 0.0, "end": 1.0, "timeline_start": 0.0,
+                "track": "V1", "fade_in": 0.0, "fade_out": 0.0,
+            }],
+            [], export, dimensions, 1, 35,
+        )
+        probe = subprocess.run([ffmpeg, "-i", str(export)], capture_output=True, text=True)
+        if f"{width}x{height}" not in probe.stderr:
+            raise AssertionError(
+                f"{label}: expected exact {width}x{height}; got {probe.stderr[-1200:]}"
+            )
+        preview = root / f"preset-{index}.png"
+        decoded = subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-i", str(export), "-frames:v", "1", str(preview)],
+            capture_output=True,
+        )
+        if decoded.returncode:
+            raise AssertionError(decoded.stderr.decode(errors="replace"))
+        frame = Image.open(preview).convert("RGB")
+        scale = min(width / 320, height / 180)
+        left = (width - int(320 * scale)) // 2
+        top = (height - int(180 * scale)) // 2
+        samples = [
+            (left + int(20 * scale), top + int(20 * scale), (255, 0, 0)),
+            (left + int(300 * scale), top + int(20 * scale), (0, 255, 0)),
+            (left + int(20 * scale), top + int(160 * scale), (0, 0, 255)),
+            (left + int(300 * scale), top + int(160 * scale), (255, 255, 0)),
+        ]
+        for px, py, expected in samples:
+            actual = frame.getpixel((px, py))
+            if sum(abs(actual[channel] - expected[channel]) for channel in range(3)) > 100:
+                raise AssertionError(
+                    f"{label}: source corner was cropped/lost at {(px, py)}: {actual}"
+                )
+        print(f"PASS preset: {label} -> {width}x{height}; source corners retained")
+
+    # Reverse orientation: a portrait source must fit completely into a landscape canvas.
+    portrait = root / "portrait-corners.png"
+    portrait_pattern = Image.new("RGB", (180, 320), (80, 80, 80))
+    portrait_draw = ImageDraw.Draw(portrait_pattern)
+    portrait_draw.rectangle((0, 0, 29, 29), fill=(255, 0, 0))
+    portrait_draw.rectangle((150, 0, 179, 29), fill=(0, 255, 0))
+    portrait_draw.rectangle((0, 290, 29, 319), fill=(0, 0, 255))
+    portrait_draw.rectangle((150, 290, 179, 319), fill=(255, 255, 0))
+    portrait_pattern.save(portrait)
+    reverse_output = root / "portrait-in-landscape.mp4"
+    reverse_size = (1280, 720)
+    render_timeline(
+        [{
+            "name": "Portrait source", "path": portrait, "kind": "image",
+            "start": 0.0, "end": 1.0, "timeline_start": 0.0,
+            "track": "V1", "fade_in": 0.0, "fade_out": 0.0,
+        }],
+        [], reverse_output, reverse_size, 1, 35,
+    )
+    reverse_preview = root / "portrait-in-landscape.png"
+    decoded = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(reverse_output), "-frames:v", "1", str(reverse_preview)],
+        capture_output=True,
+    )
+    if decoded.returncode:
+        raise AssertionError(decoded.stderr.decode(errors="replace"))
+    frame = Image.open(reverse_preview).convert("RGB")
+    scale = min(reverse_size[0] / 180, reverse_size[1] / 320)
+    left = (reverse_size[0] - int(180 * scale)) // 2
+    top = (reverse_size[1] - int(320 * scale)) // 2
+    for px, py, expected in [
+        (left + int(15 * scale), top + int(15 * scale), (255, 0, 0)),
+        (left + int(165 * scale), top + int(15 * scale), (0, 255, 0)),
+        (left + int(15 * scale), top + int(305 * scale), (0, 0, 255)),
+        (left + int(165 * scale), top + int(305 * scale), (255, 255, 0)),
+    ]:
+        actual = frame.getpixel((px, py))
+        if sum(abs(actual[channel] - expected[channel]) for channel in range(3)) > 100:
+            raise AssertionError(f"Portrait source corner lost in landscape output: {actual}")
+    print("PASS reverse orientation: portrait source fully contained in 16:9 export")
