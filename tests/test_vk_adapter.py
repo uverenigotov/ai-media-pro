@@ -35,15 +35,18 @@ class VkAdapterTests(unittest.TestCase):
             captured["method"] = request.get_method()
             captured["params"] = parse_qs(request.data.decode("utf-8"))
             captured["timeout"] = timeout
-            return FakeResponse({"response": [{"id": 77, "first_name": "Test", "last_name": "User", "screen_name": "test_user"}]})
+            captured["authorization"] = request.get_header("Authorization")
+            return FakeResponse({"response": [{"id": 69001940, "first_name": "Test", "last_name": "User", "screen_name": "test_user"}]})
 
         result = verify_vk_connection(token="vk-test-token", api_version="5.199", opener=fake_open)
-        self.assertEqual(result["account_id"], 77)
+        self.assertEqual(result["account_id"], 69001940)
         self.assertEqual(result["account_name"], "Test User")
         self.assertFalse(result["can_publish"])
+        self.assertTrue(captured["url"].startswith("https://api.vk.ru/"))
         self.assertIn("/method/users.get", captured["url"])
         self.assertEqual(captured["method"], "POST")
-        self.assertEqual(captured["params"]["access_token"], ["vk-test-token"])
+        self.assertEqual(captured["authorization"], "Bearer vk-test-token")
+        self.assertNotIn("access_token", captured["params"])
         self.assertEqual(captured["params"]["v"], ["5.199"])
 
     def test_read_only_community_check_uses_groups_get_by_id(self):

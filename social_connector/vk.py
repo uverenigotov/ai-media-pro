@@ -43,11 +43,16 @@ def _api_call(
     api_version: str,
     opener: Callable[..., Any] | None = None,
 ) -> Any:
-    body = urlencode({**params, "access_token": token, "v": api_version}).encode("utf-8")
+    # Current VK API uses api.vk.ru and the Bearer authorization header.
+    # Keep the token out of the request body and URL.
+    body = urlencode({**params, "v": api_version}).encode("utf-8")
     request = Request(
-        f"https://api.vk.com/method/{method}",
+        f"https://api.vk.ru/method/{method}",
         data=body,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
         method="POST",
     )
     try:
@@ -124,6 +129,19 @@ def verify_vk_connection(
 
     if not account:
         raise VkAdapterError("VK подтвердил запрос, но не вернул сведения об аккаунте.")
+
+    # This Social Connector is configured for the user's Parfilov Tu profile.
+    # A token for another VK account must not be reported as a successful connection.
+    if account_type == "user_or_service":
+        expected_user_id = (
+            _secret_value("SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID") or "69001940"
+        )
+        if str(account.get("id") or "") != expected_user_id:
+            raise VkAdapterError(
+                "Токен VK действителен, но относится не к профилю Parfilov Tu "
+                f"(ожидаемый ID {expected_user_id}). Проверьте, под каким аккаунтом "
+                "вы проходили авторизацию VK ID."
+            )
 
     name = " ".join(
         part for part in (str(account.get("first_name") or "").strip(), str(account.get("last_name") or "").strip())
