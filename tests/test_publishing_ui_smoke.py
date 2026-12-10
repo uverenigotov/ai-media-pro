@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 class PublishingUiSmokeTests(unittest.TestCase):
@@ -170,6 +171,46 @@ class PublishingUiSmokeTests(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+
+    def test_vk_connection_check_is_visible_and_read_only(self):
+        from streamlit.testing.v1 import AppTest
+
+        def connection_state(platform_id):
+            return {
+                "platform_id": platform_id,
+                "status": "credentials_present_unverified" if platform_id == "vk" else "not_configured",
+                "credentials_present": platform_id == "vk",
+                "verified": False,
+                "network_checked": False,
+            }
+
+        expected = {
+            "platform_id": "vk",
+            "status": "verified",
+            "verified": True,
+            "network_checked": True,
+            "can_publish": False,
+            "details": {
+                "account_name": "Test VK community",
+                "account_id": 123,
+                "can_publish": False,
+            },
+        }
+        with patch("publishing.integrated_ui.get_connection_state", side_effect=connection_state), \\
+             patch("publishing.integrated_ui.verify_connection", return_value=expected) as verify:
+            app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+            self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+            check_button = next(
+                item for item in app.button
+                if item.label == "🔎 Проверить VK API (только чтение)"
+            )
+            check_button.click().run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        verify.assert_called_once_with("vk")
+        self.assertTrue(any("Подключение VK подтверждено" in item.value for item in app.success))
+        self.assertTrue(any("публикация не выполнялась" in item.value for item in app.success))
 
     def test_ui_renders_safe_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
