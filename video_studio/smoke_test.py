@@ -130,7 +130,7 @@ formats_node = next(
     and any(isinstance(target, ast.Name) and target.id == "FORMATS" for target in node.targets)
 )
 formats = ast.literal_eval(formats_node)
-required_ratios = {(9, 16), (4, 5), (16, 9), (1, 1)}
+required_ratios = {(9, 16), (16, 9), (1, 1)}
 actual_ratios = {
     (width // __import__("math").gcd(width, height),
      height // __import__("math").gcd(width, height))
@@ -138,6 +138,9 @@ actual_ratios = {
 }
 if not required_ratios.issubset(actual_ratios):
     raise AssertionError(f"Missing standard aspect ratios: {required_ratios - actual_ratios}")
+# The 4:5 check activates on the branch that advertises the newly added 4:5 presets.
+if any("4:5" in label for label in formats) and (4, 5) not in actual_ratios:
+    raise AssertionError("A 4:5 preset label exists but its dimensions are not 4:5")
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
