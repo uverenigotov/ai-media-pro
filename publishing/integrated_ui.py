@@ -24,6 +24,7 @@ from publishing.media_store import (
 )
 from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
+from social_connector import VkAdapterError, get_connection_state, verify_connection
 from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.store import (
     create_jobs,
@@ -265,23 +266,31 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 "Ключ Bridge настроен, но сейчас выбран локальный режим. "
                 "Для переключения задайте PUBLISHING_STORAGE_PROVIDER = yandex_disk."
             )
-    st.caption(
-        "Подключения платформ пока не настроены. Для неподтверждённых интеграций "
-        "позже будет предусмотрен ручной переход в официальный кабинет."
-    )
-    telegram_state = (
-        "Секреты заданы · API ещё не проверен"
-        if is_telegram_configured()
-        else "Не подключено · нужны отдельные реквизиты Publishing"
-    )
+    # Connector reads credential presence only; no platform request is made here.
+    connection_states = {
+        platform_id: get_connection_state(platform_id)
+        for platform_id in PLATFORM_LABELS.values()
+    }
+
+    def _connection_label(platform_id: str, state: dict[str, object]) -> str:
+        if state.get("credentials_present"):
+            return "Секреты заданы · API ещё не проверен"
+        if platform_id == "telegram":
+            return "Не подключено · нужны отдельные реквизиты Publishing"
+        if platform_id == "vk":
+            return "Не подключено · добавьте токен VK в Secrets"
+        if state.get("status") == "manual_handoff":
+            return "Подготовка доступна · публикация вручную"
+        return "Пока не подключено · подготовка доступна"
+
     st.table([
         {
             "Площадка": name,
-            "Состояние": telegram_state if name == "Telegram"
-            else "Не подключено · подготовка доступна",
+            "Состояние": _connection_label(platform_id, connection_states[platform_id]),
         }
-        for name in PLATFORM_LABELS
+        for name, platform_id in PLATFORM_LABELS.items()
     ])
+
     if is_telegram_configured():
         if st.button("🔎 Проверить Telegram и права канала", key="publishing_telegram_check"):
             try:
@@ -298,6 +307,26 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         st.caption(
             "Для проверки Telegram добавьте отдельные PUBLISHING_TELEGRAM_BOT_TOKEN "
             "и PUBLISHING_TELEGRAM_CHAT_ID в Secrets основного приложения."
+        )
+
+    if connection_states["vk"].get("credentials_present"):
+        if st.button("🔎 Проверить VK API (только чтение)", key="publishing_vk_check"):
+            try:
+                result = verify_connection("vk")
+                details = result.get("details", {})
+                account_name = str(details.get("account_name") or "аккаунт VK")
+                account_id = details.get("account_id")
+                account_suffix = f" · ID {account_id}" if account_id is not None else ""
+                st.success(
+                    f"Подключение VK подтверждено: {account_name}{account_suffix}. "
+                    "Проверка только чтение; публикация не выполнялась."
+                )
+            except VkAdapterError as exc:
+                st.error(str(exc))
+    else:
+        st.caption(
+            "Для проверки VK добавьте SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в Secrets. "
+            "Для проверки сообщества дополнительно задайте SOCIAL_CONNECTOR_VK_GROUP_ID."
         )
 
     posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
