@@ -30,16 +30,33 @@ class VkAdapterTests(unittest.TestCase):
             captured["method"] = request.get_method()
             captured["params"] = parse_qs(request.data.decode("utf-8"))
             captured["timeout"] = timeout
-            return FakeResponse({"response": [{"id": 77, "first_name": "Test", "last_name": "User", "screen_name": "test_user"}]})
+            return FakeResponse({"response": [{"id": 69001940, "first_name": "Parfilov", "last_name": "Tu", "screen_name": "parfiloff_too"}]})
 
-        result = verify_vk_connection(token="vk-test-token", api_version="5.199", opener=fake_open)
-        self.assertEqual(result["account_id"], 77)
-        self.assertEqual(result["account_name"], "Test User")
+        result = verify_vk_connection(
+            token="vk-test-token",
+            expected_user_id="69001940",
+            api_version="5.199",
+            opener=fake_open,
+        )
+        self.assertEqual(result["account_id"], 69001940)
+        self.assertEqual(result["account_name"], "Parfilov Tu")
+        self.assertEqual(result["screen_name"], "parfiloff_too")
         self.assertFalse(result["can_publish"])
         self.assertIn("/method/users.get", captured["url"])
         self.assertEqual(captured["method"], "POST")
         self.assertEqual(captured["params"]["access_token"], ["vk-test-token"])
         self.assertEqual(captured["params"]["v"], ["5.199"])
+
+    def test_wrong_profile_is_rejected_before_connection_is_marked_valid(self):
+        def fake_open(request, timeout):
+            return FakeResponse({"response": [{"id": 111, "first_name": "Other", "last_name": "User"}]})
+
+        with self.assertRaisesRegex(VkAdapterError, "не к выбранному профилю"):
+            verify_vk_connection(
+                token="vk-test-token",
+                expected_user_id="69001940",
+                opener=fake_open,
+            )
 
     def test_read_only_community_check_uses_groups_get_by_id(self):
         def fake_open(request, timeout):
@@ -62,7 +79,7 @@ class VkAdapterTests(unittest.TestCase):
     def test_missing_token_fails_without_network(self):
         with self.assertRaisesRegex(VkAdapterError, "SOCIAL_CONNECTOR_VK_ACCESS_TOKEN"):
             verify_vk_connection(token="")
-        
+
 
 if __name__ == "__main__":
     unittest.main()
