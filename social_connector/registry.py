@@ -44,7 +44,7 @@ _PLATFORM_SPECS: tuple[PlatformSpec, ...] = (
         platform_id="vk",
         name="ВКонтакте",
         integration_mode="connection_check_only",
-        capabilities=("connection_check", "prepare_content", "manual_publish"),
+        capabilities=("connection_check", "community_messages_receive_diagnostic", "prepare_content", "manual_publish"),
         note=(
             "Есть проверка VK и ручная диагностическая приёмка входящих сообщений сообщества через Bots Long Poll; "
             "постоянный фоновый приём, автоответы и публикация пока не включены."
