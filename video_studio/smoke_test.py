@@ -233,3 +233,53 @@ with tempfile.TemporaryDirectory() as tmp:
         if sum(abs(actual[channel] - expected[channel]) for channel in range(3)) > 100:
             raise AssertionError(f"Portrait source corner lost in landscape output: {actual}")
     print("PASS reverse orientation: portrait source fully contained in 16:9 export")
+
+    # Actual video-source regression: fit a landscape MP4 into a 9:16 canvas.
+    source_video = root / "landscape-corners.mp4"
+    made = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-loop", "1", "-framerate", "10", "-i", str(landscape),
+         "-t", "1", "-vf", "fps=10,format=yuv420p",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source_video)],
+        capture_output=True,
+    )
+    if made.returncode:
+        raise RuntimeError(made.stderr.decode(errors="replace"))
+    portrait_size = next(size for size in formats.values() if size == (720, 1280))
+    video_output = root / "landscape-video-in-portrait.mp4"
+    render_timeline(
+        [{
+            "name": "Landscape video", "path": source_video, "kind": "video",
+            "start": 0.0, "end": 1.0, "timeline_start": 0.0,
+            "track": "V1", "fade_in": 0.0, "fade_out": 0.0,
+            "keep_source_audio": False,
+        }],
+        [], video_output, portrait_size, 10, 35,
+    )
+    video_probe = subprocess.run(
+        [ffmpeg, "-i", str(video_output)], capture_output=True, text=True
+    )
+    if f"{portrait_size[0]}x{portrait_size[1]}" not in video_probe.stderr:
+        raise AssertionError("Video source export did not preserve the selected 9:16 dimensions")
+    video_preview = root / "landscape-video-in-portrait.png"
+    decoded = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(video_output), "-frames:v", "1", str(video_preview)],
+        capture_output=True,
+    )
+    if decoded.returncode:
+        raise AssertionError(decoded.stderr.decode(errors="replace"))
+    frame = Image.open(video_preview).convert("RGB")
+    scale = min(portrait_size[0] / 320, portrait_size[1] / 180)
+    left = (portrait_size[0] - int(320 * scale)) // 2
+    top = (portrait_size[1] - int(180 * scale)) // 2
+    for px, py, expected in [
+        (left + int(20 * scale), top + int(20 * scale), (255, 0, 0)),
+        (left + int(300 * scale), top + int(20 * scale), (0, 255, 0)),
+        (left + int(20 * scale), top + int(160 * scale), (0, 0, 255)),
+        (left + int(300 * scale), top + int(160 * scale), (255, 255, 0)),
+    ]:
+        actual = frame.getpixel((px, py))
+        if sum(abs(actual[channel] - expected[channel]) for channel in range(3)) > 110:
+            raise AssertionError(f"Landscape video source corner lost in 9:16 export: {actual}")
+    print("PASS video source: all four landscape corners retained in exact 9:16 MP4")
