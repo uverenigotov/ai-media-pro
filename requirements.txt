@@ -5,3 +5,4 @@ google-generativeai
 openai
 Pillow>=10.0.0
 psycopg[binary]>=3.2,<4
+imageio-ffmpeg>=0.4.9
