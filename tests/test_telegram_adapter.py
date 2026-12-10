@@ -133,7 +133,7 @@ class TelegramAdapterTests(unittest.TestCase):
     def test_mov_is_sent_as_document_without_changing_source(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "camera.mov"
-            mov_bytes = b"\\x00\\x00\\x00\\x18ftypqt  " + b"mov-payload"
+            mov_bytes = b"\x00\x00\x00\x18ftypqt  " + b"mov-payload"
             path.write_bytes(mov_bytes)
             captured = {}
 
