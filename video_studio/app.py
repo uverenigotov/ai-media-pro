@@ -129,6 +129,7 @@ with st.expander("1. Материалы — видео, изображения, 
         key_prefix="video_studio",
         allowed_extensions=IMAGE_TYPES | BRIDGE_VIDEO_TYPES | AUDIO_TYPES,
         wrap_expander=False,
+        enable_folder_navigation=True,
     )
     for item in disk_items:
         ext = Path(item["filename"]).suffix.lower()
