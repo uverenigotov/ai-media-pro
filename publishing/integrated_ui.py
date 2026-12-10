@@ -364,7 +364,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 st.session_state[vk_persistence_key] = "not_saved"
         except Exception:
             st.session_state[vk_persistence_key] = "error"
-            st.warning(f"Сохранённая сессия VK не загружена: {exc}")
+            st.warning("Сохранённая сессия VK не загружена: проверьте доступность Neon и ключ шифрования.")
     if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
         st.session_state[vk_oauth_key] = vk_oauth_tokens
         st.session_state[vk_profile_key] = (
