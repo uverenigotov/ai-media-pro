@@ -4,7 +4,7 @@ import json
 import unittest
 from urllib.parse import parse_qs
 
-from social_connector.vk import VkAdapterError, verify_vk_connection
+from social_connector.vk import (\n    VkAdapterError,\n    poll_vk_community_longpoll_once,\n    start_vk_community_longpoll_session,\n    verify_vk_connection,\n)
 
 
 class FakeResponse:
