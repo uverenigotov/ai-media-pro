@@ -60,6 +60,38 @@ jobs:
               gif_b = cover_image(str(animated), (160, 120), frame_time=0.15)
               if ImageChops.difference(gif_a, gif_b).getbbox() is None:
                   raise AssertionError("Animated GIF frame selection did not change over time")
+
+              # FIT regression: all four source corners must remain visible for portrait,
+              # landscape and square canvases. This catches accidental cover/crop behavior.
+              from PIL import ImageDraw
+              pattern = Image.new("RGB", (320, 180), (80, 80, 80))
+              draw = ImageDraw.Draw(pattern)
+              draw.rectangle((0, 0, 39, 39), fill=(255, 0, 0))
+              draw.rectangle((280, 0, 319, 39), fill=(0, 255, 0))
+              draw.rectangle((0, 140, 39, 179), fill=(0, 0, 255))
+              draw.rectangle((280, 140, 319, 179), fill=(255, 255, 0))
+              pattern_path = root / "corner-pattern.png"
+              pattern.save(pattern_path)
+              for canvas in ((360, 640), (640, 360), (360, 360)):
+                  fitted = cover_image(str(pattern_path), canvas)
+                  if fitted.size != canvas:
+                      raise AssertionError(f"FIT returned {fitted.size}, expected {canvas}")
+                  scale = min(canvas[0] / 320, canvas[1] / 180)
+                  left = (canvas[0] - int(320 * scale)) // 2
+                  top = (canvas[1] - int(180 * scale)) // 2
+                  samples = [
+                      (left + int(20 * scale), top + int(20 * scale), (255, 0, 0)),
+                      (left + int(300 * scale), top + int(20 * scale), (0, 255, 0)),
+                      (left + int(20 * scale), top + int(160 * scale), (0, 0, 255)),
+                      (left + int(300 * scale), top + int(160 * scale), (255, 255, 0)),
+                  ]
+                  for px, py, expected in samples:
+                      actual = fitted.getpixel((px, py))
+                      if sum(abs(actual[i] - expected[i]) for i in range(3)) > 90:
+                          raise AssertionError(
+                              f"FIT cropped or lost a source corner at {canvas}: {actual} != {expected}"
+                          )
+
               ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
               wav = root / "tone.wav"
               made = subprocess.run(
