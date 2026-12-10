@@ -6,9 +6,15 @@ from urllib.parse import parse_qs, urlsplit
 
 from social_connector.vk import (
     VkAdapterError,
+    clear_vk_id_tokens,
+    consume_vk_id_pending_auth,
     create_vk_id_authorization,
     exchange_vk_id_code,
+    get_vk_id_cached_profile,
+    get_vk_id_tokens,
     refresh_vk_id_tokens,
+    store_vk_id_pending_auth,
+    store_vk_id_tokens,
     vk_id_user_info,
     poll_vk_community_longpoll_once,
     start_vk_community_longpoll_session,
@@ -65,6 +71,28 @@ class VkAdapterTests(unittest.TestCase):
         self.assertGreaterEqual(len(auth["code_verifier"]), 43)
         self.assertLessEqual(len(auth["code_verifier"]), 128)
         self.assertNotIn(auth["code_verifier"], auth["authorization_url"])
+
+
+    def test_vk_id_pending_state_is_server_side_one_time_and_expiring(self):
+        auth = create_vk_id_authorization()
+        store_vk_id_pending_auth(auth)
+        pending = consume_vk_id_pending_auth(auth["state"])
+        self.assertEqual(pending["code_verifier"], auth["code_verifier"])
+        self.assertIsNone(consume_vk_id_pending_auth(auth["state"]))
+
+    def test_vk_id_tokens_are_cached_server_side_and_can_be_cleared(self):
+        tokens = {
+            "access_token": "access-secret",
+            "refresh_token": "refresh-secret",
+            "expires_at": 9999999999,
+        }
+        profile = {"account_id": "69001940", "account_name": "Parfilov Tu"}
+        store_vk_id_tokens(tokens, profile)
+        self.assertEqual(get_vk_id_tokens(), tokens)
+        self.assertEqual(get_vk_id_cached_profile(), profile)
+        clear_vk_id_tokens()
+        self.assertIsNone(get_vk_id_tokens())
+        self.assertIsNone(get_vk_id_cached_profile())
 
     def test_vk_id_code_exchange_validates_state_and_keeps_tokens_server_side(self):
         captured = {}
