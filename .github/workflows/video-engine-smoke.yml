@@ -128,7 +128,7 @@ jobs:
                   format_cfg = {
                       "images": [str(image)], "logo": "", "music": "",
                       "title": "AI MEDIA PRO", "subtitle": "", "tag": "",
-                      "duration": 0.1, "size": dimensions, "fps": 10,
+                      "duration": 0.2, "size": dimensions, "fps": 10,
                       "output": str(format_output), "transition": 0.0, "crf": 35,
                       "preset": "ultrafast",
                   }
@@ -207,5 +207,18 @@ jobs:
                                        "-f", "null", "-"], capture_output=True)
               if decode.returncode:
                   raise AssertionError(decode.stderr.decode(errors="replace"))
-              print(f"PASS: overlay MP4 {output.stat().st_size} bytes; logo/text and mixed audio rendered")
+              output_metadata = probe_video(str(output))
+              if (output_metadata["width"], output_metadata["height"]) != (
+                  metadata["width"], metadata["height"]
+              ):
+                  raise AssertionError(
+                      "Finished-video mode changed source dimensions: "
+                      f"{metadata['width']}x{metadata['height']} -> "
+                      f"{output_metadata['width']}x{output_metadata['height']}"
+                  )
+              print(
+                  f"PASS: overlay MP4 {output.stat().st_size} bytes; "
+                  f"source dimensions {metadata['width']}x{metadata['height']} preserved; "
+                  "logo/text and mixed audio rendered"
+              )
           PY
