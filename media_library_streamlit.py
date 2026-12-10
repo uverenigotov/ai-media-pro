@@ -89,6 +89,12 @@ def render_yandex_disk_picker(
                         st.session_state[folder_key] = target
                         st.session_state[folder_select_key] = ""
 
+                def _open_parent_folder() -> None:
+                    current = str(st.session_state.get(folder_key, "")).strip("/")
+                    parts = current.split("/") if current else []
+                    st.session_state[folder_key] = "/".join(parts[:-1])
+                    st.session_state[folder_select_key] = ""
+
                 st.selectbox(
                     "Перейти в подпапку",
                     options=[""] + list(folder_options),
@@ -98,11 +104,11 @@ def render_yandex_disk_picker(
                     help="Выберите папку, чтобы открыть её содержимое на Яндекс.Диске.",
                 )
                 if folder.strip("/"):
-                    if st.button("⬆ На уровень выше", key=f"{key_prefix}_disk_parent"):
-                        parts = folder.strip("/").split("/")
-                        st.session_state[folder_key] = "/".join(parts[:-1])
-                        st.session_state[folder_select_key] = ""
-                        st.rerun()
+                    st.button(
+                        "⬆ На уровень выше",
+                        key=f"{key_prefix}_disk_parent",
+                        on_click=_open_parent_folder,
+                    )
             st.caption("Подпапки: " + " · ".join(item.get("name", "") for item in folders[:20]))
         allowed = {("." + ext.lstrip(".")).lower() for ext in allowed_extensions}
         files = [
