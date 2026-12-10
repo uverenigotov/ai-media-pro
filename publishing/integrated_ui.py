@@ -478,7 +478,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
                     if source_is_video:
                         import tempfile
-                        from pathlib import Path
 
                         preset = VIDEO_FORMATS[video_format_label]
                         with materialize_media(media_dir, source_media) as source_path:
