@@ -133,7 +133,7 @@ class TelegramAdapterTests(unittest.TestCase):
     def test_avi_is_sent_as_document_without_changing_source(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "camera.avi"
-            avi_bytes = b"RIFF" + b"\\x10\\x00\\x00\\x00" + b"AVI " + b"avi-payload"
+            avi_bytes = b"RIFF" + b"\x10\x00\x00\x00" + b"AVI " + b"avi-payload"
             path.write_bytes(avi_bytes)
             captured = {}
 
