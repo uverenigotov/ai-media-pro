@@ -35,6 +35,7 @@ def render_yandex_disk_picker(
     key_prefix: str,
     allowed_extensions: set[str] | frozenset[str],
     wrap_expander: bool = True,
+    enable_folder_navigation: bool = False,
 ) -> list[dict[str, Any]]:
     """Render a shared Yandex Disk picker and return newly downloaded project files."""
     imported: list[dict[str, Any]] = []
@@ -74,6 +75,40 @@ def render_yandex_disk_picker(
 
         folders = cached.get("folders", [])
         if folders:
+            if enable_folder_navigation:
+                folder_options = {
+                    str(item.get("path") or "/".join(x for x in (folder.strip("/"), item.get("name", "")) if x)):
+                    str(item.get("name", ""))
+                    for item in folders
+                }
+                folder_select_key = f"{key_prefix}_disk_open_folder"
+
+                def _open_selected_folder() -> None:
+                    target = st.session_state.get(folder_select_key, "")
+                    if target:
+                        st.session_state[folder_key] = target
+                        st.session_state[folder_select_key] = ""
+
+                def _open_parent_folder() -> None:
+                    current = str(st.session_state.get(folder_key, "")).strip("/")
+                    parts = current.split("/") if current else []
+                    st.session_state[folder_key] = "/".join(parts[:-1])
+                    st.session_state[folder_select_key] = ""
+
+                st.selectbox(
+                    "Перейти в подпапку",
+                    options=[""] + list(folder_options),
+                    format_func=lambda value: "— текущая папка —" if not value else folder_options[value],
+                    key=folder_select_key,
+                    on_change=_open_selected_folder,
+                    help="Выберите папку, чтобы открыть её содержимое на Яндекс.Диске.",
+                )
+                if folder.strip("/"):
+                    st.button(
+                        "⬆ На уровень выше",
+                        key=f"{key_prefix}_disk_parent",
+                        on_click=_open_parent_folder,
+                    )
             st.caption("Подпапки: " + " · ".join(item.get("name", "") for item in folders[:20]))
         allowed = {("." + ext.lstrip(".")).lower() for ext in allowed_extensions}
         files = [
