@@ -5,6 +5,7 @@ This module only prepares drafts/scheduled jobs. It never sends content to platf
 from __future__ import annotations
 
 import os
+import time
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
@@ -26,9 +27,13 @@ from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from social_connector import VkAdapterError, get_connection_state, verify_connection
 from social_connector.vk import (
+    create_vk_id_authorization,
+    exchange_vk_id_code,
     is_vk_community_configured,
     poll_vk_community_longpoll_once,
+    refresh_vk_id_tokens,
     start_vk_community_longpoll_session,
+    vk_id_user_info,
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.store import (
@@ -271,13 +276,61 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 "Ключ Bridge настроен, но сейчас выбран локальный режим. "
                 "Для переключения задайте PUBLISHING_STORAGE_PROVIDER = yandex_disk."
             )
+    # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
+    vk_oauth_key = "social_connector_vk_id_tokens"
+    vk_pending_key = "social_connector_vk_id_pending"
+    vk_profile_key = "social_connector_vk_id_profile"
+    callback_code = str(st.query_params.get("code") or "")
+    callback_error = str(st.query_params.get("error") or "")
+    if callback_code or callback_error:
+        pending = st.session_state.get(vk_pending_key)
+        try:
+            if callback_error:
+                raise VkAdapterError("Вход через VK ID отменён или отклонён. Можно начать заново.")
+            if not isinstance(pending, dict):
+                raise VkAdapterError("Сессия авторизации VK ID не найдена. Нажмите «Подключить VK ID» ещё раз.")
+            tokens = exchange_vk_id_code(
+                code=callback_code,
+                device_id=str(st.query_params.get("device_id") or ""),
+                state=str(st.query_params.get("state") or ""),
+                expected_state=str(pending.get("state") or ""),
+                code_verifier=str(pending.get("code_verifier") or ""),
+                client_id=str(pending.get("client_id") or ""),
+                redirect_uri=str(pending.get("redirect_uri") or ""),
+            )
+            profile = vk_id_user_info(
+                str(tokens.get("access_token") or ""),
+                client_id=str(tokens.get("client_id") or ""),
+            )
+            st.session_state[vk_oauth_key] = tokens
+            st.session_state[vk_profile_key] = profile
+            st.success(
+                f"VK ID подключён: {profile['account_name']} · ID {profile['account_id']}. "
+                "Профиль подтверждён; права публикации не запрашивались."
+            )
+        except VkAdapterError as exc:
+            st.session_state.pop(vk_oauth_key, None)
+            st.session_state.pop(vk_profile_key, None)
+            st.error(str(exc))
+        finally:
+            st.session_state.pop(vk_pending_key, None)
+            st.query_params.clear()
+
     # Connector reads credential presence only; no platform request is made here.
     connection_states = {
         platform_id: get_connection_state(platform_id)
         for platform_id in PLATFORM_LABELS.values()
     }
 
+    vk_oauth_tokens = st.session_state.get(vk_oauth_key)
+    if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
+        connection_states["vk"]["credentials_present"] = True
+        connection_states["vk"]["verified"] = True
+        connection_states["vk"]["status"] = "verified"
+
     def _connection_label(platform_id: str, state: dict[str, object]) -> str:
+        if platform_id == "vk" and state.get("verified"):
+            return "Подключено через VK ID · профиль подтверждён"
         if state.get("credentials_present"):
             return "Секреты заданы · API ещё не проверен"
         if platform_id == "telegram":
@@ -314,7 +367,68 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             "и PUBLISHING_TELEGRAM_CHAT_ID в Secrets основного приложения."
         )
 
-    if connection_states["vk"].get("credentials_present"):
+    st.markdown("#### Личный профиль VK")
+    st.caption(
+        "Безопасный вход VK ID (OAuth 2.1 + PKCE). Запрашиваются только базовые данные профиля; "
+        "публикация и доступ к личным сообщениям не включаются."
+    )
+    if st.button("🔐 Подключить личный профиль через VK ID", key="publishing_vk_id_start"):
+        try:
+            auth_request = create_vk_id_authorization()
+            st.session_state[vk_pending_key] = {
+                "state": auth_request["state"],
+                "code_verifier": auth_request["code_verifier"],
+                "client_id": auth_request["client_id"],
+                "redirect_uri": auth_request["redirect_uri"],
+                "authorization_url": auth_request["authorization_url"],
+                "created_at": time.time(),
+            }
+        except VkAdapterError as exc:
+            st.error(str(exc))
+
+    pending_vk_auth = st.session_state.get(vk_pending_key)
+    if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
+        st.link_button(
+            "Открыть VK ID и подтвердить вход",
+            str(pending_vk_auth["authorization_url"]),
+            key="publishing_vk_id_authorize_link",
+        )
+        st.caption("После подтверждения VK ID вернёт браузер в AI MEDIA PRO.")
+
+    vk_tokens = st.session_state.get(vk_oauth_key)
+    vk_profile = st.session_state.get(vk_profile_key)
+    if isinstance(vk_tokens, dict) and vk_tokens.get("access_token"):
+        profile_name = str((vk_profile or {}).get("account_name") or "профиль VK")
+        profile_id = str((vk_profile or {}).get("account_id") or "—")
+        st.success(f"Подключено: {profile_name} · ID {profile_id}")
+        if st.button("🔎 Проверить VK ID и обновить сессию", key="publishing_vk_id_check"):
+            try:
+                if float(vk_tokens.get("expires_at") or 0) <= time.time() + 120:
+                    vk_tokens = refresh_vk_id_tokens(
+                        refresh_token=str(vk_tokens.get("refresh_token") or ""),
+                        device_id=str(vk_tokens.get("device_id") or ""),
+                        client_id=str(vk_tokens.get("client_id") or ""),
+                        redirect_uri=str(vk_tokens.get("redirect_uri") or ""),
+                    )
+                    st.session_state[vk_oauth_key] = vk_tokens
+                vk_profile = vk_id_user_info(
+                    str(vk_tokens.get("access_token") or ""),
+                    client_id=str(vk_tokens.get("client_id") or ""),
+                )
+                st.session_state[vk_profile_key] = vk_profile
+                st.success(
+                    f"Профиль подтверждён: {vk_profile['account_name']} · ID {vk_profile['account_id']}. "
+                    "Токены находятся на серверной стороне в памяти текущей сессии."
+                )
+            except VkAdapterError as exc:
+                st.session_state.pop(vk_oauth_key, None)
+                st.session_state.pop(vk_profile_key, None)
+                st.error(str(exc) + " При необходимости подключите профиль заново.")
+        if st.button("Отключить VK ID в этой сессии", key="publishing_vk_id_disconnect"):
+            st.session_state.pop(vk_oauth_key, None)
+            st.session_state.pop(vk_profile_key, None)
+            st.rerun()
+    elif connection_states["vk"].get("credentials_present"):
         if st.button("🔎 Проверить VK API (только чтение)", key="publishing_vk_check"):
             try:
                 result = verify_connection("vk")
@@ -330,8 +444,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 st.error(str(exc))
     else:
         st.caption(
-            "Для проверки личного профиля VK добавьте отдельный SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в Secrets. "
-            "Токен сообщества для сообщений настраивается отдельно."
+            "Используется приложение VK ID №54734622. В настройках приложения VK ID "
+            "добавьте redirect URI: https://ai-media-pro-integrated-publishing.streamlit.app/ "
+            "(точно, со слешем в конце). Токен вручную искать и вставлять не потребуется. "
+            "Токен сообщества AI VK MEDIA настраивается отдельно."
         )
 
     st.markdown("#### Входящие сообщения сообщества AI VK MEDIA")
