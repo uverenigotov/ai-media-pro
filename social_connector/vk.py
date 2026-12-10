@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import time
+import threading
 from typing import Any, Callable
 from urllib.error import URLError
 from urllib.parse import urlencode
@@ -347,6 +348,65 @@ DEFAULT_VK_ID_SCOPE = "vkid.personal_info"
 VK_ID_OAUTH_URL = "https://id.vk.ru/authorize"
 VK_ID_TOKEN_URL = "https://id.vk.ru/oauth2/auth"
 VK_ID_USER_INFO_URL = "https://id.vk.ru/oauth2/user_info"
+
+# Short-lived process memory lets the OAuth callback work when the provider
+# opens the redirect URI in a new browser tab. Nothing is written to disk.
+_VK_ID_LOCK = threading.RLock()
+_VK_ID_PENDING_AUTH: dict[str, dict[str, Any]] = {}
+_VK_ID_TOKEN_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def store_vk_id_pending_auth(auth_request: dict[str, str], *, ttl_seconds: int = 600) -> None:
+    state = str(auth_request.get("state") or "")
+    if not state or not auth_request.get("code_verifier"):
+        raise VkAdapterError("Не удалось сохранить параметры безопасного входа VK ID.")
+    with _VK_ID_LOCK:
+        now = time.time()
+        for key in list(_VK_ID_PENDING_AUTH):
+            if float(_VK_ID_PENDING_AUTH[key].get("expires_at") or 0) <= now:
+                _VK_ID_PENDING_AUTH.pop(key, None)
+        _VK_ID_PENDING_AUTH[state] = {
+            **auth_request,
+            "expires_at": now + max(60, min(int(ttl_seconds), 600)),
+        }
+
+
+def consume_vk_id_pending_auth(state: str) -> dict[str, Any] | None:
+    if not state:
+        return None
+    with _VK_ID_LOCK:
+        pending = _VK_ID_PENDING_AUTH.pop(state, None)
+    if not pending or float(pending.get("expires_at") or 0) <= time.time():
+        return None
+    return pending
+
+
+def store_vk_id_tokens(tokens: dict[str, Any], profile: dict[str, Any]) -> None:
+    account_id = str(profile.get("account_id") or "")
+    if not account_id or not tokens.get("access_token") or not tokens.get("refresh_token"):
+        raise VkAdapterError("Не удалось сохранить подтверждённую сессию VK ID.")
+    with _VK_ID_LOCK:
+        _VK_ID_TOKEN_CACHE[account_id] = {
+            "tokens": dict(tokens),
+            "profile": dict(profile),
+        }
+
+
+def get_vk_id_tokens(account_id: str = "69001940") -> dict[str, Any] | None:
+    with _VK_ID_LOCK:
+        item = _VK_ID_TOKEN_CACHE.get(str(account_id))
+        return dict(item["tokens"]) if item else None
+
+
+def get_vk_id_cached_profile(account_id: str = "69001940") -> dict[str, Any] | None:
+    with _VK_ID_LOCK:
+        item = _VK_ID_TOKEN_CACHE.get(str(account_id))
+        return dict(item["profile"]) if item else None
+
+
+def clear_vk_id_tokens(account_id: str = "69001940") -> None:
+    with _VK_ID_LOCK:
+        _VK_ID_TOKEN_CACHE.pop(str(account_id), None)
 
 
 def vk_id_client_config() -> dict[str, str]:
