@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import json
 import unittest
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from social_connector.vk import (
     VkAdapterError,
+    create_vk_id_authorization,
+    exchange_vk_id_code,
+    refresh_vk_id_tokens,
+    vk_id_user_info,
     poll_vk_community_longpoll_once,
     start_vk_community_longpoll_session,
     verify_vk_connection,
@@ -35,16 +39,134 @@ class VkAdapterTests(unittest.TestCase):
             captured["method"] = request.get_method()
             captured["params"] = parse_qs(request.data.decode("utf-8"))
             captured["timeout"] = timeout
+            captured["authorization"] = request.get_header("Authorization")
             return FakeResponse({"response": [{"id": 77, "first_name": "Test", "last_name": "User", "screen_name": "test_user"}]})
 
         result = verify_vk_connection(token="vk-test-token", api_version="5.199", opener=fake_open)
         self.assertEqual(result["account_id"], 77)
         self.assertEqual(result["account_name"], "Test User")
         self.assertFalse(result["can_publish"])
+        self.assertTrue(captured["url"].startswith("https://api.vk.ru/"))
         self.assertIn("/method/users.get", captured["url"])
         self.assertEqual(captured["method"], "POST")
-        self.assertEqual(captured["params"]["access_token"], ["vk-test-token"])
+        self.assertEqual(captured["authorization"], "Bearer vk-test-token")
+        self.assertNotIn("access_token", captured["params"])
         self.assertEqual(captured["params"]["v"], ["5.199"])
+
+
+    def test_vk_id_authorization_uses_pkce_s256_and_registered_callback(self):
+        auth = create_vk_id_authorization()
+        query = parse_qs(urlsplit(auth["authorization_url"]).query)
+        self.assertEqual(query["client_id"], ["54734622"])
+        self.assertEqual(query["response_type"], ["code"])
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        self.assertEqual(query["state"], [auth["state"]])
+        self.assertEqual(query["redirect_uri"], [auth["redirect_uri"]])
+        self.assertGreaterEqual(len(auth["code_verifier"]), 43)
+        self.assertLessEqual(len(auth["code_verifier"]), 128)
+        self.assertNotIn(auth["code_verifier"], auth["authorization_url"])
+
+    def test_vk_id_code_exchange_validates_state_and_keeps_tokens_server_side(self):
+        captured = {}
+
+        def fake_open(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = parse_qs(request.data.decode("utf-8"))
+            captured["method"] = request.get_method()
+            return FakeResponse({
+                "state": "expected-state",
+                "access_token": "access-secret",
+                "refresh_token": "refresh-secret",
+                "expires_in": 3600,
+            })
+
+        result = exchange_vk_id_code(
+            code="one-time-code",
+            device_id="device-123",
+            state="expected-state",
+            expected_state="expected-state",
+            code_verifier="v" * 64,
+            client_id="54734622",
+            redirect_uri="https://example.test/callback",
+            opener=fake_open,
+        )
+        query = parse_qs(urlsplit(captured["url"]).query)
+        self.assertEqual(query["grant_type"], ["authorization_code"])
+        self.assertEqual(query["client_id"], ["54734622"])
+        self.assertEqual(query["device_id"], ["device-123"])
+        self.assertEqual(query["code_verifier"], ["v" * 64])
+        self.assertEqual(query["state"], ["expected-state"])
+        self.assertEqual(captured["body"]["code"], ["one-time-code"])
+        self.assertEqual(result["refresh_token"], "refresh-secret")
+        self.assertGreater(result["expires_at"], 0)
+
+    def test_vk_id_code_exchange_rejects_state_mismatch_before_network(self):
+        called = []
+
+        def fake_open(request, timeout):
+            called.append(True)
+            return FakeResponse({})
+
+        with self.assertRaisesRegex(VkAdapterError, "state"):
+            exchange_vk_id_code(
+                code="code",
+                device_id="device",
+                state="attacker-state",
+                expected_state="expected-state",
+                code_verifier="v" * 64,
+                opener=fake_open,
+            )
+        self.assertEqual(called, [])
+
+    def test_vk_id_user_info_accepts_only_expected_profile(self):
+        def fake_open(request, timeout):
+            self.assertIn("client_id=54734622", request.full_url)
+            self.assertEqual(
+                parse_qs(request.data.decode("utf-8"))["access_token"],
+                ["access-secret"],
+            )
+            return FakeResponse({
+                "user": {
+                    "user_id": "69001940",
+                    "first_name": "Parfilov",
+                    "last_name": "Tu",
+                }
+            })
+
+        profile = vk_id_user_info("access-secret", opener=fake_open)
+        self.assertEqual(profile["account_id"], "69001940")
+        self.assertEqual(profile["account_name"], "Parfilov Tu")
+        self.assertFalse(profile["can_publish"])
+
+    def test_vk_id_user_info_rejects_another_vk_account(self):
+        def fake_open(request, timeout):
+            return FakeResponse({"user": {"user_id": "123", "first_name": "Other"}})
+
+        with self.assertRaisesRegex(VkAdapterError, "другой VK-профиль"):
+            vk_id_user_info("access-secret", opener=fake_open)
+
+    def test_vk_id_refresh_rotates_tokens_and_checks_state(self):
+        captured = {}
+
+        def fake_open(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = parse_qs(request.data.decode("utf-8"))
+            query = parse_qs(urlsplit(request.full_url).query)
+            return FakeResponse({
+                "state": query["state"][0],
+                "access_token": "new-access",
+                "refresh_token": "new-refresh",
+                "expires_in": 3600,
+            })
+
+        result = refresh_vk_id_tokens(
+            refresh_token="old-refresh",
+            device_id="device-123",
+            opener=fake_open,
+        )
+        self.assertEqual(captured["body"]["refresh_token"], ["old-refresh"])
+        self.assertEqual(result["access_token"], "new-access")
+        self.assertEqual(result["refresh_token"], "new-refresh")
 
     def test_read_only_community_check_uses_groups_get_by_id(self):
         def fake_open(request, timeout):
