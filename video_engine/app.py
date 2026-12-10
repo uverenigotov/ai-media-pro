@@ -217,13 +217,11 @@ def cover_image(path, size, zoom=1.0, panx=0.0, pany=0.0, frame_time=0.0):
     # Keep manual zoom as an intentional crop control; neutral zoom (1.0) is always FIT.
     if zoom > 1.001:
         zw, zh = max(1, int(fw * zoom)), max(1, int(fh * zoom))
-        foreground = foreground.resize((zw, zh), Image.Resampling.LANCZOS)
-        foreground = foreground.crop((
-            max(0, min(zw - w, int(max(0, zw - w) * min(1, max(0, .5 + .42 * panx))))),
-            max(0, min(zh - h, int(max(0, zh - h) * min(1, max(0, .5 + .42 * pany)))),
-            max(w, min(zw, int(max(0, zw - w) * min(1, max(0, .5 + .42 * panx))) + w)),
-            max(h, min(zh, int(max(0, zh - h) * min(1, max(0, .5 + .42 * pany))) + h)),
-        ))
+        zoomed = foreground.resize((zw, zh), Image.Resampling.LANCZOS)
+        max_x, max_y = max(0, zw - fw), max(0, zh - fh)
+        crop_x = int(max_x * min(1.0, max(0.0, 0.5 + 0.42 * panx)))
+        crop_y = int(max_y * min(1.0, max(0.0, 0.5 + 0.42 * pany)))
+        foreground = zoomed.crop((crop_x, crop_y, crop_x + fw, crop_y + fh))
     x, y = (w - foreground.width) // 2, (h - foreground.height) // 2
     background.paste(foreground, (x, y))
     return background
