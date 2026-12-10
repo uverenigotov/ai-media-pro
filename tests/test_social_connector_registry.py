@@ -42,12 +42,22 @@ class SocialConnectorRegistryTests(unittest.TestCase):
         self.assertTrue(result["network_checked"])
         self.assertEqual(result["details"], expected)
 
-    def test_vk_is_manual_until_direct_adapter_exists(self):
-        state = get_connection_state("vk")
-        self.assertEqual(state["status"], "manual_handoff")
+    def test_vk_credentials_are_reported_without_network(self):
+        with patch("social_connector.vk.is_vk_configured", return_value=True):
+            state = get_connection_state("vk")
+        self.assertEqual(state["status"], "credentials_present_unverified")
+        self.assertTrue(state["credentials_present"])
         self.assertFalse(state["network_checked"])
-        with self.assertRaises(AdapterUnavailableError):
-            verify_connection("vk")
+
+    def test_vk_verification_delegates_to_read_only_adapter(self):
+        expected = {"account_type": "community", "account_id": 123, "can_publish": False}
+        with patch("social_connector.vk.verify_vk_connection", return_value=expected) as verify:
+            result = verify_connection("vk")
+        verify.assert_called_once_with()
+        self.assertEqual(result["status"], "verified")
+        self.assertTrue(result["network_checked"])
+        self.assertFalse(result["can_publish"])
+        self.assertEqual(result["details"], expected)
 
     def test_registry_does_not_claim_unimplemented_platforms_are_connected(self):
         for platform_id in ("instagram", "facebook", "youtube", "tiktok", "google_business_profile"):

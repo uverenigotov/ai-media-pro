@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Literal
 
-IntegrationMode = Literal["direct", "manual_handoff", "planned"]
+IntegrationMode = Literal["direct_publish", "connection_check_only", "manual_handoff", "planned"]
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ _PLATFORM_SPECS: tuple[PlatformSpec, ...] = (
     PlatformSpec(
         platform_id="telegram",
         name="Telegram",
-        integration_mode="direct",
+        integration_mode="direct_publish",
         capabilities=("connection_check", "text", "image", "video"),
         note=(
             "Используется существующий publishing.telegram; для отправки нужен "
@@ -43,9 +43,9 @@ _PLATFORM_SPECS: tuple[PlatformSpec, ...] = (
     PlatformSpec(
         platform_id="vk",
         name="ВКонтакте",
-        integration_mode="manual_handoff",
-        capabilities=("prepare_content", "manual_publish"),
-        note="Подготовка публикации доступна в Publishing; прямой API-адаптер ещё не реализован.",
+        integration_mode="connection_check_only",
+        capabilities=("connection_check", "prepare_content", "manual_publish"),
+        note="Есть read-only проверка токена; автоматическая публикация через VK API ещё не реализована.",
     ),
     PlatformSpec(
         platform_id="youtube",
@@ -120,11 +120,23 @@ def get_connection_state(platform_id: str) -> dict[str, object]:
     if spec is None:
         raise ValueError(f"Неизвестная площадка: {platform_id}")
 
-    if spec.integration_mode == "direct" and platform_id == "telegram":
+    if platform_id == "telegram" and spec.integration_mode == "direct_publish":
         # Reuse the existing Publishing adapter and its dedicated secrets.
         from publishing.telegram import is_telegram_configured
 
         configured = bool(is_telegram_configured())
+        return {
+            "platform_id": platform_id,
+            "status": "credentials_present_unverified" if configured else "not_configured",
+            "credentials_present": configured,
+            "verified": False,
+            "network_checked": False,
+        }
+
+    if platform_id == "vk" and spec.integration_mode == "connection_check_only":
+        from social_connector.vk import is_vk_configured
+
+        configured = bool(is_vk_configured())
         return {
             "platform_id": platform_id,
             "status": "credentials_present_unverified" if configured else "not_configured",
@@ -144,13 +156,13 @@ def get_connection_state(platform_id: str) -> dict[str, object]:
 
 
 def verify_connection(platform_id: str) -> dict[str, object]:
-    """Explicitly verify a supported connection; only Telegram is implemented."""
+    """Explicitly verify a supported connection; only Telegram and VK checks exist."""
     spec = _PLATFORM_BY_ID.get(platform_id)
     if spec is None:
         raise ValueError(f"Неизвестная площадка: {platform_id}")
 
-    if platform_id == "telegram" and spec.integration_mode == "direct":
-        # This is the only method in this package that performs a network check.
+    if platform_id == "telegram" and spec.integration_mode == "direct_publish":
+        # This is an explicit read-only check; actual sends remain in Publishing worker.
         from publishing.telegram import verify_telegram_connection
 
         result = verify_telegram_connection()
@@ -159,6 +171,19 @@ def verify_connection(platform_id: str) -> dict[str, object]:
             "status": "verified",
             "verified": True,
             "network_checked": True,
+            "details": result,
+        }
+
+    if platform_id == "vk" and spec.integration_mode == "connection_check_only":
+        from social_connector.vk import verify_vk_connection
+
+        result = verify_vk_connection()
+        return {
+            "platform_id": platform_id,
+            "status": "verified",
+            "verified": True,
+            "network_checked": True,
+            "can_publish": False,
             "details": result,
         }
 

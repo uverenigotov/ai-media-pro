@@ -11,9 +11,11 @@ from .registry import (
     list_platforms,
     verify_connection,
 )
+from .vk import VkAdapterError
 
 __all__ = [
     "AdapterUnavailableError",
+    "VkAdapterError",
     "get_connection_state",
     "get_platform",
     "list_platforms",
