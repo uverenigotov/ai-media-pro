@@ -174,12 +174,15 @@ def publish_job(
             method, file_field = "sendAnimation", "animation"
             mime_type = "image/gif"
             max_file_bytes = 50 * 1024 * 1024
-        elif extension in {".webp", ".mov"}:
+        elif extension in {".webp", ".mov", ".avi"}:
             method, file_field = "sendDocument", "document"
-            mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            mime_type = (
+                "video/x-msvideo" if extension == ".avi"
+                else mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            )
             max_file_bytes = 50 * 1024 * 1024
         else:
-            raise TelegramAdapterError("Telegram Publishing поддерживает JPG, PNG, WEBP, GIF, MP4 и MOV.")
+            raise TelegramAdapterError("Telegram Publishing поддерживает JPG, PNG, WEBP, GIF, MP4, MOV и AVI.")
         if path.stat().st_size > max_file_bytes:
             raise TelegramAdapterError(
                 f"Файл превышает лимит Telegram для выбранного типа отправки ({max_file_bytes // (1024 * 1024)} МБ)."
