@@ -139,3 +139,181 @@ def verify_vk_connection(
         "api_version": version,
         "can_publish": False,
     }
+
+
+
+def _community_token(token: str | None = None) -> str:
+    """Read the dedicated community token; never reuse the personal-profile token."""
+    value = (token or _secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN")).strip()
+    if not value:
+        raise VkAdapterError(
+            "Не задан отдельный токен сообщества: добавьте "
+            "SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN в секреты приложения."
+        )
+    return value
+
+
+def is_vk_community_configured() -> bool:
+    """Return whether the dedicated community token exists; do not make a request."""
+    return bool(_secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN"))
+
+
+def _community_from_response(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, dict) and isinstance(raw.get("groups"), list):
+        return _first_object(raw["groups"])
+    return _first_object(raw)
+
+
+def start_vk_community_longpoll_session(
+    *,
+    token: str | None = None,
+    group_id: str | None = None,
+    group_domain: str | None = None,
+    api_version: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve the configured community and create an in-memory Bots Long Poll session.
+
+    The returned session contains a temporary Long Poll key. Keep it in server-side
+    session state only; never display it, log it, or persist it as an app secret.
+    """
+    access_token = _community_token(token)
+    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_ID")).strip()
+    selected_domain = (
+        group_domain or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_DOMAIN") or "ai_vk_media"
+    ).strip()
+    version = (
+        api_version
+        or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION")
+        or DEFAULT_API_VERSION
+    ).strip()
+
+    if selected_group:
+        lookup_params = {"group_id": selected_group}
+    else:
+        lookup_params = {"group_ids": selected_domain}
+
+    raw_group = _api_call(
+        "groups.getById",
+        lookup_params,
+        token=access_token,
+        api_version=version,
+        opener=opener,
+    )
+    group = _community_from_response(raw_group)
+    if not group or not group.get("id"):
+        raise VkAdapterError(
+            "VK не вернул сообщество. Проверьте адрес сообщества и права токена."
+        )
+
+    resolved_group_id = str(group["id"])
+    raw_server = _api_call(
+        "groups.getLongPollServer",
+        {"group_id": resolved_group_id},
+        token=access_token,
+        api_version=version,
+        opener=opener,
+    )
+    if not isinstance(raw_server, dict):
+        raise VkAdapterError("VK не вернул параметры сервера Long Poll.")
+    server = str(raw_server.get("server") or "").strip()
+    key = str(raw_server.get("key") or "").strip()
+    ts = str(raw_server.get("ts") or "").strip()
+    if not server or not key or not ts:
+        raise VkAdapterError("VK вернул неполные параметры сервера Long Poll.")
+
+    return {
+        "group_id": resolved_group_id,
+        "group_name": str(group.get("name") or ""),
+        "group_domain": str(group.get("screen_name") or selected_domain),
+        "server": server,
+        "key": key,
+        "ts": ts,
+        "api_version": version,
+    }
+
+
+def poll_vk_community_longpoll_once(
+    session: dict[str, Any],
+    *,
+    wait: int = 20,
+    opener: Callable[..., Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Poll Bots Long Poll once and return normalized incoming message_new events.
+
+    This is a bounded diagnostic poll, not a persistent background listener.
+    The caller must retain the updated session (especially ts) between checks.
+    """
+    if not isinstance(session, dict) or not all(
+        str(session.get(field) or "").strip() for field in ("server", "key", "ts", "group_id")
+    ):
+        raise VkAdapterError("Сессия Long Poll отсутствует. Запустите подключение заново.")
+    if not isinstance(wait, int) or wait < 0 or wait > 25:
+        raise VkAdapterError("Для Long Poll допустимо ожидание от 0 до 25 секунд.")
+
+    params = urlencode({
+        "act": "a_check",
+        "key": str(session["key"]),
+        "ts": str(session["ts"]),
+        "wait": wait,
+    })
+    request = Request(
+        f"{str(session['server']).rstrip('/')}?{params}",
+        headers={"Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        send = opener or urlopen
+        with send(request, timeout=wait + 10) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, TimeoutError, ValueError) as exc:
+        raise VkAdapterError(
+            "Не удалось получить события Long Poll. Проверьте соединение и повторите проверку."
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise VkAdapterError("Сервер Long Poll вернул некорректный ответ.")
+
+    failed = payload.get("failed")
+    if failed == 1:
+        session["ts"] = str(payload.get("ts") or session["ts"])
+        return []
+    if failed == 2:
+        raise VkAdapterError("Ключ сессии Long Poll истёк. Запустите подключение заново.")
+    if failed == 3:
+        raise VkAdapterError("Состояние Long Poll устарело. Запустите подключение заново.")
+    if failed is not None:
+        raise VkAdapterError("VK вернул ошибку Long Poll. Запустите подключение заново.")
+
+    if payload.get("ts") is not None:
+        session["ts"] = str(payload["ts"])
+
+    normalized: list[dict[str, Any]] = []
+    updates = payload.get("updates", [])
+    if not isinstance(updates, list):
+        return normalized
+
+    for event in updates:
+        if not isinstance(event, dict) or event.get("type") != "message_new":
+            continue
+        obj = event.get("object")
+        if not isinstance(obj, dict):
+            continue
+        message = obj.get("message") if isinstance(obj.get("message"), dict) else obj
+        if not isinstance(message, dict) or message.get("out") in (1, "1", True):
+            continue
+        normalized.append({
+            "event_id": str(event.get("event_id") or ""),
+            "group_id": event.get("group_id") or session["group_id"],
+            "message_id": message.get("id"),
+            "from_id": message.get("from_id"),
+            "peer_id": message.get("peer_id"),
+            "date": message.get("date"),
+            "text": str(message.get("text") or ""),
+            "attachments": [
+                str(item.get("type") or "unknown")
+                for item in message.get("attachments", [])
+                if isinstance(item, dict)
+            ] if isinstance(message.get("attachments"), list) else [],
+        })
+    return normalized
