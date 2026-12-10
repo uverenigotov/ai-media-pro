@@ -289,6 +289,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 raise VkAdapterError("Вход через VK ID отменён или отклонён. Можно начать заново.")
             if not isinstance(pending, dict):
                 raise VkAdapterError("Сессия авторизации VK ID не найдена. Нажмите «Подключить VK ID» ещё раз.")
+            if time.time() - float(pending.get("created_at") or 0) > 600:
+                raise VkAdapterError("Запрос авторизации VK ID устарел. Начните вход заново.")
             tokens = exchange_vk_id_code(
                 code=callback_code,
                 device_id=str(st.query_params.get("device_id") or ""),
