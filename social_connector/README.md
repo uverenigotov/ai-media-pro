@@ -22,7 +22,7 @@ Social Connector не создаёт вторую очередь, планиро
 - Явная read-only проверка Telegram через существующий Publishing adapter.
 - VK ID OAuth 2.1 Authorization Code + PKCE: создание state/code_verifier, обмен code на access/refresh tokens, обновление пары токенов и получение user_info.
 - Проверка ID личного профиля VK ID: принимается только профиль Parfilov Tu (ID 69001940).
-- Токены VK ID хранятся только в серверной памяти текущей Streamlit-сессии; при потере сессии потребуется повторный вход. В Git, URL и UI токены не записываются.
+- Токены VK ID и одноразовые параметры callback хранятся только в памяти процесса приложения (это позволяет callback работать при открытии новой вкладки); после перезапуска процесса потребуется повторный вход. В Git, URL, браузерное хранилище и UI токены не записываются.
 - Read-only проверка VK API через users.get или groups.getById; автоматическая публикация VK ещё не реализована.
 - Статусы площадок отображаются в разделе «Публикации и Рассылка» расширенного планера.
 
@@ -43,7 +43,7 @@ Social Connector не создаёт вторую очередь, планиро
 - Legacy read-only API check читает SOCIAL_CONNECTOR_VK_ACCESS_TOKEN; необязательные SOCIAL_CONNECTOR_VK_GROUP_ID и SOCIAL_CONNECTOR_VK_API_VERSION позволяют проверить конкретное сообщество и переопределить версию API.
 - VK ID использует публичный client ID приложения 54734622 (можно переопределить SOCIAL_CONNECTOR_VK_CLIENT_ID), redirect URI по умолчанию https://ai-media-pro-integrated-publishing.streamlit.app/ (можно переопределить SOCIAL_CONNECTOR_VK_REDIRECT_URI) и scope vkid.personal_info (можно переопределить SOCIAL_CONNECTOR_VK_SCOPE).
 - Redirect URI должен быть зарегистрирован в настройках Web-приложения VK ID и точно совпадать с адресом возврата.
-- Вход VK ID не требует передачи client secret в PKCE-потоке. Одноразовые state и code_verifier хранятся в серверной сессии; access/refresh tokens не сохраняются в браузере или репозитории.
+- Вход VK ID не требует передачи client secret в PKCE-потоке. Одноразовые state и code_verifier хранятся в серверной памяти процесса не более 10 минут и удаляются после callback; access/refresh tokens остаются только в памяти процесса и не сохраняются в браузере или репозитории.
 - Чтение состояния не выполняет сетевых запросов.
 - Сеть вызывается только после явного нажатия кнопки проверки.
 - Платные API и сервисы не добавляются.
