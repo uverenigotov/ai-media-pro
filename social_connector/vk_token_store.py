@@ -9,8 +9,6 @@ import json
 import os
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken
-
 from publishing.store import connect, get_database_provider
 from social_connector.vk import VkAdapterError
 
@@ -29,7 +27,7 @@ def _secret_value(name: str) -> str:
         return ""
 
 
-def _fernet() -> Fernet:
+def _fernet():
     key = _secret_value("SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY")
     if not key:
         raise VkAdapterError(
@@ -37,7 +35,14 @@ def _fernet() -> Fernet:
             "SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
         )
     try:
+        # Import lazily so read-only UI and smoke tests do not require the
+        # optional crypto package merely to import the Publishing module.
+        from cryptography.fernet import Fernet
         return Fernet(key.encode("ascii"))
+    except ImportError as exc:
+        raise VkAdapterError(
+            "Для шифрования VK не установлен пакет cryptography. Проверьте requirements.txt."
+        ) from exc
     except Exception as exc:
         raise VkAdapterError(
             "Ключ шифрования VK задан неверно. Создайте корректный Fernet key и обновите Secret."
@@ -103,6 +108,7 @@ def load_vk_tokens(account_id: str) -> tuple[dict[str, Any], dict[str, Any]] | N
     if not row:
         return None
     try:
+        from cryptography.fernet import InvalidToken
         payload = json.loads(cipher.decrypt(str(row["encrypted_payload"]).encode("ascii")))
         tokens = payload.get("tokens")
         profile = payload.get("profile")
