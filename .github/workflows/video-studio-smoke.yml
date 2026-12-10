@@ -1,6 +1,10 @@
 name: Video Studio isolated smoke test
 
 on:
+  push:
+    branches:
+      - feature/video-studio-isolated
+      - fix/video-studio-standard-export-formats
   pull_request:
     paths:
       - "video_studio/**"
