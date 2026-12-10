@@ -34,7 +34,7 @@ jobs:
           import tempfile
           from pathlib import Path
           from PIL import Image, ImageChops
-          from app import VideoRenderer, cover_image, get_font
+          from app import VideoRenderer, cover_image, get_font, FORMATS
           import imageio_ffmpeg
 
           # Verify the same Linux font package/path used by Streamlit Cloud can render Cyrillic.
@@ -89,6 +89,29 @@ jobs:
               if decode.returncode:
                   raise AssertionError(decode.stderr.decode(errors="replace"))
               print(f"PASS: {output.stat().st_size} bytes; video/audio streams and decode OK")
+
+              # Render one-frame exports at every advertised preset and verify exact MP4 dimensions.
+              for index, (label, dimensions) in enumerate(FORMATS.items()):
+                  format_output = root / f"format-{index}.mp4"
+                  format_cfg = {
+                      "images": [str(image)], "logo": "", "music": "",
+                      "title": "AI MEDIA PRO", "subtitle": "", "tag": "",
+                      "duration": 0.1, "size": dimensions, "fps": 10,
+                      "output": str(format_output), "transition": 0.0, "crf": 35,
+                      "preset": "ultrafast",
+                  }
+                  VideoRenderer(format_cfg).render()
+                  format_probe = subprocess.run(
+                      [ffmpeg, "-i", str(format_output)],
+                      capture_output=True, text=True,
+                  )
+                  expected = f"{dimensions[0]}x{dimensions[1]}"
+                  if expected not in format_probe.stderr:
+                      raise AssertionError(
+                          f"{label}: expected {expected} in MP4 metadata; "
+                          f"got {format_probe.stderr[-1200:]}"
+                      )
+                  print(f"PASS format: {label} -> {expected}")
           PY
       - name: Render and validate finished-video overlay mode
         env:
