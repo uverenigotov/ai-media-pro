@@ -197,8 +197,10 @@ class PublishingUiSmokeTests(unittest.TestCase):
                 "can_publish": False,
             },
         }
-        with patch("publishing.integrated_ui.get_connection_state", side_effect=connection_state), \\
-             patch("publishing.integrated_ui.verify_connection", return_value=expected) as verify:
+        with (
+            patch("publishing.integrated_ui.get_connection_state", side_effect=connection_state),
+            patch("publishing.integrated_ui.verify_connection", return_value=expected) as verify,
+        ):
             app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
             self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
             check_button = next(
