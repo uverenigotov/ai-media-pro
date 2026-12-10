@@ -130,6 +130,35 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertIn(video_bytes, captured["body"])
             self.assertEqual(result["message_id"], 656)
 
+    def test_avi_is_sent_as_document_without_changing_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "camera.avi"
+            avi_bytes = b"RIFF" + b"\\x10\\x00\\x00\\x00" + b"AVI " + b"avi-payload"
+            path.write_bytes(avi_bytes)
+            captured = {}
+
+            def fake_open(request, timeout):
+                captured["url"] = request.full_url
+                captured["body"] = request.data
+                captured["content_type"] = request.get_header("Content-type")
+                return FakeResponse({
+                    "ok": True,
+                    "result": {"message_id": 658, "chat": {"id": -100123}},
+                })
+
+            result = publish_job(
+                {"title": "Видео AVI"},
+                path,
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
+            self.assertTrue(captured["url"].endswith("/sendDocument"))
+            self.assertIn("video/x-msvideo", captured["body"].decode("utf-8", errors="ignore"))
+            self.assertIn(avi_bytes, captured["body"])
+            self.assertEqual(path.read_bytes(), avi_bytes)
+            self.assertEqual(result["message_id"], 658)
+
     def test_gif_is_sent_as_animation(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "gemini-animation.gif"
