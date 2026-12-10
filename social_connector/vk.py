@@ -1,7 +1,7 @@
 """Read-only VK API connection check for AI MEDIA PRO Social Connector.
 
-This adapter does not publish posts. It verifies a configured VK access token
-using users.get, or groups.getById when a community ID is configured.
+This adapter verifies the configured user token and can pin the check to the
+intended VK profile. It does not publish posts or send messages.
 """
 from __future__ import annotations
 
@@ -88,10 +88,11 @@ def verify_vk_connection(
     *,
     token: str | None = None,
     group_id: str | None = None,
+    expected_user_id: str | None = None,
     api_version: str | None = None,
     opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Perform an explicit read-only VK API check; never publishes content."""
+    """Perform an explicit read-only VK API check; never publishes or messages."""
     access_token = (token or _secret_value("SOCIAL_CONNECTOR_VK_ACCESS_TOKEN")).strip()
     if not access_token:
         raise VkAdapterError(
@@ -99,6 +100,9 @@ def verify_vk_connection(
         )
 
     selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_ID")).strip()
+    expected_id = (
+        expected_user_id or _secret_value("SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID")
+    ).strip()
     version = (api_version or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION") or DEFAULT_API_VERSION).strip()
 
     if selected_group:
@@ -120,10 +124,17 @@ def verify_vk_connection(
             opener=opener,
         )
         account = _first_object(raw)
-        account_type = "user_or_service"
+        account_type = "user"
 
     if not account:
         raise VkAdapterError("VK подтвердил запрос, но не вернул сведения об аккаунте.")
+
+    account_id = str(account.get("id") or "")
+    if expected_id and not selected_group and account_id != expected_id:
+        raise VkAdapterError(
+            "VK-токен относится не к выбранному профилю Parfilov Tu (ID 69001940). "
+            "Проверка остановлена; публикация не выполнялась."
+        )
 
     name = " ".join(
         part for part in (str(account.get("first_name") or "").strip(), str(account.get("last_name") or "").strip())
