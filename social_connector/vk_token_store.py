@@ -94,6 +94,14 @@ def save_vk_tokens(account_id: str, tokens: dict[str, Any], profile: dict[str, A
             (str(account_id), encrypted),
         )
 
+    # Read the row back through the normal decrypt/validation path. A successful
+    # INSERT alone is not enough to label the session as durably stored.
+    persisted = load_vk_tokens(str(account_id))
+    if not persisted or persisted[0] != tokens or persisted[1] != profile:
+        raise VkAdapterError(
+            "VK токены записаны, но контрольное чтение из Neon не подтвердило сохранение."
+        )
+
 
 def load_vk_tokens(account_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
     if not is_vk_token_persistence_configured():
