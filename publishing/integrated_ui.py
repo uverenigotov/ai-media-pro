@@ -325,8 +325,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 st.error(str(exc))
     else:
         st.caption(
-            "Для проверки VK добавьте SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в Secrets. "
-            "Для проверки сообщества дополнительно задайте SOCIAL_CONNECTOR_VK_GROUP_ID."
+            "Для проверки профиля Parfilov Tu добавьте в Secrets "
+            "SOCIAL_CONNECTOR_VK_ACCESS_TOKEN и SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID = 69001940. "
+            "Не добавляйте сюда ключи основного профиля или основной группы. "
+            "Проверка только чтение; публикация и сообщения не отправляются."
         )
 
     posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
