@@ -26,6 +26,12 @@ from publishing.media_store import (
 from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from social_connector import VkAdapterError, get_connection_state, verify_connection
+from social_connector.vk_token_store import (
+    delete_vk_tokens as delete_persisted_vk_tokens,
+    is_vk_token_persistence_configured,
+    load_vk_tokens as load_persisted_vk_tokens,
+    save_vk_tokens as save_persisted_vk_tokens,
+)
 from social_connector.vk import (
     clear_vk_id_tokens,
     consume_vk_id_pending_auth,
@@ -310,11 +316,15 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 client_id=str(tokens.get("client_id") or ""),
             )
             store_vk_id_tokens(tokens, profile)
+            persistence_ready = is_vk_token_persistence_configured()
+            if persistence_ready:
+                save_persisted_vk_tokens(profile["account_id"], tokens, profile)
             st.session_state[vk_oauth_key] = tokens
             st.session_state[vk_profile_key] = profile
             st.success(
                 f"VK ID подключён: {profile['account_name']} · ID {profile['account_id']}. "
-                "Профиль подтверждён; права публикации не запрашивались."
+                + ("Токены зашифрованы и сохранены в Neon." if persistence_ready else "Токены пока находятся только в памяти; настройте Neon и ключ шифрования для постоянного хранения.")
+                + " Права публикации не запрашивались."
             )
         except VkAdapterError as exc:
             st.session_state.pop(vk_oauth_key, None)
@@ -331,6 +341,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     }
 
     vk_oauth_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+    if not vk_oauth_tokens and is_vk_token_persistence_configured():
+        try:
+            persisted = load_persisted_vk_tokens("69001940")
+            if persisted:
+                vk_oauth_tokens, persisted_profile = persisted
+                store_vk_id_tokens(vk_oauth_tokens, persisted_profile)
+                st.session_state[vk_oauth_key] = vk_oauth_tokens
+                st.session_state[vk_profile_key] = persisted_profile
+        except VkAdapterError as exc:
+            st.warning(f"Сохранённая сессия VK не загружена: {exc}")
     if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
         st.session_state[vk_oauth_key] = vk_oauth_tokens
         st.session_state[vk_profile_key] = (
@@ -425,6 +445,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 )
                 st.session_state[vk_profile_key] = vk_profile
                 store_vk_id_tokens(vk_tokens, vk_profile)
+                if is_vk_token_persistence_configured():
+                    save_persisted_vk_tokens(vk_profile["account_id"], vk_tokens, vk_profile)
                 st.success(
                     f"Профиль подтверждён: {vk_profile['account_name']} · ID {vk_profile['account_id']}. "
                     "Токены находятся на серверной стороне в памяти текущей сессии."
@@ -437,6 +459,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.session_state.pop(vk_oauth_key, None)
             st.session_state.pop(vk_profile_key, None)
             clear_vk_id_tokens()
+            delete_persisted_vk_tokens("69001940")
             st.rerun()
     elif connection_states["vk"].get("credentials_present"):
         if st.button("🔎 Проверить VK API (только чтение)", key="publishing_vk_check"):
