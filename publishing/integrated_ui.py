@@ -292,6 +292,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     vk_oauth_key = "social_connector_vk_id_tokens"
     vk_pending_key = "social_connector_vk_id_pending"
     vk_profile_key = "social_connector_vk_id_profile"
+    vk_persistence_key = "social_connector_vk_id_persistence_status"
     callback_code = str(st.query_params.get("code") or "")
     callback_error = str(st.query_params.get("error") or "")
     if callback_code or callback_error:
@@ -316,16 +317,25 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 client_id=str(tokens.get("client_id") or ""),
             )
             store_vk_id_tokens(tokens, profile)
-            persistence_ready = is_vk_token_persistence_configured()
-            if persistence_ready:
-                save_persisted_vk_tokens(profile["account_id"], tokens, profile)
+            persistence_status = "not_configured"
+            if is_vk_token_persistence_configured():
+                try:
+                    save_persisted_vk_tokens(profile["account_id"], tokens, profile)
+                    persistence_status = "saved"
+                except Exception:
+                    # OAuth itself succeeded. Keep the verified session in memory,
+                    # but never report durable storage when the DB write failed.
+                    persistence_status = "error"
+            st.session_state[vk_persistence_key] = persistence_status
             st.session_state[vk_oauth_key] = tokens
             st.session_state[vk_profile_key] = profile
             st.success(
                 f"VK ID подключён: {profile['account_name']} · ID {profile['account_id']}. "
-                + ("Токены зашифрованы и сохранены в Neon." if persistence_ready else "Токены пока находятся только в памяти; настройте Neon и ключ шифрования для постоянного хранения.")
+                + ("Зашифрованные токены сохранены в Neon." if persistence_status == "saved" else "Профиль подтверждён; сессия пока доступна только в памяти.")
                 + " Права публикации не запрашивались."
             )
+            if persistence_status == "error":
+                st.warning("VK ID подключён, но запись токенов в Neon не удалась. После перезапуска приложения потребуется повторный вход.")
         except VkAdapterError as exc:
             st.session_state.pop(vk_oauth_key, None)
             st.session_state.pop(vk_profile_key, None)
@@ -349,7 +359,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 store_vk_id_tokens(vk_oauth_tokens, persisted_profile)
                 st.session_state[vk_oauth_key] = vk_oauth_tokens
                 st.session_state[vk_profile_key] = persisted_profile
-        except VkAdapterError as exc:
+                st.session_state[vk_persistence_key] = "loaded"
+            else:
+                st.session_state[vk_persistence_key] = "not_saved"
+        except Exception:
+            st.session_state[vk_persistence_key] = "error"
             st.warning(f"Сохранённая сессия VK не загружена: {exc}")
     if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
         st.session_state[vk_oauth_key] = vk_oauth_tokens
@@ -429,6 +443,13 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         profile_name = str((vk_profile or {}).get("account_name") or "профиль VK")
         profile_id = str((vk_profile or {}).get("account_id") or "—")
         st.success(f"Подключено: {profile_name} · ID {profile_id}")
+        persistence_status = st.session_state.get(vk_persistence_key, "memory")
+        if persistence_status in {"saved", "loaded"}:
+            st.success("Постоянное хранение: зашифрованные токены подтверждённо записаны в Neon." if persistence_status == "saved" else "Постоянное хранение: зашифрованная сессия загружена из Neon.")
+        elif persistence_status == "error":
+            st.warning("Постоянное хранение не подтверждено: запись или чтение Neon завершились ошибкой. Сессия пока только в памяти.")
+        else:
+            st.info("Постоянное хранение не подтверждено: сессия доступна только в памяти текущего процесса.")
         if st.button("🔎 Проверить VK ID и обновить сессию", key="publishing_vk_id_check"):
             try:
                 if float(vk_tokens.get("expires_at") or 0) <= _time.time() + 120:
@@ -445,12 +466,23 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 )
                 st.session_state[vk_profile_key] = vk_profile
                 store_vk_id_tokens(vk_tokens, vk_profile)
+                persistence_status = "not_configured"
                 if is_vk_token_persistence_configured():
-                    save_persisted_vk_tokens(vk_profile["account_id"], vk_tokens, vk_profile)
+                    try:
+                        save_persisted_vk_tokens(vk_profile["account_id"], vk_tokens, vk_profile)
+                        persistence_status = "saved"
+                    except Exception:
+                        persistence_status = "error"
+                st.session_state[vk_persistence_key] = persistence_status
                 st.success(
-                    f"Профиль подтверждён: {vk_profile['account_name']} · ID {vk_profile['account_id']}. "
-                    "Токены находятся на серверной стороне в памяти текущей сессии."
+                    f"Профиль подтверждён: {vk_profile['account_name']} · ID {vk_profile['account_id']}."
                 )
+                if persistence_status == "saved":
+                    st.success("Постоянное хранение подтверждено: зашифрованные токены записаны в Neon.")
+                elif persistence_status == "error":
+                    st.warning("Профиль работает в памяти, но сохранить токены в Neon не удалось. После перезапуска потребуется повторный вход.")
+                else:
+                    st.info("Профиль работает в памяти. Neon или ключ шифрования для постоянного хранения не настроен.")
             except VkAdapterError as exc:
                 st.session_state.pop(vk_oauth_key, None)
                 st.session_state.pop(vk_profile_key, None)
