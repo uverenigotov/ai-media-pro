@@ -20,14 +20,18 @@ Social Connector не создаёт вторую очередь, планиро
 - Разделение режимов: direct_publish, connection_check_only, manual_handoff, planned.
 - Проверка наличия отдельных секретов Telegram и VK без сетевого запроса.
 - Явная read-only проверка Telegram через существующий Publishing adapter.
-- Read-only проверка VK через users.get или groups.getById; автоматическая публикация VK ещё не реализована.
+- VK ID OAuth 2.1 Authorization Code + PKCE: создание state/code_verifier, обмен code на access/refresh tokens, обновление пары токенов и получение user_info.
+- Проверка ID личного профиля VK ID: принимается только профиль Parfilov Tu (ID 69001940).
+- Токены VK ID хранятся только в серверной памяти текущей Streamlit-сессии; при потере сессии потребуется повторный вход. В Git, URL и UI токены не записываются.
+- Read-only проверка VK API через users.get или groups.getById; автоматическая публикация VK ещё не реализована.
 - Статусы площадок отображаются в разделе «Публикации и Рассылка» расширенного планера.
 
 ## Не реализовано и не включено
 
 - VK wall.post и загрузка медиа.
 - Meta / YouTube / TikTok / Pinterest / LinkedIn / Google Business API-адаптеры.
-- OAuth-поток и управление токенами аккаунтов.
+- Долговременное защищённое хранение OAuth-токенов между перезапусками приложения.
+- Личный VK inbox и личная публикация на стене через VK API.
 - Новый worker или автоматический запуск публикаций.
 - Реальные публикации из этого модуля.
 - MCP/API для внешних AI-клиентов.
@@ -36,7 +40,10 @@ Social Connector не создаёт вторую очередь, планиро
 
 - Секреты не записываются в Git и не возвращаются функциями реестра.
 - Telegram использует только существующие PUBLISHING_TELEGRAM_BOT_TOKEN и PUBLISHING_TELEGRAM_CHAT_ID; ремонтный Telegram-бот не подхватывается.
-- VK читает только SOCIAL_CONNECTOR_VK_ACCESS_TOKEN; необязательные SOCIAL_CONNECTOR_VK_GROUP_ID и SOCIAL_CONNECTOR_VK_API_VERSION позволяют проверить конкретное сообщество и переопределить версию API.
+- Legacy read-only API check читает SOCIAL_CONNECTOR_VK_ACCESS_TOKEN; необязательные SOCIAL_CONNECTOR_VK_GROUP_ID и SOCIAL_CONNECTOR_VK_API_VERSION позволяют проверить конкретное сообщество и переопределить версию API.
+- VK ID использует публичный client ID приложения 54734622 (можно переопределить SOCIAL_CONNECTOR_VK_CLIENT_ID), redirect URI по умолчанию https://ai-media-pro-integrated-publishing.streamlit.app/ (можно переопределить SOCIAL_CONNECTOR_VK_REDIRECT_URI) и scope vkid.personal_info (можно переопределить SOCIAL_CONNECTOR_VK_SCOPE).
+- Redirect URI должен быть зарегистрирован в настройках Web-приложения VK ID и точно совпадать с адресом возврата.
+- Вход VK ID не требует передачи client secret в PKCE-потоке. Одноразовые state и code_verifier хранятся в серверной сессии; access/refresh tokens не сохраняются в браузере или репозитории.
 - Чтение состояния не выполняет сетевых запросов.
 - Сеть вызывается только после явного нажатия кнопки проверки.
 - Платные API и сервисы не добавляются.
