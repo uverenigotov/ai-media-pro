@@ -5,8 +5,12 @@ using users.get, or groups.getById when a community ID is configured.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import secrets
+import time
 from typing import Any, Callable
 from urllib.error import URLError
 from urllib.parse import urlencode
@@ -43,11 +47,16 @@ def _api_call(
     api_version: str,
     opener: Callable[..., Any] | None = None,
 ) -> Any:
-    body = urlencode({**params, "access_token": token, "v": api_version}).encode("utf-8")
+    # Current VK API uses api.vk.ru and the Bearer authorization header.
+    # Keep the token out of the request body and URL.
+    body = urlencode({**params, "v": api_version}).encode("utf-8")
     request = Request(
-        f"https://api.vk.com/method/{method}",
+        f"https://api.vk.ru/method/{method}",
         data=body,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
         method="POST",
     )
     try:
@@ -317,3 +326,213 @@ def poll_vk_community_longpoll_once(
             ] if isinstance(message.get("attachments"), list) else [],
         })
     return normalized
+
+
+# VK ID OAuth 2.1 + PKCE -----------------------------------------------------
+
+DEFAULT_VK_ID_CLIENT_ID = "54734622"
+DEFAULT_VK_ID_REDIRECT_URI = "https://ai-media-pro-integrated-publishing.streamlit.app/"
+DEFAULT_VK_ID_SCOPE = "vkid.personal_info"
+VK_ID_OAUTH_URL = "https://id.vk.ru/authorize"
+VK_ID_TOKEN_URL = "https://id.vk.ru/oauth2/auth"
+VK_ID_USER_INFO_URL = "https://id.vk.ru/oauth2/user_info"
+
+
+def vk_id_client_config() -> dict[str, str]:
+    """Return public VK ID client configuration; no client secret is used for PKCE."""
+    return {
+        "client_id": _secret_value("SOCIAL_CONNECTOR_VK_CLIENT_ID") or DEFAULT_VK_ID_CLIENT_ID,
+        "redirect_uri": _secret_value("SOCIAL_CONNECTOR_VK_REDIRECT_URI") or DEFAULT_VK_ID_REDIRECT_URI,
+        "scope": _secret_value("SOCIAL_CONNECTOR_VK_SCOPE") or DEFAULT_VK_ID_SCOPE,
+    }
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def create_vk_id_authorization() -> dict[str, str]:
+    """Create one-use OAuth state and PKCE values plus the VK ID authorization URL."""
+    config = vk_id_client_config()
+    redirect_uri = config["redirect_uri"]
+    if not redirect_uri.startswith("https://"):
+        raise VkAdapterError("Для VK ID требуется HTTPS redirect URI.")
+    verifier, challenge = _pkce_pair()
+    state = secrets.token_urlsafe(32)
+    params = {
+        "response_type": "code",
+        "client_id": config["client_id"],
+        "redirect_uri": redirect_uri,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "scope": config["scope"],
+    }
+    return {
+        "state": state,
+        "code_verifier": verifier,
+        "redirect_uri": redirect_uri,
+        "client_id": config["client_id"],
+        "authorization_url": f"{VK_ID_OAUTH_URL}?{urlencode(params)}",
+    }
+
+
+def _oauth_post(
+    query: dict[str, str],
+    body: dict[str, str],
+    *,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    url = f"{VK_ID_TOKEN_URL}?{urlencode(query)}"
+    request = Request(
+        url,
+        data=urlencode(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        send = opener or urlopen
+        with send(request, timeout=20) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, TimeoutError, ValueError) as exc:
+        raise VkAdapterError("VK ID не ответил на запрос авторизации. Повторите вход позже.") from exc
+    if not isinstance(payload, dict):
+        raise VkAdapterError("VK ID вернул некорректный ответ авторизации.")
+    if payload.get("error"):
+        # Do not expose raw provider payloads, codes, or tokens in the UI.
+        raise VkAdapterError("VK ID отклонил авторизацию или обмен токена. Начните вход заново.")
+    return payload
+
+
+def exchange_vk_id_code(
+    *,
+    code: str,
+    device_id: str,
+    state: str,
+    expected_state: str,
+    code_verifier: str,
+    client_id: str | None = None,
+    redirect_uri: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Exchange one authorization code using PKCE; state is checked before use."""
+    if not code or not device_id or not state or not expected_state or not code_verifier:
+        raise VkAdapterError("VK ID вернул неполные данные. Запустите авторизацию заново.")
+    if not secrets.compare_digest(state, expected_state):
+        raise VkAdapterError("Проверка state не пройдена. Запрос авторизации отклонён.")
+    config = vk_id_client_config()
+    client_id = client_id or config["client_id"]
+    redirect_uri = redirect_uri or config["redirect_uri"]
+    payload = _oauth_post(
+        {
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_verifier": code_verifier,
+            "device_id": device_id,
+            "state": expected_state,
+        },
+        {"code": code},
+        opener=opener,
+    )
+    response_state = str(payload.get("state") or "")
+    if not response_state or not secrets.compare_digest(response_state, expected_state):
+        raise VkAdapterError("VK ID вернул другой state. Токены не приняты.")
+    if not payload.get("access_token") or not payload.get("refresh_token"):
+        raise VkAdapterError("VK ID не выдал полный комплект токенов. Повторите авторизацию.")
+    payload["device_id"] = device_id
+    payload["client_id"] = client_id
+    payload["redirect_uri"] = redirect_uri
+    payload["expires_at"] = time.time() + max(0, int(payload.get("expires_in") or 0))
+    return payload
+
+
+def refresh_vk_id_tokens(
+    *,
+    refresh_token: str,
+    device_id: str,
+    client_id: str | None = None,
+    redirect_uri: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Refresh tokens with rotation; caller must replace the old token pair."""
+    if not refresh_token or not device_id:
+        raise VkAdapterError("Сессия VK ID истекла. Подключите профиль заново.")
+    config = vk_id_client_config()
+    client_id = client_id or config["client_id"]
+    redirect_uri = redirect_uri or config["redirect_uri"]
+    state = secrets.token_urlsafe(32)
+    payload = _oauth_post(
+        {
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "device_id": device_id,
+            "state": state,
+        },
+        {"refresh_token": refresh_token},
+        opener=opener,
+    )
+    response_state = str(payload.get("state") or "")
+    if not response_state or not secrets.compare_digest(response_state, state):
+        raise VkAdapterError("VK ID не подтвердил обновление сессии. Подключите профиль заново.")
+    if not payload.get("access_token") or not payload.get("refresh_token"):
+        raise VkAdapterError("VK ID не вернул обновлённую пару токенов. Подключите профиль заново.")
+    payload["device_id"] = device_id
+    payload["client_id"] = client_id
+    payload["redirect_uri"] = redirect_uri
+    payload["expires_at"] = time.time() + max(0, int(payload.get("expires_in") or 0))
+    return payload
+
+
+def vk_id_user_info(
+    access_token: str,
+    *,
+    client_id: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Read the VK ID profile; the access token is never returned to the caller's UI."""
+    if not access_token:
+        raise VkAdapterError("Нет действующего токена VK ID. Подключите профиль.")
+    client_id = client_id or vk_id_client_config()["client_id"]
+    request = Request(
+        f"{VK_ID_USER_INFO_URL}?{urlencode({'client_id': client_id})}",
+        data=urlencode({"access_token": access_token}).encode("utf-8"),
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        send = opener or urlopen
+        with send(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, TimeoutError, ValueError) as exc:
+        raise VkAdapterError("Не удалось получить профиль VK ID. Повторите проверку позже.") from exc
+    if not isinstance(payload, dict) or payload.get("error"):
+        raise VkAdapterError("VK ID не подтвердил данные профиля.")
+    profile = payload.get("user") if isinstance(payload.get("user"), dict) else payload
+    profile_id = profile.get("user_id") or profile.get("id") or payload.get("user_id")
+    if profile_id is None:
+        raise VkAdapterError("VK ID не вернул идентификатор профиля.")
+    expected_user_id = _secret_value("SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID") or "69001940"
+    if str(profile_id) != expected_user_id:
+        raise VkAdapterError(
+            "Авторизован другой VK-профиль. Для AI MEDIA PRO ожидается Parfilov Tu "
+            f"(ID {expected_user_id}). Токены этого профиля не сохранены в сессии."
+        )
+    first_name = str(profile.get("first_name") or "").strip()
+    last_name = str(profile.get("last_name") or "").strip()
+    return {
+        "account_id": str(profile_id),
+        "account_name": " ".join(part for part in (first_name, last_name) if part) or "Профиль VK",
+        "screen_name": str(profile.get("screen_name") or ""),
+        "can_publish": False,
+    }
