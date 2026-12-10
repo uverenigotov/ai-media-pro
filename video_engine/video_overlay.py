@@ -409,26 +409,6 @@ def render_video_overlay_mode(workdir: str) -> None:
             st.session_state.overlay_video_path = _save_upload(uploaded_video, workdir, "source_video")
             st.session_state.overlay_video_upload_signature = signature
 
-    video_path = st.session_state.get("overlay_video_path", "")
-    if not video_path or not Path(video_path).is_file():
-        st.warning("Сначала выберите видео на Яндекс.Диске или загрузите его с компьютера.")
-        return
-
-    try:
-        metadata = probe_video(video_path)
-        # Keep the source preview compact so it does not dominate the editing controls.
-        preview_col, _ = st.columns([1, 2])
-        with preview_col:
-            st.video(video_path)
-        st.caption(
-            f"Исходник: {metadata['width']}×{metadata['height']} · "
-            f"{metadata['duration']:.1f} сек. · "
-            + ("есть исходная звуковая дорожка" if metadata["has_audio"] else "исходной звуковой дорожки нет")
-        )
-    except Exception as exc:
-        st.error(f"Не удалось прочитать видео: {exc}")
-        return
-
     col_logo, col_music = st.columns(2)
     with col_logo:
         logo_upload = st.file_uploader("Логотип (PNG с прозрачностью предпочтительнее)", type=["png", "jpg", "jpeg", "webp"], key="overlay_logo_upload")
@@ -454,6 +434,26 @@ def render_video_overlay_mode(workdir: str) -> None:
         music_path = st.session_state.get("overlay_music_path", "")
         if music_path and Path(music_path).is_file():
             st.caption("Музыка выбрана: " + Path(music_path).name)
+
+    video_path = st.session_state.get("overlay_video_path", "")
+    if not video_path or not Path(video_path).is_file():
+        st.warning("Сначала выберите видео на Яндекс.Диске или загрузите его с компьютера.")
+        return
+
+    try:
+        metadata = probe_video(video_path)
+        # Keep the source preview compact so it does not dominate the editing controls.
+        preview_col, _ = st.columns([1, 2])
+        with preview_col:
+            st.video(video_path)
+        st.caption(
+            f"Исходник: {metadata['width']}×{metadata['height']} · "
+            f"{metadata['duration']:.1f} сек. · "
+            + ("есть исходная звуковая дорожка" if metadata["has_audio"] else "исходной звуковой дорожки нет")
+        )
+    except Exception as exc:
+        st.error(f"Не удалось прочитать видео: {exc}")
+        return
 
     st.subheader("Надписи поверх видео")
     title = st.text_input("Главный заголовок", placeholder="Например: Ремонт телевизоров в Армавире", key="overlay_title")
