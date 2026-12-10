@@ -4,7 +4,12 @@ import json
 import unittest
 from urllib.parse import parse_qs
 
-from social_connector.vk import (\n    VkAdapterError,\n    poll_vk_community_longpoll_once,\n    start_vk_community_longpoll_session,\n    verify_vk_connection,\n)
+from social_connector.vk import (
+    VkAdapterError,
+    poll_vk_community_longpoll_once,
+    start_vk_community_longpoll_session,
+    verify_vk_connection,
+)
 
 
 class FakeResponse:
@@ -63,6 +68,57 @@ class VkAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(VkAdapterError, "SOCIAL_CONNECTOR_VK_ACCESS_TOKEN"):
             verify_vk_connection(token="")
         
+
+    def test_community_longpoll_resolves_domain_and_receives_incoming_message(self):
+        def fake_open(request, timeout):
+            if "/method/groups.getById" in request.full_url:
+                return FakeResponse({"response": [{"id": 456, "name": "AI VK MEDIA", "screen_name": "ai_vk_media"}]})
+            if "/method/groups.getLongPollServer" in request.full_url:
+                return FakeResponse({"response": {"server": "https://lp.vk.com/whp/test", "key": "temporary-key", "ts": "10"}})
+            return FakeResponse({
+                "ts": "11",
+                "updates": [{
+                    "type": "message_new",
+                    "event_id": "evt-1",
+                    "group_id": 456,
+                    "object": {"message": {
+                        "id": 9, "from_id": 77, "peer_id": 77, "date": 123,
+                        "text": "Проверка AI VK MEDIA", "out": 0,
+                        "attachments": [{"type": "photo"}],
+                    }},
+                }],
+            })
+
+        session = start_vk_community_longpoll_session(
+            token="community-token", group_domain="ai_vk_media", opener=fake_open
+        )
+        self.assertEqual(session["group_id"], "456")
+        self.assertEqual(session["group_name"], "AI VK MEDIA")
+        events = poll_vk_community_longpoll_once(session, wait=0, opener=fake_open)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["text"], "Проверка AI VK MEDIA")
+        self.assertEqual(events[0]["attachments"], ["photo"])
+        self.assertEqual(session["ts"], "11")
+        self.assertNotIn("temporary-key", str(events))
+
+    def test_community_longpoll_ignores_outgoing_and_non_message_events(self):
+        session = {"server": "https://lp.vk.com/test", "key": "k", "ts": "1", "group_id": "456"}
+
+        def fake_open(request, timeout):
+            return FakeResponse({
+                "ts": "2",
+                "updates": [
+                    {"type": "message_new", "object": {"message": {"text": "out", "out": 1}}},
+                    {"type": "wall_post_new", "object": {"text": "ignore"}},
+                ],
+            })
+
+        self.assertEqual(poll_vk_community_longpoll_once(session, wait=0, opener=fake_open), [])
+
+    def test_community_longpoll_requires_community_token(self):
+        with self.assertRaisesRegex(VkAdapterError, "SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN"):
+            start_vk_community_longpoll_session(token="")
+
 
 if __name__ == "__main__":
     unittest.main()
