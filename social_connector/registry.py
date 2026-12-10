@@ -45,7 +45,7 @@ _PLATFORM_SPECS: tuple[PlatformSpec, ...] = (
         name="ВКонтакте",
         integration_mode="connection_check_only",
         capabilities=("connection_check", "prepare_content", "manual_publish"),
-        note="Есть read-only проверка токена; автоматическая публикация через VK API ещё не реализована.",
+        note=(\n            "Есть проверка VK и ручная диагностическая приёмка входящих сообщений сообщества через Bots Long Poll; "\n            "постоянный фоновый приём, автоответы и публикация пока не включены."\n        ),
     ),
     PlatformSpec(
         platform_id="youtube",
