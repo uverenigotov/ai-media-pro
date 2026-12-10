@@ -134,6 +134,17 @@ def verify_vk_connection(
     if not account:
         raise VkAdapterError("VK подтвердил запрос, но не вернул сведения об аккаунте.")
 
+    if account_type == "user_or_service":
+        expected_user_id = (
+            _secret_value("SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID") or "69001940"
+        )
+        if str(account.get("id") or "") != expected_user_id:
+            raise VkAdapterError(
+                "Токен VK действителен, но относится не к профилю Parfilov Tu "
+                f"(ожидаемый ID {expected_user_id}). Проверьте, под каким аккаунтом "
+                "вы проходили авторизацию VK ID."
+            )
+
     name = " ".join(
         part for part in (str(account.get("first_name") or "").strip(), str(account.get("last_name") or "").strip())
         if part
