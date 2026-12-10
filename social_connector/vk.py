@@ -98,7 +98,7 @@ def verify_vk_connection(
             "VK не настроен: добавьте SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в секреты приложения."
         )
 
-    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_ID")).strip()
+    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_ID")).strip()
     version = (api_version or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION") or DEFAULT_API_VERSION).strip()
 
     if selected_group:
