@@ -24,7 +24,12 @@ from publishing.media_store import (
 )
 from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
-from social_connector import VkAdapterError, get_connection_state, verify_connection\nfrom social_connector.vk import (\n    is_vk_community_configured,\n    poll_vk_community_longpoll_once,\n    start_vk_community_longpoll_session,\n)
+from social_connector import VkAdapterError, get_connection_state, verify_connection
+from social_connector.vk import (
+    is_vk_community_configured,
+    poll_vk_community_longpoll_once,
+    start_vk_community_longpoll_session,
+)
 from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.store import (
     create_jobs,
