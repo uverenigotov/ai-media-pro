@@ -40,10 +40,10 @@ class VkAdapterTests(unittest.TestCase):
             captured["params"] = parse_qs(request.data.decode("utf-8"))
             captured["timeout"] = timeout
             captured["authorization"] = request.get_header("Authorization")
-            return FakeResponse({"response": [{"id": 77, "first_name": "Test", "last_name": "User", "screen_name": "test_user"}]})
+            return FakeResponse({"response": [{"id": 69001940, "first_name": "Test", "last_name": "User", "screen_name": "test_user"}]})
 
         result = verify_vk_connection(token="vk-test-token", api_version="5.199", opener=fake_open)
-        self.assertEqual(result["account_id"], 77)
+        self.assertEqual(result["account_id"], 69001940)
         self.assertEqual(result["account_name"], "Test User")
         self.assertFalse(result["can_publish"])
         self.assertTrue(captured["url"].startswith("https://api.vk.ru/"))
