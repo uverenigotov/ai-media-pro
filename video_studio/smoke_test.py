@@ -130,6 +130,13 @@ formats_node = next(
     and any(isinstance(target, ast.Name) and target.id == "FORMATS" for target in node.targets)
 )
 formats = ast.literal_eval(formats_node)
+# Instagram export choices must be explicit, dimension-labelled, and easy to select.
+if list(formats)[0] != "Instagram Reels / Stories — 9:16 — Full HD (1080×1920)":
+    raise AssertionError("The recommended Instagram Reels Full HD preset must be the default")
+if formats.get("Instagram Reels / Stories — 9:16 — Full HD (1080×1920)") != (1080, 1920):
+    raise AssertionError("Instagram Reels / Stories Full HD dimensions are incorrect")
+if formats.get("Instagram лента — 4:5 — Full HD (1080×1350)") != (1080, 1350):
+    raise AssertionError("Instagram Feed 4:5 Full HD dimensions are incorrect")
 required_ratios = {(9, 16), (4, 5), (16, 9), (1, 1)}
 actual_ratios = {
     (width // __import__("math").gcd(width, height),

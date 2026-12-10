@@ -20,7 +20,7 @@ from timeline_component import timeline_editor
 from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
 from media_library_streamlit import render_yandex_disk_picker
 
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
@@ -28,16 +28,17 @@ AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 # Formats currently enabled in the deployed Yandex Disk Bridge.
 BRIDGE_VIDEO_TYPES = {".mp4", ".mov", ".avi"}
 FORMATS = {
-    "Вертикальный 9:16 — HD": (720, 1280),
-    "Вертикальный 9:16 — Full HD": (1080, 1920),
-    "Вертикальный 9:16 — 4K UHD": (2160, 3840),
-    "Портрет 4:5 — HD": (864, 1080),
-    "Портрет 4:5 — Full HD": (1080, 1350),
-    "Горизонтальный 16:9 — HD": (1280, 720),
-    "Горизонтальный 16:9 — Full HD": (1920, 1080),
-    "Горизонтальный 16:9 — 4K UHD": (3840, 2160),
-    "Квадрат 1:1 — HD": (720, 720),
-    "Квадрат 1:1 — Full HD": (1080, 1080),
+    # Instagram first: recommended Full HD Reels/Stories is the default.
+    "Instagram Reels / Stories — 9:16 — Full HD (1080×1920)": (1080, 1920),
+    "Instagram Reels / Stories — 9:16 — HD (720×1280)": (720, 1280),
+    "Instagram Reels / Stories — 9:16 — 4K UHD (2160×3840)": (2160, 3840),
+    "Instagram лента — 4:5 — Full HD (1080×1350)": (1080, 1350),
+    "Instagram лента — 4:5 — HD (864×1080)": (864, 1080),
+    "Горизонтальный — 16:9 — Full HD (1920×1080)": (1920, 1080),
+    "Горизонтальный — 16:9 — HD (1280×720)": (1280, 720),
+    "Горизонтальный — 16:9 — 4K UHD (3840×2160)": (3840, 2160),
+    "Квадрат — 1:1 — Full HD (1080×1080)": (1080, 1080),
+    "Квадрат — 1:1 — HD (720×720)": (720, 720),
 }
 
 st.set_page_config(page_title="AI MEDIA PRO — Video Studio", page_icon="🎬", layout="wide")
@@ -624,7 +625,15 @@ with st.expander("4. Управление положением видео V2", e
 with st.expander("5. Предпросмотр и экспорт MP4", expanded=False):
     left, right = st.columns(2)
     with left:
-        fmt = st.selectbox("Формат кадра", list(FORMATS), index=0)
+        fmt = st.selectbox("Формат публикации и кадра", list(FORMATS), index=0)
+        selected_width, selected_height = FORMATS[fmt]
+        st.caption(f"Точный размер итогового MP4: {selected_width} × {selected_height} px")
+        if "Instagram Reels / Stories" in fmt:
+            st.info("Reels / Stories: вертикальный 9:16. Важные надписи и логотип держи ближе к центру — элементы интерфейса Instagram могут закрывать верх, низ и правый край.")
+        elif "Instagram лента" in fmt:
+            st.info("Лента Instagram: портрет 4:5. Весь исходный кадр сохраняется целиком, без обрезки.")
+        else:
+            st.caption("Исходный кадр вписывается целиком (FIT). При несовпадении пропорций добавляются поля, содержимое не обрезается.")
         fps = st.selectbox("Частота кадров", [24, 25, 30], index=0)
     with right:
         quality = st.selectbox("Качество MP4", ["Высокое", "Стандартное", "Экономное"], index=1)
@@ -669,7 +678,7 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=F
             if not output_path.exists() or output_path.stat().st_size < 1024:
                 raise RuntimeError("Выходной MP4 не прошёл проверку размера.")
             st.session_state.studio_output = output_path.read_bytes()
-            st.success(f"MP4 готов: {output_path.stat().st_size/1024/1024:.2f} МБ")
+            st.success(f"MP4 готов · {selected_width} × {selected_height} px · {output_path.stat().st_size/1024/1024:.2f} МБ")
         except Exception as exc:
             st.error(f"Не удалось собрать видео: {exc}")
 
@@ -678,5 +687,5 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=F
         video_data = st.session_state.studio_output
         st.video(video_data)
         st.download_button("⬇️ Скачать готовый MP4", data=video_data,
-            file_name="AI_MEDIA_PRO_VIDEO_STUDIO.mp4", mime="video/mp4", use_container_width=True)
+            file_name=f"AI_MEDIA_PRO_VIDEO_STUDIO_{FORMATS[fmt][0]}x{FORMATS[fmt][1]}.mp4", mime="video/mp4", use_container_width=True)
 
