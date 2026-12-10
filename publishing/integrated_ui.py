@@ -5,7 +5,7 @@ This module only prepares drafts/scheduled jobs. It never sends content to platf
 from __future__ import annotations
 
 import os
-import time
+import time as _time
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
@@ -411,7 +411,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         st.success(f"Подключено: {profile_name} · ID {profile_id}")
         if st.button("🔎 Проверить VK ID и обновить сессию", key="publishing_vk_id_check"):
             try:
-                if float(vk_tokens.get("expires_at") or 0) <= time.time() + 120:
+                if float(vk_tokens.get("expires_at") or 0) <= _time.time() + 120:
                     vk_tokens = refresh_vk_id_tokens(
                         refresh_token=str(vk_tokens.get("refresh_token") or ""),
                         device_id=str(vk_tokens.get("device_id") or ""),
