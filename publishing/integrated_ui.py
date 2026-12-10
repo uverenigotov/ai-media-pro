@@ -27,12 +27,18 @@ from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from social_connector import VkAdapterError, get_connection_state, verify_connection
 from social_connector.vk import (
+    clear_vk_id_tokens,
+    consume_vk_id_pending_auth,
     create_vk_id_authorization,
     exchange_vk_id_code,
+    get_vk_id_cached_profile,
+    get_vk_id_tokens,
     is_vk_community_configured,
     poll_vk_community_longpoll_once,
     refresh_vk_id_tokens,
     start_vk_community_longpoll_session,
+    store_vk_id_pending_auth,
+    store_vk_id_tokens,
     vk_id_user_info,
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
@@ -283,14 +289,13 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     callback_code = str(st.query_params.get("code") or "")
     callback_error = str(st.query_params.get("error") or "")
     if callback_code or callback_error:
-        pending = st.session_state.get(vk_pending_key)
+        returned_state = str(st.query_params.get("state") or "")
+        pending = consume_vk_id_pending_auth(returned_state)
         try:
             if callback_error:
                 raise VkAdapterError("Вход через VK ID отменён или отклонён. Можно начать заново.")
             if not isinstance(pending, dict):
-                raise VkAdapterError("Сессия авторизации VK ID не найдена. Нажмите «Подключить VK ID» ещё раз.")
-            if time.time() - float(pending.get("created_at") or 0) > 600:
-                raise VkAdapterError("Запрос авторизации VK ID устарел. Начните вход заново.")
+                raise VkAdapterError("Запрос авторизации VK ID истёк или уже использован. Начните вход заново.")
             tokens = exchange_vk_id_code(
                 code=callback_code,
                 device_id=str(st.query_params.get("device_id") or ""),
@@ -304,6 +309,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 str(tokens.get("access_token") or ""),
                 client_id=str(tokens.get("client_id") or ""),
             )
+            store_vk_id_tokens(tokens, profile)
             st.session_state[vk_oauth_key] = tokens
             st.session_state[vk_profile_key] = profile
             st.success(
@@ -324,8 +330,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         for platform_id in PLATFORM_LABELS.values()
     }
 
-    vk_oauth_tokens = st.session_state.get(vk_oauth_key)
+    vk_oauth_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
     if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
+        st.session_state[vk_oauth_key] = vk_oauth_tokens
+        st.session_state[vk_profile_key] = (
+            st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
+        )
         connection_states["vk"]["credentials_present"] = True
         connection_states["vk"]["verified"] = True
         connection_states["vk"]["status"] = "verified"
@@ -377,13 +387,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     if st.button("🔐 Подключить личный профиль через VK ID", key="publishing_vk_id_start"):
         try:
             auth_request = create_vk_id_authorization()
+            store_vk_id_pending_auth(auth_request)
             st.session_state[vk_pending_key] = {
-                "state": auth_request["state"],
-                "code_verifier": auth_request["code_verifier"],
-                "client_id": auth_request["client_id"],
-                "redirect_uri": auth_request["redirect_uri"],
                 "authorization_url": auth_request["authorization_url"],
-                "created_at": time.time(),
             }
         except VkAdapterError as exc:
             st.error(str(exc))
@@ -418,6 +424,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     client_id=str(vk_tokens.get("client_id") or ""),
                 )
                 st.session_state[vk_profile_key] = vk_profile
+                store_vk_id_tokens(vk_tokens, vk_profile)
                 st.success(
                     f"Профиль подтверждён: {vk_profile['account_name']} · ID {vk_profile['account_id']}. "
                     "Токены находятся на серверной стороне в памяти текущей сессии."
@@ -429,6 +436,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         if st.button("Отключить VK ID в этой сессии", key="publishing_vk_id_disconnect"):
             st.session_state.pop(vk_oauth_key, None)
             st.session_state.pop(vk_profile_key, None)
+            clear_vk_id_tokens()
             st.rerun()
     elif connection_states["vk"].get("credentials_present"):
         if st.button("🔎 Проверить VK API (только чтение)", key="publishing_vk_check"):
