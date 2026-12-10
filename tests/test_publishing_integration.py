@@ -148,6 +148,25 @@ class PublishingIntegrationTests(unittest.TestCase):
             video_bytes,
         )
 
+    def test_private_media_store_preserves_mov_and_avi_original_bytes(self):
+        mov_bytes = b"\\x00\\x00\\x00\\x18ftypqt  " + b"mov-payload"
+        avi_bytes = b"RIFF" + b"\\x10\\x00\\x00\\x00" + b"AVI " + b"avi-payload"
+        for filename, payload, expected_mime in (
+            ("camera.mov", mov_bytes, "video/quicktime"),
+            ("camera.avi", avi_bytes, "video/x-msvideo"),
+        ):
+            with self.subTest(filename=filename):
+                saved = save_upload(BytesIO(payload), filename, self.media_dir)
+                self.assertEqual(saved["mime_type"], expected_mime)
+                self.assertEqual(saved["size_bytes"], len(payload))
+                self.assertEqual(
+                    saved["sha256"], __import__("hashlib").sha256(payload).hexdigest()
+                )
+                self.assertEqual(
+                    resolve_media_path(self.media_dir, saved["stored_name"]).read_bytes(),
+                    payload,
+                )
+
     def test_existing_media_library_api_is_compatible_and_original_is_preserved(self):
         main_db = self.root / "main.sqlite3"
         app_dir = self.root / "app"
