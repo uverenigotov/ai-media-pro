@@ -24,6 +24,7 @@ from publishing.media_store import (
 )
 from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
+from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.store import (
     create_jobs,
     get_events,
@@ -380,6 +381,15 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео MP4, MOV и AVI можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
         )
 
+        video_format_label = st.selectbox(
+            "Формат выходного видео",
+            list(VIDEO_FORMATS),
+            index=0,
+            key=f"pub_video_format_{post_key}",
+            help="Для MP4, MOV и AVI будет создан отдельный MP4 с полным исходным кадром и размытым фоном. Фото и GIF сохраняются без изменения.",
+        )
+        st.caption("Форматы и разрешения совпадают с Video Studio. Оригинальный файл сохраняется отдельно.")
+
         schedule_mode = st.radio(
             "Режим",
             ["Сохранить черновик", "Запланировать"],
@@ -441,27 +451,60 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         else:
             media_key = None
             media = None
+            source_media = None
             asset_id = None
+            source_media_key = None
+            output_format = None
             try:
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if uploaded_media is not None:
-                    media = save_upload(uploaded_media, uploaded_media.name, media_dir)
+                    source_media = save_upload(uploaded_media, uploaded_media.name, media_dir)
                 elif selected_asset_id:
                     asset_id = selected_asset_id
                     asset = get_media_asset(main_db_file, asset_id)
                     if not asset:
                         raise ValueError("Выбранный файл больше не найден в медиатеке.")
                     data = read_media_asset(root, asset)
-                    media = save_upload(
+                    source_media = save_upload(
                         BytesIO(data),
                         _asset_upload_name(asset),
                         media_dir,
                     )
 
-                if media:
-                    media_key = register_media(db_path, media)
-                    if media_key != media["media_key"]:
-                        discard_media(media)
+                media = source_media
+                if source_media:
+                    source_media_key = register_media(db_path, source_media)
+                    if source_media_key != source_media["media_key"]:
+                        discard_media(source_media)
+
+                    source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
+                    if source_is_video:
+                        import tempfile
+                        from pathlib import Path
+
+                        preset = VIDEO_FORMATS[video_format_label]
+                        with materialize_media(media_dir, source_media) as source_path:
+                            with tempfile.TemporaryDirectory(prefix="aimp-video-export-") as temp_dir:
+                                output_path = Path(temp_dir) / "publishing-export.mp4"
+                                transform_video(source_path, output_path, preset)
+                                with output_path.open("rb") as output_stream:
+                                    media = save_upload(
+                                        output_stream,
+                                        f"{Path(str(source_media.get('original_name') or 'video')).stem}_{preset['slug']}.mp4",
+                                        media_dir,
+                                    )
+                        media_key = register_media(db_path, media)
+                        if media_key != media["media_key"]:
+                            discard_media(media)
+                        output_format = {
+                            "preset": video_format_label,
+                            "width": preset["width"],
+                            "height": preset["height"],
+                            "fit": "contain_with_blurred_background",
+                        }
+                    else:
+                        media = source_media
+                        media_key = source_media_key
 
                 job_ids = create_jobs(
                     db_path,
@@ -477,9 +520,13 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     platform_payloads={
                         PLATFORM_LABELS[name]: {
                             "source_media_asset_id": asset_id,
-                            "source_media_sha256": media["sha256"] if media_key and media else None,
-                            "source_media_type": media["mime_type"] if media_key and media else None,
+                            "source_media_key": source_media_key,
+                            "source_media_sha256": source_media["sha256"] if source_media else None,
+                            "source_media_type": source_media["mime_type"] if source_media else None,
+                            "published_media_sha256": media["sha256"] if media_key and media else None,
+                            "published_media_type": media["mime_type"] if media_key and media else None,
                             "media_source": "media_library" if asset_id else "direct_upload",
+                            "output_format": output_format,
                         }
                         for name in selected_platforms
                     } if media_key else None,
@@ -487,10 +534,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 initialize_queue(db_path)
                 st.success(
                     f"Создано отдельных заданий: {len(job_ids)}. "
-                    "Отправка не выполнялась."
+                    + ("Видео преобразовано в MP4; оригинал сохранён отдельно. " if output_format else "")
+                    + "Отправка не выполнялась."
                 )
                 st.rerun()
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 st.error(f"Не удалось сохранить подготовку: {exc}")
 
     st.markdown("---")
