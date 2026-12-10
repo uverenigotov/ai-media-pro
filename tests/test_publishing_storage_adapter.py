@@ -149,7 +149,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
 
     def test_remote_avi_upload_keeps_original_bytes_and_mime_type(self):
         self._enable_remote()
-        avi_bytes = b"RIFF" + b"\\x10\\x00\\x00\\x00" + b"AVI " + b"avi-payload"
+        avi_bytes = b"RIFF" + b"\x10\x00\x00\x00" + b"AVI " + b"avi-payload"
         captured = {}
 
         def bridge(payload, **kwargs):
