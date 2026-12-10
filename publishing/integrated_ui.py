@@ -24,7 +24,7 @@ from publishing.media_store import (
 )
 from publishing.queue import get_delivery, initialize_queue
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
-from social_connector import VkAdapterError, get_connection_state, verify_connection
+from social_connector import VkAdapterError, get_connection_state, verify_connection\nfrom social_connector.vk import (\n    is_vk_community_configured,\n    poll_vk_community_longpoll_once,\n    start_vk_community_longpoll_session,\n)
 from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.store import (
     create_jobs,
@@ -325,8 +325,45 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 st.error(str(exc))
     else:
         st.caption(
-            "Для проверки VK добавьте SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в Secrets. "
-            "Для проверки сообщества дополнительно задайте SOCIAL_CONNECTOR_VK_GROUP_ID."
+            "Для проверки личного профиля VK добавьте отдельный SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в Secrets. "
+            "Токен сообщества для сообщений настраивается отдельно."
+        )
+
+    st.markdown("#### Входящие сообщения сообщества AI VK MEDIA")
+    st.caption(
+        "Диагностическая проверка Bots Long Poll: ожидает события до 20 секунд. "
+        "Постоянный фоновый приём и автоматические ответы этим тестом не включаются."
+    )
+    if is_vk_community_configured():
+        if st.button("📨 Проверить входящие сообщения AI VK MEDIA", key="publishing_vk_community_longpoll"):
+            try:
+                session_key = "publishing_vk_community_longpoll_session"
+                lp_session = st.session_state.get(session_key)
+                if not lp_session:
+                    lp_session = start_vk_community_longpoll_session()
+                    st.session_state[session_key] = lp_session
+                incoming = poll_vk_community_longpoll_once(lp_session, wait=20)
+                st.session_state[session_key] = lp_session
+                if incoming:
+                    st.success(f"Получено новых входящих сообщений: {len(incoming)}")
+                    for item in incoming:
+                        sender = item.get("from_id") or "неизвестен"
+                        st.info(
+                            f"Отправитель VK ID {sender}: "
+                            f"{item.get('text') or '[сообщение без текста]'}"
+                        )
+                        if item.get("attachments"):
+                            st.caption("Вложения: " + ", ".join(item["attachments"]))
+                else:
+                    st.info("Новых входящих сообщений за время проверки не поступило.")
+            except VkAdapterError as exc:
+                st.session_state.pop("publishing_vk_community_longpoll_session", None)
+                st.error(str(exc))
+    else:
+        st.caption(
+            "После проверки кода добавьте отдельный SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN "
+            "и SOCIAL_CONNECTOR_VK_GROUP_DOMAIN = ai_vk_media в Secrets. "
+            "Не используйте здесь токен личного профиля."
         )
 
     posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
