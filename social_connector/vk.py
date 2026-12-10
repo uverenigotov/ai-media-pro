@@ -98,7 +98,7 @@ def verify_vk_connection(
             "VK не настроен: добавьте SOCIAL_CONNECTOR_VK_ACCESS_TOKEN в секреты приложения."
         )
 
-    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_ID")).strip()
+    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_ID")).strip()
     version = (api_version or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION") or DEFAULT_API_VERSION).strip()
 
     if selected_group:
@@ -178,7 +178,7 @@ def start_vk_community_longpoll_session(
     session state only; never display it, log it, or persist it as an app secret.
     """
     access_token = _community_token(token)
-    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_ID")).strip()
+    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_ID")).strip()
     selected_domain = (
         group_domain or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_DOMAIN") or "ai_vk_media"
     ).strip()
