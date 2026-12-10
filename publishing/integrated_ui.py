@@ -474,8 +474,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 media = source_media
                 if source_media:
                     source_media_key = register_media(db_path, source_media)
-                    if source_media_key != source_media["media_key"]:
-                        discard_media(source_media)
 
                     source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
                     if source_is_video:
@@ -505,6 +503,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     else:
                         media = source_media
                         media_key = source_media_key
+
+                    # A duplicate upload may resolve to an already-registered
+                    # canonical media record. Keep the temporary copy until
+                    # after a possible video conversion has consumed it.
+                    if source_media_key != source_media["media_key"]:
+                        discard_media(source_media)
 
                 job_ids = create_jobs(
                     db_path,
