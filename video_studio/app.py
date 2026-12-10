@@ -24,13 +24,18 @@ APP_VERSION = "1.4.2"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+# Export framing policy: FIT the complete source frame; never crop V1 by default.
 # Formats currently enabled in the deployed Yandex Disk Bridge.
 BRIDGE_VIDEO_TYPES = {".mp4", ".mov", ".avi"}
 FORMATS = {
     "Вертикальный 9:16 — HD": (720, 1280),
     "Вертикальный 9:16 — Full HD": (1080, 1920),
+    "Вертикальный 9:16 — 4K UHD": (2160, 3840),
+    "Портрет 4:5 — HD": (864, 1080),
+    "Портрет 4:5 — Full HD": (1080, 1350),
     "Горизонтальный 16:9 — HD": (1280, 720),
     "Горизонтальный 16:9 — Full HD": (1920, 1080),
+    "Горизонтальный 16:9 — 4K UHD": (3840, 2160),
     "Квадрат 1:1 — HD": (720, 720),
     "Квадрат 1:1 — Full HD": (1080, 1080),
 }
