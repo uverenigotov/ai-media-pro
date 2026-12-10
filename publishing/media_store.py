@@ -330,7 +330,7 @@ class YandexDiskBridge:
         filename = Path(original_name).name.replace("\\", "_").replace("/", "_")[:255]
         extension = Path(filename).suffix.lower()
         if extension not in ALLOWED:
-            raise StorageAdapterError("Разрешены MP4, MOV, JPG, PNG, WEBP и GIF.")
+            raise StorageAdapterError("Разрешены MP4, MOV, AVI, JPG, PNG, WEBP и GIF.")
         limit = max_bytes if max_bytes is not None else int(
             _secret_value("PUBLISHING_MAX_UPLOAD_BYTES", str(DEFAULT_MAX_BYTES))
         )
