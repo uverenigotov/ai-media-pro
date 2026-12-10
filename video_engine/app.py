@@ -19,7 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import imageio_ffmpeg
 import streamlit as st
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
 from media_library_streamlit import render_yandex_disk_picker
 from video_engine.video_overlay import render_video_overlay_mode
@@ -198,13 +198,35 @@ def cover_image(path, size, zoom=1.0, panx=0.0, pany=0.0, frame_time=0.0):
         else:
             im = ImageOps.exif_transpose(source).convert("RGB")
     w, h = size
-    scale = max(w / im.width, h / im.height) * zoom
-    nw, nh = max(w, int(im.width * scale)), max(h, int(im.height * scale))
-    im = im.resize((nw, nh), Image.Resampling.LANCZOS)
-    extra_x, extra_y = max(0, nw - w), max(0, nh - h)
-    x = int(extra_x * min(1, max(0, .5 + .42 * panx)))
-    y = int(extra_y * min(1, max(0, .5 + .42 * pany)))
-    return im.crop((x, y, x + w, y + h))
+    # FIT by default: preserve the complete source frame inside the selected canvas.
+    # A blurred, cover-scaled copy fills the remaining canvas without cropping the foreground.
+    fit_scale = min(w / im.width, h / im.height)
+    fw, fh = max(1, int(im.width * fit_scale)), max(1, int(im.height * fit_scale))
+    foreground = im.resize((fw, fh), Image.Resampling.LANCZOS)
+
+    cover_scale = max(w / im.width, h / im.height)
+    bw, bh = max(w, int(im.width * cover_scale)), max(h, int(im.height * cover_scale))
+    background = im.resize((bw, bh), Image.Resampling.LANCZOS)
+    bx, by = max(0, (bw - w) // 2), max(0, (bh - h) // 2)
+    background = background.crop((bx, by, bx + w, by + h)).filter(
+        ImageFilter.GaussianBlur(radius=max(12, min(w, h) // 35))
+    )
+    # Darken the blurred fill slightly so the complete foreground remains prominent.
+    background = Image.blend(background, Image.new("RGB", (w, h), (7, 13, 29)), 0.28)
+
+    # Keep manual zoom as an intentional crop control; neutral zoom (1.0) is always FIT.
+    if zoom > 1.001:
+        zw, zh = max(1, int(fw * zoom)), max(1, int(fh * zoom))
+        foreground = foreground.resize((zw, zh), Image.Resampling.LANCZOS)
+        foreground = foreground.crop((
+            max(0, min(zw - w, int(max(0, zw - w) * min(1, max(0, .5 + .42 * panx))))),
+            max(0, min(zh - h, int(max(0, zh - h) * min(1, max(0, .5 + .42 * pany)))),
+            max(w, min(zw, int(max(0, zw - w) * min(1, max(0, .5 + .42 * panx))) + w)),
+            max(h, min(zh, int(max(0, zh - h) * min(1, max(0, .5 + .42 * pany))) + h)),
+        ))
+    x, y = (w - foreground.width) // 2, (h - foreground.height) // 2
+    background.paste(foreground, (x, y))
+    return background
 
 class VideoRenderer:
     """Pillow frame compositor + FFmpeg H.264 exporter; no paid AI services."""
