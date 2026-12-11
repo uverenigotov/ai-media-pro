@@ -246,9 +246,10 @@ def publish_vk_community_post(
     group_domain: str | None = None,
     api_version: str | None = None,
     guid: str | None = None,
+    attachments: list[str] | str | None = None,
     opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Publish one text-only post to the configured community wall.
+    """Publish one post (text and optional uploaded attachments) to the configured community wall.
 
     This deliberately uses the dedicated community token. Photo uploads are
     not attempted because VK's wall-photo upload endpoints reject group auth.
@@ -313,6 +314,7 @@ def publish_vk_community_post(
             "from_group": 1,
             "message": text,
             "guid": str(guid or secrets.token_urlsafe(24)),
+            **({"attachments": ",".join(attachments) if isinstance(attachments, list) else str(attachments)} if attachments else {}),
         },
         token=access_token,
         api_version=version,
@@ -339,6 +341,26 @@ def _community_from_response(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, dict) and isinstance(raw.get("groups"), list):
         return _first_object(raw["groups"])
     return _first_object(raw)
+
+
+def get_vk_community_id(
+    *,
+    token: str | None = None,
+    group_id: str | None = None,
+    group_domain: str | None = None,
+    api_version: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> str:
+    """Resolve the community ID using only the dedicated community token."""
+    access_token = _community_token(token)
+    selected_group = (group_id or _secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_ID")).strip()
+    selected_domain = (group_domain or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_DOMAIN") or "ai_vk_media").strip()
+    version = (api_version or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION") or DEFAULT_API_VERSION).strip()
+    params = {"group_id": selected_group} if selected_group else {"group_ids": selected_domain}
+    group = _community_from_response(_api_call("groups.getById", params, token=access_token, api_version=version, opener=opener))
+    if not group or not group.get("id"):
+        raise VkAdapterError("Не удалось определить сообщество VK для загрузки вложения.")
+    return str(group["id"])
 
 
 def start_vk_community_longpoll_session(
@@ -581,9 +603,14 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def create_vk_id_authorization() -> dict[str, str]:
-    """Create one-use OAuth state and PKCE values plus the VK ID authorization URL."""
+def create_vk_id_authorization(*, scope: str | None = None) -> dict[str, str]:
+    """Create one-use OAuth state and PKCE values plus the VK ID authorization URL.
+
+    A caller may request a separate, narrower media-consent flow. The resulting
+    token is still tied to the verified user's VK ID account.
+    """
     config = vk_id_client_config()
+    requested_scope = str(scope or config["scope"]).strip()
     redirect_uri = config["redirect_uri"]
     if not redirect_uri.startswith("https://"):
         raise VkAdapterError("Для VK ID требуется HTTPS redirect URI.")
@@ -596,7 +623,7 @@ def create_vk_id_authorization() -> dict[str, str]:
         "state": state,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
-        "scope": config["scope"],
+        "scope": requested_scope,
     }
     return {
         "state": state,
