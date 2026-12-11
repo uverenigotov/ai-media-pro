@@ -1165,9 +1165,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 st.caption(job["caption"][:260] if job["caption"] else "Без текста")
                 st.caption(f"Медиа: {job.get('media_name') or 'не прикреплено'}")
                 media_record = media_by_key.get(str(job.get("media_key") or ""))
-                if media_record and str(media_record.get("mime_type") or "").startswith("image/"):
+                if media_record and str(media_record.get("mime_type") or "").startswith(("image/", "video/")):
                     media_key = str(media_record["media_key"])
                     media_size = int(media_record.get("size_bytes") or 0)
+                    media_type = str(media_record.get("mime_type") or "")
                     if media_key not in preview_bytes_by_key:
                         if media_size > 20 * 1024 * 1024:
                             preview_bytes_by_key[media_key] = b""
@@ -1180,11 +1181,15 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     preview_data = preview_bytes_by_key[media_key]
                     if preview_data:
                         try:
-                            st.image(
-                                preview_data,
-                                caption=media_record.get("original_name") or "Прикреплённое изображение",
-                                use_container_width=True,
-                            )
+                            if media_type.startswith("image/"):
+                                st.image(
+                                    preview_data,
+                                    caption=media_record.get("original_name") or "Прикреплённое изображение",
+                                    use_container_width=True,
+                                )
+                            else:
+                                st.video(preview_data, format=media_type)
+                                st.caption(media_record.get("original_name") or "Прикреплённое видео")
                         except Exception:
                             st.caption("Файл прикреплён, но предпросмотр недоступен.")
                     elif media_size > 20 * 1024 * 1024:
