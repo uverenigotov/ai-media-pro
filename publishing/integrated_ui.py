@@ -1,7 +1,4 @@
-"""Publishing interface embedded in the main AI MEDIA PRO planner.
-
-This module only prepares drafts/scheduled jobs. It never sends content to platforms.
-"""
+"""Publishing interface for AI MEDIA PRO with confirmed manual VK delivery."""
 from __future__ import annotations
 
 import os
@@ -10,6 +7,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import streamlit as st
@@ -23,7 +21,7 @@ from publishing.media_store import (
     materialize_media,
     save_upload,
 )
-from publishing.queue import get_delivery, initialize_queue
+from publishing.queue import (\n    claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,\n    mark_failed, mark_published,\n)
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from social_connector import VkAdapterError, get_connection_state, verify_connection
 from social_connector.vk_token_store import (
@@ -265,6 +263,69 @@ def create_draft_from_source_post(db_path: str | Path, post: dict[str, Any]) -> 
     return {"created": True, "job_id": job_ids[0]}
 
 
+def publish_vk_draft_job(db_path: str | Path, job: dict[str, Any]) -> dict[str, Any]:
+    """Send one text-only VK draft after the UI's explicit confirmation."""
+    if str(job.get("platform") or "") != "vk":
+        raise ValueError("Эта операция предназначена только для публикаций VK.")
+    if job.get("media_key"):
+        raise ValueError(
+            "У этого задания есть вложение. Отправка фотографий через токен сообщества "
+            "пока не поддерживается; файл не будет отброшен или опубликован отдельно."
+        )
+    message = "\\n\\n".join(
+        part for part in (
+            _clean_text(job.get("title")),
+            _clean_text(job.get("caption")),
+        ) if part
+    )
+    if not message:
+        raise ValueError("Добавьте заголовок или текст публикации.")
+    worker_id = "manual-vk-" + uuid4().hex
+    claimed = claim_draft_job_for_manual_delivery(
+        db_path, str(job["job_id"]), worker_id=worker_id
+    )
+    try:
+        result = publish_vk_community_post(
+            message=message,
+            guid=str(job["job_id"]),
+        )
+        remote_url = str(result["url"])
+        mark_published(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            remote_post_id=str(result["post_id"]),
+            remote_url=remote_url,
+        )
+        return result
+    except VkAdapterError as exc:
+        mark_failed(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            error_code="VK_API_REJECTED",
+            safe_error_message=str(exc),
+            retryable=False,
+        )
+        raise
+    except Exception as exc:
+        mark_failed(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            error_code="VK_DELIVERY_UNCONFIRMED",
+            safe_error_message=(
+                "VK не подтвердил результат отправки. Проверьте стену сообщества "
+                "перед любыми повторными действиями."
+            ),
+            retryable=False,
+        )
+        raise VkAdapterError(
+            "VK не подтвердил результат отправки. Проверьте стену сообщества: "
+            "публикация могла пройти, даже если ответ API не дошёл. Повтор заблокирован."
+        ) from exc
+
+
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
     root = Path(app_dir).resolve()
     db_path = Path(os.getenv("PUBLISHING_DB_PATH", root / "data" / "publishing.sqlite3"))
@@ -367,9 +428,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         st.info("База Publishing: локальная SQLite. Для подключения Neon задайте DATABASE_URL в Streamlit Secrets.")
 
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
-    st.warning(
-        "Безопасный режим: здесь создаются только черновики и задания. "
-        "Реальная отправка в социальные сети не выполняется."
+    st.info(
+        "VK: доступна ручная отправка текстовых черновиков после отдельного подтверждения. "
+        "Остальные площадки пока работают в режиме подготовки и очереди."
     )
     storage_provider = get_storage_provider()
     if storage_provider == "yandex_disk":
@@ -1045,9 +1106,66 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 )
                 st.write(status)
                 if delivery:
-                    st.caption(f"Попытки worker: {delivery['attempts']}")
+                    st.caption(f"Попытки отправки: {delivery['attempts']}")
                     if delivery.get("safe_error_message"):
                         st.caption(delivery["safe_error_message"])
+                    if delivery.get("remote_url"):
+                        st.link_button("Открыть публикацию VK", delivery["remote_url"])
+                if (
+                    job.get("platform") == "vk"
+                    and job.get("status") == "draft"
+                    and delivery is None
+                ):
+                    if not is_vk_community_configured():
+                        st.caption("Отправка недоступна: не настроен токен сообщества VK.")
+                    elif job.get("media_key"):
+                        st.caption(
+                            "Отправка пока только текстовая. Вложение сохранено; "
+                            "для фото потребуется отдельная авторизация VK с правами загрузки."
+                        )
+                    else:
+                        armed_key = f"vk_publish_armed_{job['job_id']}"
+                        confirmed_key = f"vk_publish_confirm_{job['job_id']}"
+                        if not st.session_state.get(armed_key):
+                            if st.button(
+                                "📤 Подготовить отправку в VK",
+                                key=f"vk_publish_arm_button_{job['job_id']}",
+                            ):
+                                st.session_state[armed_key] = True
+                                st.rerun()
+                        else:
+                            st.warning(
+                                "Проверьте текст выше. Нажатие следующей кнопки отправит "
+                                "пост в сообщество AI VK MEDIA от имени сообщества."
+                            )
+                            st.checkbox(
+                                "Подтверждаю публикацию этого текста в VK",
+                                key=confirmed_key,
+                            )
+                            if st.button(
+                                "✅ Подтвердить и опубликовать",
+                                key=f"vk_publish_confirm_button_{job['job_id']}",
+                                type="primary",
+                                disabled=not st.session_state.get(confirmed_key, False),
+                            ):
+                                try:
+                                    result = publish_vk_draft_job(db_path, job)
+                                    st.success(
+                                        f"VK подтвердил публикацию №{result['post_id']}."
+                                    )
+                                    st.link_button("Открыть пост VK", result["url"])
+                                except (VkAdapterError, ValueError) as exc:
+                                    st.error(str(exc))
+                                finally:
+                                    st.session_state.pop(armed_key, None)
+                                    st.session_state.pop(confirmed_key, None)
+                            if st.button(
+                                "Отмена",
+                                key=f"vk_publish_cancel_button_{job['job_id']}",
+                            ):
+                                st.session_state.pop(armed_key, None)
+                                st.session_state.pop(confirmed_key, None)
+                                st.rerun()
             with st.expander("История задания"):
                 events = get_events(db_path, job["job_id"])
                 if not events:
