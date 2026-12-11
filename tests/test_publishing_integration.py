@@ -43,6 +43,17 @@ class PublishingIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_publishing_default_hashtags_are_added_once(self):
+        from publishing.store import ensure_publishing_hashtags
+
+        expected = "#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов"
+        self.assertEqual(ensure_publishing_hashtags("Текст"), "Текст\n\n" + expected)
+        self.assertEqual(ensure_publishing_hashtags("Текст\n\n" + expected), "Текст\n\n" + expected)
+        self.assertEqual(
+            ensure_publishing_hashtags("Текст\n\n#smm #контент #тест"),
+            "Текст\n\n#smm #контент #тест\n\n#продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
+        )
+
     def test_create_one_job_per_platform_and_keep_source_snapshot(self):
         job_ids = create_jobs(
             self.db,
@@ -282,7 +293,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         ) as send:
             result = publish_vk_draft_job(self.db, job)
         send.assert_called_once_with(
-            message="Заголовок VK\n\nТекст поста",
+            message="Заголовок VK\n\nТекст поста\n\n#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
             guid=job["job_id"],
         )
         self.assertEqual(result["post_id"], 987)
@@ -334,7 +345,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertEqual(upload.call_args.kwargs["group_id"], "456")
         self.assertEqual(upload.call_args.kwargs["user_token"], "vk-user-media-token")
         send.assert_called_once_with(
-            message="Фото VK\n\nПодпись",
+            message="Фото VK\n\nПодпись\n\n#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
             guid=job["job_id"],
             attachments=["photo-456_789"],
         )
@@ -391,7 +402,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertEqual(jobs[0]["platform"], "vk")
         self.assertEqual(jobs[0]["status"], "draft")
         self.assertEqual(jobs[0]["source_post_id"], "42")
-        self.assertEqual(jobs[0]["caption"], "Текст публикации\n\n#тест #ai_media_pro")
+        self.assertEqual(jobs[0]["caption"], "Текст публикации\n\n#тест #ai_media_pro\n\n#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов")
         self.assertIsNone(get_delivery(self.db, first["job_id"]))
 
     def test_nan_values_are_not_rendered_as_literal_nan(self):
