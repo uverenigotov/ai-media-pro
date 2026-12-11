@@ -179,6 +179,67 @@ def is_vk_community_configured() -> bool:
     return bool(_secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN"))
 
 
+def get_vk_community_token_permissions(
+    *,
+    token: str | None = None,
+    api_version: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Read the actual permissions granted to the configured community token.
+
+    VK returns permission names and settings for the token that made this request.
+    The token itself is never returned, displayed, or logged.
+    """
+    access_token = _community_token(token)
+    version = (
+        api_version
+        or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION")
+        or DEFAULT_API_VERSION
+    ).strip()
+    raw = _api_call(
+        "groups.getTokenPermissions",
+        {},
+        token=access_token,
+        api_version=version,
+        opener=opener,
+    )
+    if not isinstance(raw, dict) or not isinstance(raw.get("permissions"), list):
+        raise VkAdapterError("VK не вернул список прав токена сообщества.")
+
+    labels = {
+        "manage": "Управление сообществом",
+        "messages": "Сообщения сообщества",
+        "photos": "Фотографии",
+        "docs": "Документы",
+        "wall": "Стена / публикации",
+        "stories": "Истории",
+        "video": "Видео",
+        "market": "Товары",
+    }
+    permissions: list[dict[str, Any]] = []
+    for item in raw["permissions"]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip().lower()
+        if not name:
+            continue
+        try:
+            setting = int(item.get("setting") or 0)
+        except (TypeError, ValueError):
+            setting = 0
+        permissions.append({
+            "name": name,
+            "label": labels.get(name, name),
+            "enabled": setting > 0,
+            "setting": setting,
+        })
+    return {
+        "mask": raw.get("mask"),
+        "permissions": permissions,
+        "api_version": version,
+    }
+
+
 def _community_from_response(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, dict) and isinstance(raw.get("groups"), list):
         return _first_object(raw["groups"])
