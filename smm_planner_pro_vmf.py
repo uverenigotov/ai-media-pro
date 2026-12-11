@@ -21,151 +21,6 @@ from yandex_disk_upload import upload_file_to_yandex_disk
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(APP_DIR, "smm_planner.db")
 STATUS_OPTIONS = ["💡 Идея", "✍️ В работе", "✅ Готов к публикации", "🚀 Опубликован"]
-DEFAULT_POST_HASHTAGS = (
-    "#армавиртелеремонт #ремонтlcdtv #ремонтledtv "
-    "#вейбкодинг #parfiloff #уверениготов"
-)
-
-
-def append_required_hashtags(text):
-    """Ensure the standard ArmavirteleRemont hashtags appear once at the end."""
-    post_text = str(text or "").strip()
-    existing = {tag.casefold() for tag in re.findall(r"#[\w]+", post_text)}
-    missing = [
-        tag for tag in DEFAULT_POST_HASHTAGS.split()
-        if tag.casefold() not in existing
-    ]
-    if missing:
-        post_text = f"{post_text}\n\n{' '.join(missing)}" if post_text else " ".join(missing)
-    return post_text
-
-def extract_non_thought_text(response):
-    """Extract visible answer text and ignore Gemini parts explicitly marked as thoughts."""
-    candidates = getattr(response, "candidates", None) or []
-    parts_were_present = False
-    for candidate in candidates:
-        candidate_content = getattr(candidate, "content", None)
-        parts = getattr(candidate_content, "parts", None) or []
-        if parts:
-            parts_were_present = True
-        visible_parts = []
-        for part in parts:
-            if getattr(part, "thought", False) is True:
-                continue
-            part_text = getattr(part, "text", None)
-            if isinstance(part_text, str) and part_text.strip():
-                visible_parts.append(part_text.strip())
-        if visible_parts:
-            return "\n".join(visible_parts).strip()
-
-    if parts_were_present:
-        return ""
-    fallback_text = getattr(response, "text", "")
-    return fallback_text.strip() if isinstance(fallback_text, str) else ""
-
-
-def clean_generated_post(raw_text):
-    """Remove common drafting labels and self-review notes before validating the post."""
-    text = str(raw_text or "").strip()
-    if not text:
-        return ""
-
-    fence = chr(96) * 3
-    text = text.replace(fence, "").strip()
-    text = text.replace("[[POST_START]]", "").replace("[[POST_END]]", "").strip()
-
-    # If Gemini labels the final publication, discard any preamble before it.
-    final_post_heading = re.search(
-        r"(?im)^\s*(?:\*{0,2}\s*)?(?:Full\s+post|Final\s+post|Готовый\s+пост|Финальный\s+пост)\s*:?\s*(?:\*{0,2})\s*$",
-        text,
-    )
-    if final_post_heading:
-        text = text[final_post_heading.end():].strip()
-
-    lines = text.splitlines()
-    cleaned_lines = []
-    service_line = re.compile(
-        r"^\s*(?:[-*]\s*)?(?:\*{1,2})?(?:Headline(?:\s+idea)?|Hook|Problem|Value|Advice|Solution|CTA|Contacts|Hashtags|Body|Full\s+post\??|Headline\s+included\??|No\s+Hook|Placeholders\s+used\??|No\s+fake\s+prices|Mandatory\s+hashtags\??|No\s+intro|Self[- ]correction|Self[- ]check|Checklist|Draft|Outline|Plan|Черновик|План|Самопроверка|Чек[- ]лист)(?:\*{1,2})?\s*[:—-]?.*$",
-        re.IGNORECASE,
-    )
-    stop_review = re.compile(
-        r"^\s*(?:\(?\s*Self[- ]correction|Self[- ]check|Checklist|Самопроверка|Чек[- ]лист)\b",
-        re.IGNORECASE,
-    )
-
-    for line in lines:
-        stripped = line.strip()
-        if stop_review.match(stripped):
-            break
-        if service_line.match(stripped):
-            continue
-        cleaned_lines.append(line.rstrip(" \t"))
-
-    result = "\n".join(cleaned_lines).strip()
-    final_post_heading = re.search(
-        r"(?im)^\s*(?:\*{0,2}\s*)?(?:Full\s+post|Final\s+post|Готовый\s+пост|Финальный\s+пост)\s*:?\s*(?:\*{0,2})\s*$",
-        result,
-    )
-    if final_post_heading:
-        result = result[final_post_heading.end():].strip()
-
-    return re.sub(r"[ \t]+\n", "\n", result).strip()
-
-
-def extract_final_post(response_text):
-    """Return one complete publication as plain text; reject fragments and service notes."""
-    raw_text = str(response_text or "").strip()
-    if not raw_text:
-        raise ValueError("Gemini вернула пустой ответ. Попробуйте ещё раз.")
-
-    # Backward compatibility with older prompt versions that used markers.
-    start_marker = "[[POST_START]]"
-    end_marker = "[[POST_END]]"
-    start = raw_text.find(start_marker)
-    end = raw_text.find(end_marker, start + len(start_marker)) if start >= 0 else -1
-    if start >= 0 and end > start:
-        raw_text = raw_text[start + len(start_marker):end].strip()
-    else:
-        # Backward compatibility with a possible JSON response.
-        try:
-            payload = json.loads(raw_text)
-            if isinstance(payload, dict) and isinstance(payload.get("final_post"), str):
-                raw_text = payload["final_post"].strip()
-        except (json.JSONDecodeError, TypeError):
-            pass
-
-    # Remove accidental Markdown code fences, not the publication text.
-    raw_text = re.sub(r"^```(?:text|markdown)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE).strip()
-    raw_text = raw_text.replace(start_marker, "").replace(end_marker, "").strip()
-
-    # Remove a simple service label if Gemini adds one before the actual post.
-    raw_text = re.sub(
-        r"^(?:готовый пост|финальный пост|текст публикации)\s*[:—-]\s*",
-        "",
-        raw_text,
-        count=1,
-        flags=re.IGNORECASE,
-    ).strip()
-
-    if not re.search(r"[А-Яа-яЁёA-Za-z]", raw_text):
-        raise ValueError("Gemini не вернула текст публикации. Получен только служебный текст или хештеги.")
-
-    body_without_tags = re.sub(r"#[\w]+", "", raw_text).strip()
-    words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", body_without_tags)
-    if len(words) < 10 or len(body_without_tags) < 60:
-        raise ValueError("Gemini вернула слишком короткий ответ вместо полноценного поста. Попробуйте ещё раз.")
-
-    service_patterns = (
-        r"(?im)^\s*(?:роль|план|структура|хук|проблема|решение|преимущества|самопроверка|чек[- ]лист|черновик|вариант\s+\d+)\s*[:—-]",
-        r"(?i)(?:как модель искусственного интеллекта|согласно вашему запросу|я подготовил для вас|ниже представлен готовый пост)",
-    )
-    if any(re.search(pattern, raw_text) for pattern in service_patterns):
-        raise ValueError("Gemini добавила служебные пояснения или план вместо чистой публикации. Повторите генерацию.")
-
-    return append_required_hashtags(raw_text)
-
-
-
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -832,29 +687,14 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         import google.generativeai as genai
                         genai.configure(api_key=api_key)
                         
-                        prompt = f"""Ты — профессиональный SMM-копирайтер. Создай один полноценный, естественный и готовый к публикации пост на русском языке для площадки {platform}.
+                        prompt = f"""Ты — профессиональный SMM-копирайтер. Напиши готовый к публикации пост на РУССКОМ языке для {platform}.
 
-Тема: {topic}
+Тема поста: {topic}
 Тональность: {tone}
 
-Верни только окончательный текст публикации обычным текстом. Не добавляй вступлений от себя и не описывай ход работы.
-
-Требования к результату:
-- Напиши именно полноценный пост: содержательный заголовок, если он уместен, связный основной текст и естественное завершение. Не ограничивайся планом, тезисами или коротким анонсом.
-- Не выводи роль, инструкции, метаданные, план, структуру, этапы, альтернативные варианты, черновики, комментарии, самопроверку или чек-лист.
-- Не используй служебные заголовки вроде «Хук», «Проблема», «Решение», «Преимущества», «CTA», «Готовый пост».
-- Не используй маркеры [[POST_START]] / [[POST_END]], JSON, Markdown-кодовые блоки или пояснения до/после публикации.
-- Сохрани дословно плейсхолдеры [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], если они используются. Не выдумывай реальные контакты.
-- Не выдумывай цены, скидки, статистику, сроки и гарантии.
-- В конце публикации обязательно размести хештеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
-- Текст должен быть законченным, грамотным, полезным и сразу пригодным для публикации без редактирования.
-
-CRITICAL OUTPUT RULE:
-- Выводи ТОЛЬКО окончательный готовый к публикации текст поста.
-- НЕ выводи никакие рассуждения, ход работы, планы, наброски, черновики, списки этапов, самопроверки, самокоррекции или чек-листы до или после поста.
-- НЕ добавляй служебные пометки и англоязычные ярлыки вроде "Headline idea", "Hook", "Self-correction", "Draft" или "Checklist".
-- Начинай ответ сразу с заголовка публикации (если заголовок уместен), без вступлений и пояснений.
-- Завершай ответ последней строкой самого поста и хештегами. Никакого текста после публикации.
+ТРЕБОВАНИЯ:
+1. Напиши ТОЛЬКО готовый текст поста на русском языке.
+2. Используй стильное форматирование, эмодзи и абзацы.
 """
                         if include_cta:
                             prompt += "\nВключи в сам текст естественный призыв к действию и контакты через плейсхолдеры, если это уместно."
@@ -888,8 +728,7 @@ CRITICAL OUTPUT RULE:
                             try:
                                 model = genai.GenerativeModel(model_name)
                                 res = model.generate_content(prompt)
-                                visible_candidate_text = extract_non_thought_text(res) if res else ""
-                                if visible_candidate_text:
+                                if res and res.text:
                                     response = res
                                     used_model = model_name
                                     break
@@ -897,17 +736,12 @@ CRITICAL OUTPUT RULE:
                                 last_error = err
                                 continue
 
-                        if response:
-                            try:
-                                visible_answer = extract_non_thought_text(response)
-                                cleaned_answer = clean_generated_post(visible_answer)
-                                st.session_state["current_ai_text"] = extract_final_post(cleaned_answer)
-                                st.session_state["current_ai_model"] = used_model
-                                st.session_state["last_gen_topic"] = topic
-                                st.session_state["last_gen_platform"] = platform
-                                st.session_state["last_gen_tone"] = tone
-                            except (ValueError, json.JSONDecodeError) as parse_error:
-                                st.error(f"Не удалось получить чистый текст публикации. Попробуйте сгенерировать ещё раз. Подробность: {parse_error}")
+                        if response and response.text:
+                            st.session_state["current_ai_text"] = response.text
+                            st.session_state["current_ai_model"] = used_model
+                            st.session_state["last_gen_topic"] = topic
+                            st.session_state["last_gen_platform"] = platform
+                            st.session_state["last_gen_tone"] = tone
                         else:
                             st.error(f"⚠️ Ошибка API: {last_error}")
 
