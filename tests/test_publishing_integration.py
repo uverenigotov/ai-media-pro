@@ -26,7 +26,7 @@ from publishing.integrated_ui import (
 )
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import (claim_due_jobs, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue, mark_failed)
-from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
+from publishing.store import create_jobs, get_events, initialize, list_jobs, list_media, normalize_schedule, register_media
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"test-image-payload"
 
@@ -349,7 +349,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         job = list_jobs(self.db)[0]
         self.assertTrue(result["media_attached"])
         self.assertTrue(job["media_key"])
-        media_record = next(item for item in __import__("publishing.store", fromlist=["list_media"]).list_media(self.db) if item["media_key"] == job["media_key"])
+        media_record = next(item for item in list_media(self.db) if item["media_key"] == job["media_key"])
         self.assertEqual(media_record["original_name"], "planner-cover.png")
 
     def test_manual_delivery_claim_is_limited_to_vk_drafts(self):
