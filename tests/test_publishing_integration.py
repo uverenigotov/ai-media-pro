@@ -19,7 +19,10 @@ except ImportError:
     sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
 
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
-from publishing.integrated_ui import _asset_upload_name, _clean_text, _post_label, _today_in_timezone
+from publishing.integrated_ui import (
+    _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
+    build_publication_preview,
+)
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
 from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
@@ -203,6 +206,22 @@ class PublishingIntegrationTests(unittest.TestCase):
             _asset_upload_name({"original_name": "cover", "mime_type": "image/jpeg"}),
             "cover.jpg",
         )
+
+    def test_shared_publication_preview_is_platform_neutral(self):
+        preview = build_publication_preview(
+            title="Заголовок",
+            caption="Текст\\n#хэштег",
+            description="Описание",
+            platforms=["VK", "Telegram"],
+            media_name="cover.png",
+            media_type="image/png",
+            scheduled_at="2026-12-12T09:00:00+00:00",
+            timezone_name="Europe/Moscow",
+        )
+        self.assertEqual(preview["platforms"], ["VK", "Telegram"])
+        self.assertEqual(preview["caption"], "Текст\\n#хэштег")
+        self.assertEqual(preview["media_type"], "image/png")
+        self.assertEqual(preview["timezone_name"], "Europe/Moscow")
 
     def test_planner_handoff_creates_one_safe_draft_without_delivery(self):
         from publishing.integrated_ui import create_draft_from_source_post
