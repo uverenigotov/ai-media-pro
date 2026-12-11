@@ -188,17 +188,22 @@ def render_publication_preview(preview: dict[str, Any], media_bytes: bytes | Non
             st.caption(preview["description"])
         platforms = preview.get("platforms") or []
         st.caption("Площадки: " + (", ".join(platforms) if platforms else "не выбраны"))
-        if media_bytes and str(preview.get("media_type") or "").startswith("image/"):
+        media_type = str(preview.get("media_type") or "").lower()
+        media_name = preview.get("media_name") or "Прикреплённый файл"
+        if media_bytes and media_type.startswith("image/"):
             st.image(
                 media_bytes,
-                caption=preview.get("media_name") or "Прикреплённое изображение",
+                caption=media_name,
                 use_container_width=True,
             )
+        elif media_bytes and media_type.startswith("video/"):
+            st.video(media_bytes, format=media_type)
+            st.caption(media_name)
         elif preview.get("media_name"):
             st.caption(
-                f"Вложение: {preview['media_name']} · "
-                f"{preview.get('media_type') or 'тип не определён'}. "
-                "Визуальный просмотр этого формата пока не встроен."
+                f"Вложение: {media_name} · "
+                f"{media_type or 'тип не определён'}. "
+                "Для этого типа файла встроенный просмотр не поддерживается."
             )
         if preview.get("scheduled_at"):
             st.caption(
