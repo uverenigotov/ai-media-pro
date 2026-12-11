@@ -42,6 +42,7 @@ from social_connector.vk import (
     get_vk_id_tokens,
     is_vk_community_configured,
     get_vk_community_token_permissions,
+    get_vk_community_id,
     poll_vk_community_longpoll_once,
     publish_vk_community_post,
     refresh_vk_id_tokens,
@@ -51,6 +52,7 @@ from social_connector.vk import (
     vk_id_user_info,
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
+from social_connector.vk_media import upload_vk_wall_photo, upload_vk_wall_video
 from publishing.store import (
     create_jobs,
     get_events,
@@ -267,15 +269,18 @@ def create_draft_from_source_post(db_path: str | Path, post: dict[str, Any]) -> 
     return {"created": True, "job_id": job_ids[0]}
 
 
-def publish_vk_draft_job(db_path: str | Path, job: dict[str, Any]) -> dict[str, Any]:
-    """Send one text-only VK draft after the UI's explicit confirmation."""
+def publish_vk_draft_job(
+    db_path: str | Path,
+    job: dict[str, Any],
+    *,
+    media_dir: str | Path | None = None,
+    user_token: str | None = None,
+) -> dict[str, Any]:
+    """Publish a confirmed VK draft; upload media with user auth, post as the community."""
     if str(job.get("platform") or "") != "vk":
         raise ValueError("Эта операция предназначена только для публикаций VK.")
-    if job.get("media_key"):
-        raise ValueError(
-            "У этого задания есть вложение. Отправка фотографий через токен сообщества "
-            "пока не поддерживается; файл не будет отброшен или опубликован отдельно."
-        )
+    if job.get("media_key") and not user_token:
+        raise ValueError("Для загрузки фото или видео подключите отдельную авторизацию VK с правами photos/video.")
     message = "\n\n".join(
         part for part in (
             _clean_text(job.get("title")),
@@ -289,9 +294,40 @@ def publish_vk_draft_job(db_path: str | Path, job: dict[str, Any]) -> dict[str, 
         db_path, str(job["job_id"]), worker_id=worker_id
     )
     try:
+        attachments: list[str] = []
+        if job.get("media_key"):
+            if media_dir is None:
+                raise ValueError("Не задано хранилище медиа для загрузки в VK.")
+            media_record = next(
+                (item for item in list_media(db_path) if str(item.get("media_key")) == str(job["media_key"])),
+                None,
+            )
+            if not media_record:
+                raise ValueError("Вложение задания не найдено в медиатеке Publishing.")
+            with materialize_media(media_dir, media_record) as media_path:
+                media_bytes = media_path.read_bytes()
+            group_id = get_vk_community_id()
+            mime_type = str(media_record.get("mime_type") or "").lower()
+            filename = str(media_record.get("original_name") or "media")
+            if mime_type.startswith("image/"):
+                uploaded = upload_vk_wall_photo(
+                    group_id=group_id, filename=filename, media_bytes=media_bytes,
+                    mime_type=mime_type, user_token=user_token or "",
+                )
+            elif mime_type.startswith("video/"):
+                uploaded = upload_vk_wall_video(
+                    group_id=group_id, filename=filename, media_bytes=media_bytes,
+                    mime_type=mime_type, user_token=user_token or "",
+                    title=str(job.get("title") or filename),
+                    description=str(job.get("description") or ""),
+                )
+            else:
+                raise ValueError("VK принимает в этой публикации только фото или видео.")
+            attachments.append(str(uploaded["attachment"]))
         result = publish_vk_community_post(
             message=message,
             guid=str(job["job_id"]),
+            attachments=attachments or None,
         )
         remote_url = str(result["url"])
         mark_published(
