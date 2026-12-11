@@ -630,6 +630,7 @@ def create_vk_id_authorization(*, scope: str | None = None) -> dict[str, str]:
         "code_verifier": verifier,
         "redirect_uri": redirect_uri,
         "client_id": config["client_id"],
+        "scope": requested_scope,
         "authorization_url": f"{VK_ID_OAUTH_URL}?{urlencode(params)}",
     }
 
