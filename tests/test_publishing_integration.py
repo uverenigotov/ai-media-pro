@@ -334,7 +334,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertEqual(upload.call_args.kwargs["group_id"], "456")
         self.assertEqual(upload.call_args.kwargs["user_token"], "vk-user-media-token")
         send.assert_called_once_with(
-            message="Фото VK\\n\\nПодпись",
+            message="Фото VK\n\nПодпись",
             guid=job["job_id"],
             attachments=["photo-456_789"],
         )
