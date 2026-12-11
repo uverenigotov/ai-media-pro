@@ -766,8 +766,8 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     rubric=saved_tone,
                     pub_date=today_str,
                     status="✅ Готов к публикации",
-                    content=append_required_hashtags(final_text),
-                    hashtags=DEFAULT_POST_HASHTAGS,
+                    content=final_text,
+                    hashtags="#smm #контент #продвижение",
                     author="Gemini AI"
                 )
                 st.balloons()
