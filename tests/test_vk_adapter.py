@@ -12,6 +12,7 @@ from social_connector.vk import (
     exchange_vk_id_code,
     get_vk_id_cached_profile,
     get_vk_id_tokens,
+    get_vk_community_token_permissions,
     refresh_vk_id_tokens,
     store_vk_id_pending_auth,
     store_vk_id_tokens,
@@ -218,6 +219,36 @@ class VkAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(VkAdapterError, "SOCIAL_CONNECTOR_VK_ACCESS_TOKEN"):
             verify_vk_connection(token="")
         
+
+    def test_community_token_permissions_are_read_only_and_normalized(self):
+        captured = {}
+
+        def fake_open(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = parse_qs(request.data.decode("utf-8"))
+            captured["authorization"] = request.get_header("Authorization")
+            return FakeResponse({
+                "response": {
+                    "mask": 23,
+                    "permissions": [
+                        {"name": "messages", "setting": 1},
+                        {"name": "wall", "setting": 1},
+                        {"name": "photos", "setting": 0},
+                    ],
+                }
+            })
+
+        result = get_vk_community_token_permissions(
+            token="community-secret", opener=fake_open
+        )
+        self.assertIn("/method/groups.getTokenPermissions", captured["url"])
+        self.assertEqual(captured["body"]["v"], ["5.199"])
+        self.assertEqual(captured["authorization"], "Bearer community-secret")
+        self.assertEqual(
+            [(item["name"], item["enabled"]) for item in result["permissions"]],
+            [("messages", True), ("wall", True), ("photos", False)],
+        )
+        self.assertNotIn("community-secret", str(result))
 
     def test_community_longpoll_resolves_domain_and_receives_incoming_message(self):
         def fake_open(request, timeout):
