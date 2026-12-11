@@ -74,13 +74,13 @@ def _multipart_upload(
     if not media_bytes:
         raise VkAdapterError("Нельзя загрузить пустой файл.")
     boundary = "----AIMediaPro" + uuid.uuid4().hex
-    safe_name = filename.replace('"', "").replace("\\r", "").replace("\\n", "")[:180]
+    safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")[:180]
     parts = [
-        f"--{boundary}\\r\\n".encode(),
-        f'Content-Disposition: form-data; name="{field_name}"; filename="{safe_name}"\\r\\n'.encode(),
-        f"Content-Type: {mime_type}\\r\\n\\r\\n".encode(),
+        f"--{boundary}\r\n".encode(),
+        f'Content-Disposition: form-data; name="{field_name}"; filename="{safe_name}"\r\n'.encode(),
+        f"Content-Type: {mime_type}\r\n\r\n".encode(),
         media_bytes,
-        f"\\r\\n--{boundary}--\\r\\n".encode(),
+        f"\r\n--{boundary}--\r\n".encode(),
     ]
     request = Request(
         upload_url,
