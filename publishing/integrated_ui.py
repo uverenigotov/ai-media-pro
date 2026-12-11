@@ -21,7 +21,10 @@ from publishing.media_store import (
     materialize_media,
     save_upload,
 )
-from publishing.queue import (\n    claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,\n    mark_failed, mark_published,\n)
+from publishing.queue import (
+    claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,
+    mark_failed, mark_published,
+)
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
 from social_connector import VkAdapterError, get_connection_state, verify_connection
 from social_connector.vk_token_store import (
