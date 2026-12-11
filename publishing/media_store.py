@@ -229,13 +229,13 @@ def _put_signed_url(upload_url: str, source: BinaryIO, size: int, mime_type: str
     target = parsed.path or "/"
     if parsed.query:
         target += "?" + parsed.query
+    sent = 0
     try:
         connection.putrequest("PUT", target)
         connection.putheader("Content-Type", mime_type)
         connection.putheader("Content-Length", str(size))
         connection.endheaders()
         source.seek(0)
-        sent = 0
         while True:
             chunk = source.read(CHUNK_SIZE)
             if not chunk:
@@ -255,7 +255,16 @@ def _put_signed_url(upload_url: str, source: BinaryIO, size: int, mime_type: str
     except StorageAdapterError:
         raise
     except (OSError, TimeoutError, http.client.HTTPException) as exc:
-        raise StorageAdapterError("Прямая загрузка на Яндекс Диск прервалась.") from exc
+        # Expose only safe diagnostics: exception class, errno and byte progress.
+        # Never include the signed upload URL, its query string, or credentials.
+        detail = type(exc).__name__
+        error_number = getattr(exc, "errno", None)
+        diagnostic = f"{detail}; передано {sent}/{size} байт"
+        if error_number is not None:
+            diagnostic += f"; errno={error_number}"
+        raise StorageAdapterError(
+            f"Прямая загрузка на Яндекс Диск прервалась. Диагностика: {diagnostic}."
+        ) from exc
     finally:
         connection.close()
 
