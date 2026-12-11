@@ -273,7 +273,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         ) as send:
             result = publish_vk_draft_job(self.db, job)
         send.assert_called_once_with(
-            message="Заголовок VK\\n\\nТекст поста",
+            message="Заголовок VK\n\nТекст поста",
             guid=job["job_id"],
         )
         self.assertEqual(result["post_id"], 987)
