@@ -217,10 +217,19 @@ def render_publication_preview(preview: dict[str, Any], media_bytes: bytes | Non
         st.caption("Это общий предпросмотр содержания. Он не отправляет публикацию.")
 
 
-def create_draft_from_source_post(db_path: str | Path, post: dict[str, Any]) -> dict[str, Any]:
+def create_draft_from_source_post(
+    db_path: str | Path,
+    post: dict[str, Any],
+    *,
+    media_bytes: bytes | None = None,
+    media_name: str = "",
+    media_type: str = "",
+    media_dir: str | Path | None = None,
+) -> dict[str, Any]:
     """Create one draft in the unified Publishing queue from a planner post.
 
     This is a safe handoff only: it never invokes a platform adapter or worker.
+    A verified local media-library asset may be copied into the shared Publishing store.
     Repeated clicks for the same source post and platform reuse the existing job.
     """
     platform_map = {
@@ -258,15 +267,30 @@ def create_draft_from_source_post(db_path: str | Path, post: dict[str, Any]) -> 
             _clean_text(post.get("hashtags")),
         ) if part
     )
+    media_key = None
+    if media_bytes:
+        if not media_dir or not media_name:
+            raise ValueError("Для передачи вложения не задано хранилище или имя файла.")
+        saved_media = save_upload(BytesIO(media_bytes), media_name, media_dir)
+        try:
+            media_key = register_media(db_path, saved_media)
+            if media_key != saved_media["media_key"]:
+                discard_media(saved_media)
+        except Exception:
+            discard_media(saved_media)
+            raise
+        if media_type and str(saved_media.get("mime_type") or "") != media_type:
+            raise ValueError("Тип переданного файла не совпал с проверенной сигнатурой.")
     job_ids = create_jobs(
         db_path,
         platforms=[platform],
         title=_clean_text(post.get("title")),
         caption=caption,
+        media_key=media_key,
         source_post_id=source_id or None,
         status="draft",
     )
-    return {"created": True, "job_id": job_ids[0]}
+    return {"created": True, "job_id": job_ids[0], "media_attached": bool(media_key)}
 
 
 def publish_vk_draft_job(
