@@ -62,12 +62,12 @@ def extract_final_post(response_text):
             pass
 
     # Remove accidental Markdown code fences, not the publication text.
-    raw_text = re.sub(r"^\`\`\`(?:text|markdown)?\\s*|\\s*\`\`\`$", "", raw_text, flags=re.IGNORECASE).strip()
+    raw_text = re.sub(r"^```(?:text|markdown)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE).strip()
     raw_text = raw_text.replace(start_marker, "").replace(end_marker, "").strip()
 
     # Remove a simple service label if Gemini adds one before the actual post.
     raw_text = re.sub(
-        r"^(?:готовый пост|финальный пост|текст публикации)\\s*[:—-]\\s*",
+        r"^(?:готовый пост|финальный пост|текст публикации)\s*[:—-]\s*",
         "",
         raw_text,
         count=1,
@@ -77,13 +77,13 @@ def extract_final_post(response_text):
     if not re.search(r"[А-Яа-яЁёA-Za-z]", raw_text):
         raise ValueError("Gemini не вернула текст публикации. Получен только служебный текст или хештеги.")
 
-    body_without_tags = re.sub(r"#[\\w]+", "", raw_text).strip()
+    body_without_tags = re.sub(r"#[\w]+", "", raw_text).strip()
     words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", body_without_tags)
     if len(words) < 10 or len(body_without_tags) < 60:
         raise ValueError("Gemini вернула слишком короткий ответ вместо полноценного поста. Попробуйте ещё раз.")
 
     service_patterns = (
-        r"(?im)^\\s*(?:роль|план|структура|хук|проблема|решение|преимущества|самопроверка|чек[- ]лист|черновик|вариант\\s+\\d+)\\s*[:—-]",
+        r"(?im)^\s*(?:роль|план|структура|хук|проблема|решение|преимущества|самопроверка|чек[- ]лист|черновик|вариант\s+\\d+)\s*[:—-]",
         r"(?i)(?:как модель искусственного интеллекта|согласно вашему запросу|я подготовил для вас|ниже представлен готовый пост)",
     )
     if any(re.search(pattern, raw_text) for pattern in service_patterns):
