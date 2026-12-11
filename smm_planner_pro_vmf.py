@@ -40,34 +40,58 @@ def append_required_hashtags(text):
     return post_text
 
 def extract_final_post(response_text):
-    """Extract only the publication enclosed by the explicit output markers."""
+    """Return one complete publication as plain text; reject fragments and service notes."""
     raw_text = str(response_text or "").strip()
     if not raw_text:
         raise ValueError("Gemini вернула пустой ответ. Попробуйте ещё раз.")
 
+    # Backward compatibility with older prompt versions that used markers.
     start_marker = "[[POST_START]]"
     end_marker = "[[POST_END]]"
     start = raw_text.find(start_marker)
     end = raw_text.find(end_marker, start + len(start_marker)) if start >= 0 else -1
     if start >= 0 and end > start:
-        post_text = raw_text[start + len(start_marker):end].strip()
-        if post_text:
-            return append_required_hashtags(post_text)
+        raw_text = raw_text[start + len(start_marker):end].strip()
+    else:
+        # Backward compatibility with a possible JSON response.
+        try:
+            payload = json.loads(raw_text)
+            if isinstance(payload, dict) and isinstance(payload.get("final_post"), str):
+                raw_text = payload["final_post"].strip()
+        except (json.JSONDecodeError, TypeError):
+            pass
 
-    # Compatibility fallback: accept a JSON response if a model returns one.
-    try:
-        payload = json.loads(raw_text)
-        if isinstance(payload, dict):
-            post_text = payload.get("final_post")
-            if isinstance(post_text, str) and post_text.strip():
-                return append_required_hashtags(post_text)
-    except (json.JSONDecodeError, TypeError):
-        pass
+    # Remove accidental Markdown code fences, not the publication text.
+    raw_text = re.sub(r"^\`\`\`(?:text|markdown)?\\s*|\\s*\`\`\`$", "", raw_text, flags=re.IGNORECASE).strip()
+    raw_text = raw_text.replace(start_marker, "").replace(end_marker, "").strip()
 
-    raise ValueError(
-        "Gemini не вернула текст между маркерами публикации. "
-        "Повторите генерацию; технические инструкции не будут показаны как пост."
+    # Remove a simple service label if Gemini adds one before the actual post.
+    raw_text = re.sub(
+        r"^(?:готовый пост|финальный пост|текст публикации)\\s*[:—-]\\s*",
+        "",
+        raw_text,
+        count=1,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    if not re.search(r"[А-Яа-яЁёA-Za-z]", raw_text):
+        raise ValueError("Gemini не вернула текст публикации. Получен только служебный текст или хештеги.")
+
+    body_without_tags = re.sub(r"#[\\w]+", "", raw_text).strip()
+    words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", body_without_tags)
+    if len(words) < 10 or len(body_without_tags) < 60:
+        raise ValueError("Gemini вернула слишком короткий ответ вместо полноценного поста. Попробуйте ещё раз.")
+
+    service_patterns = (
+        r"(?im)^\\s*(?:роль|план|структура|хук|проблема|решение|преимущества|самопроверка|чек[- ]лист|черновик|вариант\\s+\\d+)\\s*[:—-]",
+        r"(?i)(?:как модель искусственного интеллекта|согласно вашему запросу|я подготовил для вас|ниже представлен готовый пост)",
     )
+    if any(re.search(pattern, raw_text) for pattern in service_patterns):
+        raise ValueError("Gemini добавила служебные пояснения или план вместо чистой публикации. Повторите генерацию.")
+
+    return append_required_hashtags(raw_text)
+
+
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -735,18 +759,22 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         import google.generativeai as genai
                         genai.configure(api_key=api_key)
                         
-                        prompt = f"""Ты — профессиональный SMM-копирайтер. Напиши один качественный, естественный и готовый к публикации пост на русском языке для {platform}.
+                        prompt = f"""Ты — профессиональный SMM-копирайтер. Создай один полноценный, естественный и готовый к публикации пост на русском языке для площадки {platform}.
 
 Тема: {topic}
 Тональность: {tone}
 
-Учитывай требования при написании, но НЕ выводи их в ответе:
-- Никаких технических сведений, ролей, метаданных, планов, схем, заголовков разделов, вариантов, комментариев и самопроверки.
-- Ответь только текстом между двумя маркерами [[POST_START]] и [[POST_END]]. Маркеры должны быть отдельными строками. Между ними размести только один полный готовый пост. Никакого текста вне маркеров.
-- Сохрани дословно плейсхолдеры [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], если они используются в тексте. Не выдумывай реальные контакты.
+Верни только окончательный текст публикации обычным текстом. Не добавляй вступлений от себя и не описывай ход работы.
+
+Требования к результату:
+- Напиши именно полноценный пост: содержательный заголовок, если он уместен, связный основной текст и естественное завершение. Не ограничивайся планом, тезисами или коротким анонсом.
+- Не выводи роль, инструкции, метаданные, план, структуру, этапы, альтернативные варианты, черновики, комментарии, самопроверку или чек-лист.
+- Не используй служебные заголовки вроде «Хук», «Проблема», «Решение», «Преимущества», «CTA», «Готовый пост».
+- Не используй маркеры [[POST_START]] / [[POST_END]], JSON, Markdown-кодовые блоки или пояснения до/после публикации.
+- Сохрани дословно плейсхолдеры [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], если они используются. Не выдумывай реальные контакты.
 - Не выдумывай цены, скидки, статистику, сроки и гарантии.
-- В конце текста обязательно добавь хештеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
-- Сам пост должен быть живым, полезным и готовым к немедленной публикации.
+- В конце публикации обязательно размести хештеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
+- Текст должен быть законченным, грамотным, полезным и сразу пригодным для публикации без редактирования.
 """
                         if include_cta:
                             prompt += "\nВключи в сам текст естественный призыв к действию и контакты через плейсхолдеры, если это уместно."
