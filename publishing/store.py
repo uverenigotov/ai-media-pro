@@ -17,6 +17,32 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 STATUSES = ("draft", "planned", "cancelled")
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "vk", "telegram", "max", "google_business_profile", "yandex_maps")
 
+PUBLISHING_DEFAULT_HASHTAGS = (
+    "#smm",
+    "#контент",
+    "#продвижение",
+    "#армавиртелеремонт",
+    "#ремонтlcdtv",
+    "#ремонтledtv",
+    "#вейбкодинг",
+    "#parfiloff",
+    "#уверениготов",
+)
+
+
+def ensure_publishing_hashtags(caption: str) -> str:
+    """Append the standard AI MEDIA PRO tags once, preserving existing caption text."""
+    text = str(caption or "").strip()
+    existing = {
+        tag.casefold()
+        for tag in __import__("re").findall(r"(?<![\\w])#[\\w]+", text, flags=__import__("re").UNICODE)
+    }
+    missing = [tag for tag in PUBLISHING_DEFAULT_HASHTAGS if tag.casefold() not in existing]
+    if not missing:
+        return text
+    tags_line = " ".join(missing)
+    return "\\n\\n".join(part for part in (text, tags_line) if part)
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -246,6 +272,7 @@ def create_jobs(
             raise ValueError("Время расписания должно содержать часовой пояс.")
         scheduled_at_utc = parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
 
+    caption = ensure_publishing_hashtags(caption)
     now = utc_now()
     payloads = platform_payloads or {}
     job_ids: list[str] = []
