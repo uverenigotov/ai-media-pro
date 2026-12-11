@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import MagicMock, patch
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
@@ -21,7 +22,7 @@ except ImportError:
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
 from publishing.integrated_ui import (
     _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
-    build_publication_preview,
+    build_publication_preview, render_publication_preview,
 )
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
@@ -222,6 +223,34 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertEqual(preview["caption"], "Текст\\n#хэштег")
         self.assertEqual(preview["media_type"], "image/png")
         self.assertEqual(preview["timezone_name"], "Europe/Moscow")
+
+    def test_shared_preview_renders_image_and_video_media(self):
+        image_preview = build_publication_preview(
+            title="Фото",
+            caption="Подпись",
+            media_name="cover.png",
+            media_type="image/png",
+        )
+        video_preview = build_publication_preview(
+            title="Видео",
+            caption="Подпись",
+            media_name="clip.mp4",
+            media_type="video/mp4",
+        )
+        container = MagicMock()
+        with patch("publishing.integrated_ui.st.container", return_value=container), \\
+             patch("publishing.integrated_ui.st.markdown"), \\
+             patch("publishing.integrated_ui.st.write"), \\
+             patch("publishing.integrated_ui.st.caption"), \\
+             patch("publishing.integrated_ui.st.image") as image, \\
+             patch("publishing.integrated_ui.st.video") as video:
+            render_publication_preview(image_preview, b"image-bytes")
+            image.assert_called_once()
+            video.assert_not_called()
+            image.reset_mock()
+            render_publication_preview(video_preview, b"video-bytes")
+            video.assert_called_once_with(b"video-bytes", format="video/mp4")
+            image.assert_not_called()
 
     def test_planner_handoff_creates_one_safe_draft_without_delivery(self):
         from publishing.integrated_ui import create_draft_from_source_post
