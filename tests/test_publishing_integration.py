@@ -238,12 +238,14 @@ class PublishingIntegrationTests(unittest.TestCase):
             media_type="video/mp4",
         )
         container = MagicMock()
-        with patch("publishing.integrated_ui.st.container", return_value=container), \\
-             patch("publishing.integrated_ui.st.markdown"), \\
-             patch("publishing.integrated_ui.st.write"), \\
-             patch("publishing.integrated_ui.st.caption"), \\
-             patch("publishing.integrated_ui.st.image") as image, \\
-             patch("publishing.integrated_ui.st.video") as video:
+        with (
+            patch("publishing.integrated_ui.st.container", return_value=container),
+            patch("publishing.integrated_ui.st.markdown"),
+            patch("publishing.integrated_ui.st.write"),
+            patch("publishing.integrated_ui.st.caption"),
+            patch("publishing.integrated_ui.st.image") as image,
+            patch("publishing.integrated_ui.st.video") as video,
+        ):
             render_publication_preview(image_preview, b"image-bytes")
             image.assert_called_once()
             video.assert_not_called()
