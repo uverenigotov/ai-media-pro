@@ -880,7 +880,8 @@ CRITICAL OUTPUT RULE:
                             try:
                                 model = genai.GenerativeModel(model_name)
                                 res = model.generate_content(prompt)
-                                if res and res.text:
+                                visible_candidate_text = extract_non_thought_text(res) if res else ""
+                                if visible_candidate_text:
                                     response = res
                                     used_model = model_name
                                     break
