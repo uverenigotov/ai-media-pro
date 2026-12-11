@@ -110,6 +110,25 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         self.assertEqual(connection.headers["content-length"], str(len(PNG)))
         self.assertNotIn("x-api-key", connection.headers)
 
+    def test_signed_put_reports_safe_diagnostics_without_signed_url(self):
+        class BrokenConnection(FakeHTTPSConnection):
+            def send(self, data):
+                raise ConnectionResetError(104, "connection reset")
+
+        with patch("publishing.media_store.http.client.HTTPSConnection", BrokenConnection):
+            with self.assertRaises(StorageAdapterError) as raised:
+                _put_signed_url(
+                    "https://upload.example/signed/path?token=DO_NOT_EXPOSE",
+                    BytesIO(PNG),
+                    len(PNG),
+                    "image/png",
+                )
+        message = str(raised.exception)
+        self.assertIn("ConnectionResetError", message)
+        self.assertIn("передано 0/", message)
+        self.assertNotIn("DO_NOT_EXPOSE", message)
+        self.assertNotIn("upload.example", message)
+
     def test_remote_upload_uses_upload_link_then_signed_put_and_verifies_metadata(self):
         self._enable_remote()
         captured = {}
