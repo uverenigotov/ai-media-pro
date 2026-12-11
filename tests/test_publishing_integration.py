@@ -22,10 +22,10 @@ except ImportError:
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
 from publishing.integrated_ui import (
     _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
-    build_publication_preview, render_publication_preview,
+    build_publication_preview, render_publication_preview, publish_vk_draft_job,
 )
 from publishing.media_store import resolve_media_path, save_upload
-from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
+from publishing.queue import (claim_due_jobs, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue, mark_failed)
 from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"test-image-payload"
@@ -253,6 +253,60 @@ class PublishingIntegrationTests(unittest.TestCase):
             render_publication_preview(video_preview, b"video-bytes")
             video.assert_called_once_with(b"video-bytes", format="video/mp4")
             image.assert_not_called()
+
+    def test_manual_vk_publish_records_remote_post_and_blocks_duplicate(self):
+        create_jobs(
+            self.db,
+            platforms=["vk"],
+            title="Заголовок VK",
+            caption="Текст поста",
+            status="draft",
+        )
+        job = list_jobs(self.db)[0]
+        with patch(
+            "publishing.integrated_ui.publish_vk_community_post",
+            return_value={
+                "group_id": "456",
+                "post_id": 987,
+                "url": "https://vk.com/wall-456_987",
+            },
+        ) as send:
+            result = publish_vk_draft_job(self.db, job)
+        send.assert_called_once_with(
+            message="Заголовок VK\\n\\nТекст поста",
+            guid=job["job_id"],
+        )
+        self.assertEqual(result["post_id"], 987)
+        delivery = get_delivery(self.db, job["job_id"])
+        self.assertEqual(delivery["status"], "published")
+        self.assertEqual(delivery["remote_post_id"], "987")
+        self.assertEqual(delivery["remote_url"], "https://vk.com/wall-456_987")
+        self.assertIn(
+            "manual_publish_confirmed",
+            [event["event_type"] for event in get_events(self.db, job["job_id"])],
+        )
+        with patch("publishing.integrated_ui.publish_vk_community_post") as send_again:
+            with self.assertRaisesRegex(ValueError, "уже начиналась отправка"):
+                publish_vk_draft_job(self.db, job)
+            send_again.assert_not_called()
+
+    def test_manual_vk_publish_refuses_media_instead_of_silently_dropping_it(self):
+        with patch("publishing.integrated_ui.publish_vk_community_post") as send:
+            with self.assertRaisesRegex(ValueError, "Отправка фотографий"):
+                publish_vk_draft_job(
+                    self.db,
+                    {"job_id": "job-with-media", "platform": "vk", "media_key": "media-1"},
+                )
+            send.assert_not_called()
+
+    def test_manual_delivery_claim_is_limited_to_vk_drafts(self):
+        create_jobs(self.db, platforms=["telegram"], title="Не VK", status="draft")
+        job = list_jobs(self.db)[0]
+        with self.assertRaisesRegex(ValueError, "только для VK"):
+            claim_draft_job_for_manual_delivery(
+                self.db, job["job_id"], worker_id="manual-test"
+            )
+        self.assertIsNone(get_delivery(self.db, job["job_id"]))
 
     def test_planner_handoff_creates_one_safe_draft_without_delivery(self):
         from publishing.integrated_ui import create_draft_from_source_post
