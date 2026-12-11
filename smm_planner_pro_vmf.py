@@ -39,6 +39,71 @@ def append_required_hashtags(text):
         post_text = f"{post_text}\n\n{' '.join(missing)}" if post_text else " ".join(missing)
     return post_text
 
+def extract_non_thought_text(response):
+    """Extract visible answer text and ignore Gemini parts explicitly marked as thoughts."""
+    candidates = getattr(response, "candidates", None) or []
+    parts_were_present = False
+    for candidate in candidates:
+        candidate_content = getattr(candidate, "content", None)
+        parts = getattr(candidate_content, "parts", None) or []
+        if parts:
+            parts_were_present = True
+        visible_parts = []
+        for part in parts:
+            if getattr(part, "thought", False) is True:
+                continue
+            part_text = getattr(part, "text", None)
+            if isinstance(part_text, str) and part_text.strip():
+                visible_parts.append(part_text.strip())
+        if visible_parts:
+            return "\n".join(visible_parts).strip()
+
+    if parts_were_present:
+        return ""
+    fallback_text = getattr(response, "text", "")
+    return fallback_text.strip() if isinstance(fallback_text, str) else ""
+
+
+def clean_generated_post(raw_text):
+    """Remove common drafting labels and self-review notes before validating the post."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return ""
+
+    fence = chr(96) * 3
+    text = text.replace(fence, "").strip()
+    text = text.replace("[[POST_START]]", "").replace("[[POST_END]]", "").strip()
+
+    lines = text.splitlines()
+    cleaned_lines = []
+    service_line = re.compile(
+        r"^\s*(?:[-*]\s*)?(?:\*{1,2})?(?:Headline(?:\s+idea)?|Hook|Problem|Value|Advice|Solution|CTA|Contacts|Hashtags|Body|Full\s+post\??|Headline\s+included\??|No\s+['""]?Hook|Placeholders\s+used\??|No\s+fake\s+prices|Mandatory\s+hashtags\??|No\s+intro|Self[- ]correction|Self[- ]check|Checklist|Draft|Outline|Plan|Черновик|План|Самопроверка|Чек[- ]лист)(?:\*{1,2})?\s*[:—-]?.*$",
+        re.IGNORECASE,
+    )
+    stop_review = re.compile(
+        r"^\s*(?:\(?\s*Self[- ]correction|Self[- ]check|Checklist|Самопроверка|Чек[- ]лист)\b",
+        re.IGNORECASE,
+    )
+
+    for line in lines:
+        stripped = line.strip()
+        if stop_review.match(stripped):
+            break
+        if service_line.match(stripped):
+            continue
+        cleaned_lines.append(line.rstrip(" \t"))
+
+    result = "\n".join(cleaned_lines).strip()
+    final_post_heading = re.search(
+        r"(?im)^\s*(?:\*{0,2}\s*)?(?:Full\s+post|Final\s+post|Готовый\s+пост|Финальный\s+пост)\s*:?\s*(?:\*{0,2})\s*$",
+        result,
+    )
+    if final_post_heading:
+        result = result[final_post_heading.end():].strip()
+
+    return re.sub(r"[ \t]+\n", "\n", result).strip()
+
+
 def extract_final_post(response_text):
     """Return one complete publication as plain text; reject fragments and service notes."""
     raw_text = str(response_text or "").strip()
@@ -823,9 +888,11 @@ CRITICAL OUTPUT RULE:
                                 last_error = err
                                 continue
 
-                        if response and response.text:
+                        if response:
                             try:
-                                st.session_state["current_ai_text"] = extract_final_post(response.text)
+                                visible_answer = extract_non_thought_text(response)
+                                cleaned_answer = clean_generated_post(visible_answer)
+                                st.session_state["current_ai_text"] = extract_final_post(cleaned_answer)
                                 st.session_state["current_ai_model"] = used_model
                                 st.session_state["last_gen_topic"] = topic
                                 st.session_state["last_gen_platform"] = platform
