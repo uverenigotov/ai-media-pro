@@ -13,6 +13,7 @@ from social_connector.vk import (
     get_vk_id_cached_profile,
     get_vk_id_tokens,
     get_vk_community_token_permissions,
+    publish_vk_community_post,
     refresh_vk_id_tokens,
     store_vk_id_pending_auth,
     store_vk_id_tokens,
@@ -249,6 +250,60 @@ class VkAdapterTests(unittest.TestCase):
             [("messages", True), ("wall", True), ("photos", False)],
         )
         self.assertNotIn("community-secret", str(result))
+
+    def test_community_text_post_uses_wall_permission_and_group_identity(self):
+        calls = []
+
+        def fake_open(request, timeout):
+            params = parse_qs((request.data or b"").decode("utf-8"))
+            calls.append((request.full_url, params, request.get_header("Authorization")))
+            if "groups.getTokenPermissions" in request.full_url:
+                return FakeResponse({"response": {"permissions": [
+                    {"name": "wall", "setting": 1},
+                ]}})
+            if "groups.getById" in request.full_url:
+                return FakeResponse({"response": [{
+                    "id": 456, "name": "AI VK MEDIA", "screen_name": "ai_vk_media",
+                }]})
+            if "wall.post" in request.full_url:
+                return FakeResponse({"response": {"post_id": 987}})
+            raise AssertionError("Unexpected VK API method")
+
+        result = publish_vk_community_post(
+            message="Проверочный текст",
+            token="community-secret",
+            group_domain="ai_vk_media",
+            guid="job-guid-123",
+            opener=fake_open,
+        )
+        self.assertEqual(result["group_id"], "456")
+        self.assertEqual(result["post_id"], 987)
+        self.assertEqual(result["url"], "https://vk.com/wall-456_987")
+        post_call = next(item for item in calls if "wall.post" in item[0])
+        self.assertEqual(post_call[1]["owner_id"], ["-456"])
+        self.assertEqual(post_call[1]["from_group"], ["1"])
+        self.assertEqual(post_call[1]["message"], ["Проверочный текст"])
+        self.assertEqual(post_call[1]["guid"], ["job-guid-123"])
+        self.assertEqual(post_call[2], "Bearer community-secret")
+        self.assertNotIn("community-secret", str(result))
+
+    def test_community_text_post_stops_when_wall_permission_is_missing(self):
+        methods = []
+
+        def fake_open(request, timeout):
+            methods.append(request.full_url)
+            return FakeResponse({"response": {"permissions": [
+                {"name": "wall", "setting": 0},
+            ]}})
+
+        with self.assertRaisesRegex(VkAdapterError, "нет разрешения"):
+            publish_vk_community_post(
+                message="Не должно быть отправлено",
+                token="community-secret",
+                opener=fake_open,
+            )
+        self.assertEqual(len(methods), 1)
+        self.assertIn("groups.getTokenPermissions", methods[0])
 
     def test_community_longpoll_resolves_domain_and_receives_incoming_message(self):
         def fake_open(request, timeout):
