@@ -152,6 +152,62 @@ def _post_label(post: dict[str, Any]) -> str:
     return f"#{post_id} · {title} · {pub_date}"
 
 
+def build_publication_preview(
+    *,
+    title: str,
+    caption: str,
+    description: str = "",
+    platforms: list[str] | None = None,
+    media_name: str = "",
+    media_type: str = "",
+    scheduled_at: str = "",
+    timezone_name: str = "",
+) -> dict[str, Any]:
+    """Build a platform-neutral preview model shared by every social adapter."""
+    return {
+        "title": _clean_text(title),
+        "caption": _clean_text(caption),
+        "description": _clean_text(description),
+        "platforms": list(platforms or []),
+        "media_name": _clean_text(media_name),
+        "media_type": _clean_text(media_type),
+        "scheduled_at": _clean_text(scheduled_at),
+        "timezone_name": _clean_text(timezone_name),
+    }
+
+
+def render_publication_preview(preview: dict[str, Any], media_bytes: bytes | None = None) -> None:
+    """Render the common preview; platform-specific renderers can extend this later."""
+    with st.container(border=True):
+        st.markdown("#### 👁 Предпросмотр публикации")
+        if preview.get("title"):
+            st.markdown(f"**{preview['title']}**")
+        if preview.get("caption"):
+            st.write(preview["caption"])
+        if preview.get("description"):
+            st.caption(preview["description"])
+        platforms = preview.get("platforms") or []
+        st.caption("Площадки: " + (", ".join(platforms) if platforms else "не выбраны"))
+        if media_bytes and str(preview.get("media_type") or "").startswith("image/"):
+            st.image(
+                media_bytes,
+                caption=preview.get("media_name") or "Прикреплённое изображение",
+                use_container_width=True,
+            )
+        elif preview.get("media_name"):
+            st.caption(
+                f"Вложение: {preview['media_name']} · "
+                f"{preview.get('media_type') or 'тип не определён'}. "
+                "Визуальный просмотр этого формата пока не встроен."
+            )
+        if preview.get("scheduled_at"):
+            st.caption(
+                f"Планируемое время: {preview['scheduled_at']} "
+                f"({preview.get('timezone_name') or 'часовой пояс не указан'})"
+            )
+        st.caption("Это общий предпросмотр содержания. Он не отправляет публикацию.")
+
+
 def create_draft_from_source_post(db_path: str | Path, post: dict[str, Any]) -> dict[str, Any]:
     """Create one draft in the unified Publishing queue from a planner post.
 
@@ -771,9 +827,44 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             except ValueError as exc:
                 st.error(str(exc))
 
+        preview_requested = st.form_submit_button(
+            "👁 Предпросмотр",
+            use_container_width=True,
+        )
         submitted = st.form_submit_button(
             "💾 Сохранить подготовку", type="primary", use_container_width=True
         )
+
+    if preview_requested:
+        preview_media_bytes = None
+        preview_media_name = ""
+        preview_media_type = ""
+        try:
+            if uploaded_media is not None:
+                preview_media_bytes = uploaded_media.getvalue()
+                preview_media_name = uploaded_media.name
+                preview_media_type = uploaded_media.type or ""
+            else:
+                selected_asset_id = asset_options.get(selected_asset_label)
+                if selected_asset_id:
+                    preview_asset = get_media_asset(main_db_file, selected_asset_id)
+                    if preview_asset:
+                        preview_media_bytes = read_media_asset(root, preview_asset)
+                        preview_media_name = str(preview_asset.get("original_name") or "")
+                        preview_media_type = _asset_media_type(preview_asset)
+        except (OSError, ValueError):
+            st.warning("Не удалось загрузить файл для предпросмотра. Остальные данные доступны.")
+        preview_model = build_publication_preview(
+            title=title,
+            caption=caption,
+            description=description,
+            platforms=selected_platforms,
+            media_name=preview_media_name,
+            media_type=preview_media_type,
+            scheduled_at=planned_at or "",
+            timezone_name=timezone_name,
+        )
+        render_publication_preview(preview_model, preview_media_bytes)
 
     if submitted:
         if not title.strip() and not caption.strip():
