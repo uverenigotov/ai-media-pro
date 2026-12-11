@@ -75,6 +75,12 @@ class VkAdapterTests(unittest.TestCase):
         self.assertNotIn(auth["code_verifier"], auth["authorization_url"])
 
 
+    def test_vk_id_media_authorization_requests_photos_and_videos_scopes(self):
+        auth = create_vk_id_authorization(scope="vkid.personal_info photos videos")
+        query = parse_qs(urlsplit(auth["authorization_url"]).query)
+        self.assertEqual(query["scope"], ["vkid.personal_info photos videos"])
+        self.assertEqual(auth["scope"], "vkid.personal_info photos videos")
+
     def test_vk_id_pending_state_is_server_side_one_time_and_expiring(self):
         auth = create_vk_id_authorization()
         store_vk_id_pending_auth(auth)
