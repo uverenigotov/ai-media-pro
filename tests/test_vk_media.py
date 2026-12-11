@@ -37,8 +37,8 @@ class VkMediaUploadTests(unittest.TestCase):
                 self.assertIn(b"\r\n", body)
                 self.assertNotIn(b"\\r\\n", body)
                 self.assertTrue(body.startswith(b"------AIMediaPro"))
-                self.assertIn(b"\r\n", body)
-                self.assertIn(b"\r\n", body)
+                self.assertIn(b'name="photo"; filename="cover.jpg"', body)
+                self.assertIn(b"image/jpeg", body)
                 return FakeResponse({"server": 11, "photo": "[{}]", "hash": "abc"})
             if "/method/photos.saveWallPhoto" in request.full_url:
                 params = parse_qs(request.data.decode("utf-8"))
