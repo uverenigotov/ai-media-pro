@@ -581,10 +581,15 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.session_state[vk_persistence_key] = persistence_status
             st.session_state[vk_oauth_key] = tokens
             st.session_state[vk_profile_key] = profile
+            scope_notice = (
+                "Запрошены photos/videos для загрузки вложений; публикация на стене по-прежнему выполняется токеном сообщества."
+                if _vk_media_scope_available(tokens)
+                else "Права на публикацию стены не запрашивались."
+            )
             st.success(
                 f"VK ID подключён: {profile['account_name']} · ID {profile['account_id']}. "
                 + ("Зашифрованные токены сохранены в Neon." if persistence_status == "saved" else "Профиль подтверждён; сессия пока доступна только в памяти.")
-                + " Права публикации не запрашивались."
+                + " " + scope_notice
             )
             if persistence_status == "error":
                 st.warning("VK ID подключён, но запись токенов в Neon не удалась. После перезапуска приложения потребуется повторный вход.")
@@ -696,7 +701,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error(str(exc))
     active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
     if _vk_media_scope_available(active_media_tokens):
-        st.success("Авторизация VK ID с запрошенными правами photos и videos подключена.")
+        st.success("VK ID подключён с запрошенными scope photos/videos. Фактическая доступность загрузки подтвердится при первой отправке медиа.")
     else:
         st.caption("Права на загрузку фото/видео ещё не подтверждены. Нажмите кнопку выше и разрешите запрошенные доступы.")
 
