@@ -77,7 +77,7 @@ def clean_generated_post(raw_text):
     lines = text.splitlines()
     cleaned_lines = []
     service_line = re.compile(
-        r"^\s*(?:[-*]\s*)?(?:\*{1,2})?(?:Headline(?:\s+idea)?|Hook|Problem|Value|Advice|Solution|CTA|Contacts|Hashtags|Body|Full\s+post\??|Headline\s+included\??|No\s+['""]?Hook|Placeholders\s+used\??|No\s+fake\s+prices|Mandatory\s+hashtags\??|No\s+intro|Self[- ]correction|Self[- ]check|Checklist|Draft|Outline|Plan|Черновик|План|Самопроверка|Чек[- ]лист)(?:\*{1,2})?\s*[:—-]?.*$",
+        r"^\s*(?:[-*]\s*)?(?:\*{1,2})?(?:Headline(?:\s+idea)?|Hook|Problem|Value|Advice|Solution|CTA|Contacts|Hashtags|Body|Full\s+post\??|Headline\s+included\??|No\s+Hook|Placeholders\s+used\??|No\s+fake\s+prices|Mandatory\s+hashtags\??|No\s+intro|Self[- ]correction|Self[- ]check|Checklist|Draft|Outline|Plan|Черновик|План|Самопроверка|Чек[- ]лист)(?:\*{1,2})?\s*[:—-]?.*$",
         re.IGNORECASE,
     )
     stop_review = re.compile(
