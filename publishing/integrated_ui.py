@@ -643,6 +643,24 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         except VkAdapterError as exc:
             st.error(str(exc))
 
+    st.caption(
+        "Для загрузки фото и видео VK требует отдельную пользовательскую авторизацию. "
+        "Она используется только для загрузки вложения в сообщество; сам пост отправляется токеном сообщества."
+    )
+    if st.button("🖼️ Подключить права на загрузку фото и видео", key="publishing_vk_media_auth_start"):
+        try:
+            media_auth = create_vk_id_authorization(scope="vkid.personal_info photos videos")
+            store_vk_id_pending_auth(media_auth)
+            st.session_state[vk_pending_key] = {
+                "authorization_url": media_auth["authorization_url"],
+                "purpose": "media_upload",
+            }
+        except VkAdapterError as exc:
+            st.error(str(exc))
+    active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+    if isinstance(active_media_tokens, dict) and active_media_tokens.get("access_token"):
+        st.caption("VK ID подключён. Наличие прав на загрузку будет проверено VK при первой отправке медиа.")
+
     pending_vk_auth = st.session_state.get(vk_pending_key)
     if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
         st.link_button(
@@ -1158,11 +1176,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 ):
                     if not is_vk_community_configured():
                         st.caption("Отправка недоступна: не настроен токен сообщества VK.")
-                    elif job.get("media_key"):
-                        st.caption(
-                            "Отправка пока только текстовая. Вложение сохранено; "
-                            "для фото потребуется отдельная авторизация VK с правами загрузки."
-                        )
+                    elif job.get("media_key") and not (st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
+                        st.caption("Для вложения сначала подключите VK ID с правами загрузки фото и видео в блоке «Личный профиль VK».")
                     else:
                         armed_key = f"vk_publish_armed_{job['job_id']}"
                         confirmed_key = f"vk_publish_confirm_{job['job_id']}"
@@ -1197,7 +1212,27 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 disabled=not st.session_state.get(confirmed_key, False),
                             ):
                                 try:
-                                    result = publish_vk_draft_job(db_path, job)
+                                    active_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+                                    media_token = None
+                                    if job.get("media_key"):
+                                        if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
+                                            raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
+                                        if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
+                                            active_tokens = refresh_vk_id_tokens(
+                                                refresh_token=str(active_tokens.get("refresh_token") or ""),
+                                                device_id=str(active_tokens.get("device_id") or ""),
+                                                client_id=str(active_tokens.get("client_id") or ""),
+                                                redirect_uri=str(active_tokens.get("redirect_uri") or ""),
+                                            )
+                                            profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
+                                            store_vk_id_tokens(active_tokens, profile)
+                                            st.session_state[vk_oauth_key] = active_tokens
+                                            if profile and is_vk_token_persistence_configured():
+                                                save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
+                                        media_token = str(active_tokens.get("access_token") or "")
+                                    result = publish_vk_draft_job(
+                                        db_path, job, media_dir=media_dir, user_token=media_token,
+                                    )
                                     st.success(
                                         f"VK подтвердил публикацию №{result['post_id']}."
                                     )
