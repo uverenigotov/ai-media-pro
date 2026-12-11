@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import sqlite3
 import pandas as pd
 import datetime
@@ -37,6 +38,17 @@ def append_required_hashtags(text):
     if missing:
         post_text = f"{post_text}\n\n{' '.join(missing)}" if post_text else " ".join(missing)
     return post_text
+
+def extract_final_post(response_text):
+    """Read the publication text from Gemini's constrained JSON response."""
+    raw_text = str(response_text or "").strip()
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", raw_text, flags=re.IGNORECASE)
+    payload = json.loads(raw_text)
+    post_text = payload.get("final_post") if isinstance(payload, dict) else None
+    if not isinstance(post_text, str) or not post_text.strip():
+        raise ValueError("Gemini не вернула поле final_post с готовым текстом.")
+    return append_required_hashtags(post_text)
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -704,23 +716,21 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         import google.generativeai as genai
                         genai.configure(api_key=api_key)
                         
-                        prompt = f"""Ты — профессиональный SMM-копирайтер. Создай один окончательный пост на русском языке для публикации на платформе {platform}.
+                        prompt = f"""Ты — профессиональный SMM-копирайтер. Напиши один качественный, естественный и готовый к публикации пост на русском языке для {platform}.
 
 Тема: {topic}
 Тональность: {tone}
 
-СТРОГО ВЫВЕДИ ТОЛЬКО ГОТОВЫЙ ТЕКСТ ПУБЛИКАЦИИ:
-— Начни сразу с заголовка или первой фразы поста.
-— Не выводи Role, Platform, Language, Topic, Tone, Requirements и любые другие служебные поля.
-— Не показывай план, структуру, Hook, Problem, Solution, Benefits, CTA как отдельные инструкции, варианты, рассуждения, пояснения или самопроверку.
-— Не добавляй фразы «Вот ваш пост», «Готовый вариант» и подобные вступления.
-— Если во входных данных есть заглушки [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], сохрани их дословно: пользователь заполнит их вручную. Не удаляй и не заменяй их.
-— Не выдумывай контакты, цены, скидки, статистику, сроки и гарантии.
-— Используй уместные абзацы, эмодзи и форматирование. В самом конце обязательно добавь все хэштеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
-— В ответе должен находиться один цельный текст, который можно сразу скопировать и опубликовать. Никакого текста до или после него.
+Учитывай требования при написании, но НЕ выводи их в ответе:
+- Никаких технических сведений, ролей, метаданных, планов, схем, заголовков разделов, вариантов, комментариев и самопроверки.
+- Верни результат строго в формате JSON с единственным ключом "final_post". Значение — только полный текст публикации, без пояснений.
+- Сохрани дословно плейсхолдеры [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], если они используются в тексте. Не выдумывай реальные контакты.
+- Не выдумывай цены, скидки, статистику, сроки и гарантии.
+- В конце текста обязательно добавь хештеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
+- Сам пост должен быть живым, полезным и готовым к немедленной публикации.
 """
                         if include_cta:
-                            prompt += "\n3. В конце добавь сильный призыв к действию и предложение обратиться в компанию."
+                            prompt += "\nВключи в сам текст естественный призыв к действию и контакты через плейсхолдеры, если это уместно."
 
                         available_models = []
                         try:
@@ -750,7 +760,10 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         for model_name in candidates:
                             try:
                                 model = genai.GenerativeModel(model_name)
-                                res = model.generate_content(prompt)
+                                res = model.generate_content(
+                                    prompt,
+                                    generation_config={"response_mime_type": "application/json"},
+                                )
                                 if res and res.text:
                                     response = res
                                     used_model = model_name
@@ -760,11 +773,14 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                 continue
 
                         if response and response.text:
-                            st.session_state["current_ai_text"] = append_required_hashtags(response.text)
-                            st.session_state["current_ai_model"] = used_model
-                            st.session_state["last_gen_topic"] = topic
-                            st.session_state["last_gen_platform"] = platform
-                            st.session_state["last_gen_tone"] = tone
+                            try:
+                                st.session_state["current_ai_text"] = extract_final_post(response.text)
+                                st.session_state["current_ai_model"] = used_model
+                                st.session_state["last_gen_topic"] = topic
+                                st.session_state["last_gen_platform"] = platform
+                                st.session_state["last_gen_tone"] = tone
+                            except (ValueError, json.JSONDecodeError) as parse_error:
+                                st.error(f"Не удалось получить чистый текст публикации. Попробуйте сгенерировать ещё раз. Подробность: {parse_error}")
                         else:
                             st.error(f"⚠️ Ошибка API: {last_error}")
 
