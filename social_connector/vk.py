@@ -1,8 +1,4 @@
-"""Read-only VK API connection check for AI MEDIA PRO Social Connector.
-
-This adapter does not publish posts. It verifies a configured VK access token
-using users.get, or groups.getById when a community ID is configured.
-"""
+"""VK API adapter for read-only checks and explicitly confirmed community posts."""
 from __future__ import annotations
 
 import base64
@@ -78,6 +74,8 @@ def _api_call(
             message = "VK отклонил токен: он недействителен или истёк."
         elif code in {7, 15}:
             message = "VK не разрешил проверку: у токена недостаточно прав или нет доступа к объекту."
+        elif code == 27:
+            message = "VK запретил этот метод для данного типа токена. Для операции может потребоваться пользовательская авторизация."
         elif code == 29:
             message = "VK ограничил частоту запросов. Повторите проверку позже."
         else:
@@ -236,6 +234,103 @@ def get_vk_community_token_permissions(
     return {
         "mask": raw.get("mask"),
         "permissions": permissions,
+        "api_version": version,
+    }
+
+
+def publish_vk_community_post(
+    *,
+    message: str,
+    token: str | None = None,
+    group_id: str | None = None,
+    group_domain: str | None = None,
+    api_version: str | None = None,
+    guid: str | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Publish one text-only post to the configured community wall.
+
+    This deliberately uses the dedicated community token. Photo uploads are
+    not attempted because VK's wall-photo upload endpoints reject group auth.
+    """
+    text = str(message or "").strip()
+    if not text:
+        raise VkAdapterError("Нельзя отправить пустую публикацию.")
+    if len(text) > 4096:
+        raise VkAdapterError("Текст публикации превышает ограничение VK в 4096 символов.")
+
+    access_token = _community_token(token)
+    version = (
+        api_version
+        or _secret_value("SOCIAL_CONNECTOR_VK_API_VERSION")
+        or DEFAULT_API_VERSION
+    ).strip()
+    permissions = get_vk_community_token_permissions(
+        token=access_token, api_version=version, opener=opener
+    )
+    if not any(
+        item.get("name") == "wall" and item.get("enabled")
+        for item in permissions.get("permissions", [])
+    ):
+        raise VkAdapterError(
+            "У токена сообщества нет разрешения «Стена / публикации». "
+            "Включите его в настройках API сообщества и проверьте права повторно."
+        )
+
+    selected_group = (
+        group_id
+        or _secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_ID")
+    ).strip()
+    selected_domain = (
+        group_domain
+        or _secret_value("SOCIAL_CONNECTOR_VK_GROUP_DOMAIN")
+        or "ai_vk_media"
+    ).strip()
+    lookup_params = (
+        {"group_id": selected_group}
+        if selected_group
+        else {"group_ids": selected_domain}
+    )
+    raw_group = _api_call(
+        "groups.getById",
+        lookup_params,
+        token=access_token,
+        api_version=version,
+        opener=opener,
+    )
+    group = _community_from_response(raw_group)
+    if not group or not group.get("id"):
+        raise VkAdapterError(
+            "Не удалось определить сообщество VK. Проверьте SOCIAL_CONNECTOR_VK_COMMUNITY_ID "
+            "или SOCIAL_CONNECTOR_VK_GROUP_DOMAIN."
+        )
+    resolved_group_id = int(group["id"])
+
+    raw_post = _api_call(
+        "wall.post",
+        {
+            "owner_id": -resolved_group_id,
+            "from_group": 1,
+            "message": text,
+            "guid": str(guid or secrets.token_urlsafe(24)),
+        },
+        token=access_token,
+        api_version=version,
+        opener=opener,
+    )
+    if isinstance(raw_post, dict):
+        post_id = raw_post.get("post_id") or raw_post.get("id")
+    else:
+        post_id = raw_post
+    if not post_id:
+        raise VkAdapterError("VK не вернул идентификатор опубликованной записи.")
+    post_id = int(post_id)
+    return {
+        "group_id": str(resolved_group_id),
+        "group_name": str(group.get("name") or ""),
+        "post_id": post_id,
+        "owner_id": -resolved_group_id,
+        "url": f"https://vk.com/wall-{resolved_group_id}_{post_id}",
         "api_version": version,
     }
 
