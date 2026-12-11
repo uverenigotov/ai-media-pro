@@ -118,6 +118,7 @@ def send_post_to_publishing(post):
         media_dir=media_dir,
     )
     result["media_attached"] = bool(media_bytes) and bool(result.get("media_attached", True))
+    result["media_reference_present"] = bool(media_reference)
     return result
 
 def get_publishing_calendar_jobs():
@@ -448,7 +449,13 @@ if menu == "📅 Календарь и Сетка":
                             try:
                                 result = send_post_to_publishing(row.to_dict())
                                 if result["created"]:
-                                    st.success("Черновик передан в единый публикатор. Отправка не выполнялась.")
+                                    st.success(
+                                        "Черновик и медиа переданы в единый публикатор. Отправка не выполнялась."
+                                        if result.get("media_attached")
+                                        else "Черновик передан в единый публикатор. Отправка не выполнялась."
+                                    )
+                                    if result.get("media_reference_present") and not result.get("media_attached"):
+                                        st.warning("Медиа не перенесено: ссылка или путь не распознаны как локальный файл медиатеки. Прикрепите файл в публикаторе вручную.")
                                 else:
                                     st.info("Для этого поста и площадки задание уже есть в публикаторе.")
                             except Exception as exc:
@@ -515,7 +522,13 @@ if menu == "📅 Календарь и Сетка":
                                     try:
                                         result = send_post_to_publishing(post.to_dict())
                                         if result["created"]:
-                                            st.success("Черновик передан в публикатор. Отправка не выполнялась.")
+                                            st.success(
+                                                "Черновик и медиа переданы в публикатор. Отправка не выполнялась."
+                                                if result.get("media_attached")
+                                                else "Черновик передан в публикатор. Отправка не выполнялась."
+                                            )
+                                            if result.get("media_reference_present") and not result.get("media_attached"):
+                                                st.warning("Медиа не перенесено: ссылка или путь не распознаны как локальный файл медиатеки. Прикрепите файл в публикаторе вручную.")
                                         else:
                                             st.info("Задание для этого поста уже есть в публикаторе.")
                                     except Exception as exc:
