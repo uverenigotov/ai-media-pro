@@ -127,6 +127,15 @@ def _asset_upload_name(asset: dict[str, Any]) -> str:
     return f"{original.stem or 'media'}{extension}"
 
 
+def _vk_media_scope_available(tokens: Any) -> bool:
+    """Only treat a session as media-authorized when explicit VK ID scopes were requested."""
+    if not isinstance(tokens, dict):
+        return False
+    scope = str(tokens.get("requested_scope") or tokens.get("scope") or "")
+    scopes = set(scope.replace(",", " ").split())
+    return {"photos", "videos"}.issubset(scopes)
+
+
 def _clean_text(value: Any) -> str:
     """Convert nullable dataframe values to clean display text."""
     if value is None:
@@ -551,6 +560,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 client_id=str(pending.get("client_id") or ""),
                 redirect_uri=str(pending.get("redirect_uri") or ""),
             )
+            tokens["requested_scope"] = str(pending.get("scope") or "")
             profile = vk_id_user_info(
                 str(tokens.get("access_token") or ""),
                 client_id=str(tokens.get("client_id") or ""),
@@ -682,8 +692,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         except VkAdapterError as exc:
             st.error(str(exc))
     active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
-    if isinstance(active_media_tokens, dict) and active_media_tokens.get("access_token"):
-        st.caption("VK ID подключён. Наличие прав на загрузку будет проверено VK при первой отправке медиа.")
+    if _vk_media_scope_available(active_media_tokens):
+        st.success("Авторизация VK ID с запрошенными правами photos и videos подключена.")
+    else:
+        st.caption("Права на загрузку фото/видео ещё не подтверждены. Нажмите кнопку выше и разрешите запрошенные доступы.")
 
     pending_vk_auth = st.session_state.get(vk_pending_key)
     if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
@@ -1200,7 +1212,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 ):
                     if not is_vk_community_configured():
                         st.caption("Отправка недоступна: не настроен токен сообщества VK.")
-                    elif job.get("media_key") and not (st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
+                    elif job.get("media_key") and not _vk_media_scope_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
                         st.caption("Для вложения сначала подключите VK ID с правами загрузки фото и видео в блоке «Личный профиль VK».")
                     else:
                         armed_key = f"vk_publish_armed_{job['job_id']}"
@@ -1242,12 +1254,14 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                         if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
                                             raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
                                         if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
+                                            previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
                                             active_tokens = refresh_vk_id_tokens(
                                                 refresh_token=str(active_tokens.get("refresh_token") or ""),
                                                 device_id=str(active_tokens.get("device_id") or ""),
                                                 client_id=str(active_tokens.get("client_id") or ""),
                                                 redirect_uri=str(active_tokens.get("redirect_uri") or ""),
                                             )
+                                            active_tokens["requested_scope"] = previous_scope
                                             profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
                                             store_vk_id_tokens(active_tokens, profile)
                                             st.session_state[vk_oauth_key] = active_tokens
