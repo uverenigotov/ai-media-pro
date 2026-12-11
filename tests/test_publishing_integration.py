@@ -290,14 +290,67 @@ class PublishingIntegrationTests(unittest.TestCase):
                 publish_vk_draft_job(self.db, job)
             send_again.assert_not_called()
 
-    def test_manual_vk_publish_refuses_media_instead_of_silently_dropping_it(self):
+    def test_manual_vk_publish_requires_user_media_authorization_for_attachments(self):
         with patch("publishing.integrated_ui.publish_vk_community_post") as send:
-            with self.assertRaisesRegex(ValueError, "Отправка фотографий"):
+            with self.assertRaisesRegex(ValueError, "отдельную авторизацию VK"):
                 publish_vk_draft_job(
                     self.db,
                     {"job_id": "job-with-media", "platform": "vk", "media_key": "media-1"},
                 )
             send.assert_not_called()
+
+    def test_manual_vk_publish_uploads_photo_then_posts_as_community(self):
+        saved = save_upload(BytesIO(PNG_BYTES), "cover.png", self.media_dir)
+        media_key = register_media(self.db, saved)
+        create_jobs(
+            self.db, platforms=["vk"], title="Фото VK", caption="Подпись",
+            media_key=media_key, status="draft",
+        )
+        job = list_jobs(self.db)[0]
+        with (
+            patch("publishing.integrated_ui.get_vk_community_id", return_value="456"),
+            patch(
+                "publishing.integrated_ui.upload_vk_wall_photo",
+                return_value={"attachment": "photo-456_789", "owner_id": "-456", "media_id": "789"},
+            ) as upload,
+            patch(
+                "publishing.integrated_ui.publish_vk_community_post",
+                return_value={"group_id": "456", "post_id": 990, "url": "https://vk.com/wall-456_990"},
+            ) as send,
+        ):
+            result = publish_vk_draft_job(
+                self.db, job, media_dir=self.media_dir, user_token="vk-user-media-token",
+            )
+        upload.assert_called_once()
+        self.assertEqual(upload.call_args.kwargs["group_id"], "456")
+        self.assertEqual(upload.call_args.kwargs["user_token"], "vk-user-media-token")
+        send.assert_called_once_with(
+            message="Фото VK\\n\\nПодпись",
+            guid=job["job_id"],
+            attachments=["photo-456_789"],
+        )
+        self.assertEqual(result["post_id"], 990)
+        self.assertEqual(get_delivery(self.db, job["job_id"])["status"], "published")
+
+    def test_planner_handoff_can_copy_verified_media_into_publishing_store(self):
+        from publishing.integrated_ui import create_draft_from_source_post
+
+        result = create_draft_from_source_post(
+            self.db,
+            {
+                "id": 77, "channel": "VK", "title": "Пост с фото",
+                "content": "Описание", "hashtags": "#тест",
+            },
+            media_bytes=PNG_BYTES,
+            media_name="planner-cover.png",
+            media_type="image/png",
+            media_dir=self.media_dir,
+        )
+        job = list_jobs(self.db)[0]
+        self.assertTrue(result["media_attached"])
+        self.assertTrue(job["media_key"])
+        media_record = next(item for item in __import__("publishing.store", fromlist=["list_media"]).list_media(self.db) if item["media_key"] == job["media_key"])
+        self.assertEqual(media_record["original_name"], "planner-cover.png")
 
     def test_manual_delivery_claim_is_limited_to_vk_drafts(self):
         create_jobs(self.db, platforms=["telegram"], title="Не VK", status="draft")
