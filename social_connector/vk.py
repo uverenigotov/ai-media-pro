@@ -249,10 +249,10 @@ def publish_vk_community_post(
     attachments: list[str] | str | None = None,
     opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Publish one post (text and optional uploaded attachments) to the configured community wall.
+    """Publish a community wall post with optional media uploaded separately.
 
-    This deliberately uses the dedicated community token. Photo uploads are
-    not attempted because VK's wall-photo upload endpoints reject group auth.
+    The dedicated community token performs wall.post. Attachments must already
+    have been uploaded with a separately authorized user token.
     """
     text = str(message or "").strip()
     if not text:
