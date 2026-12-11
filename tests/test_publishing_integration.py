@@ -204,6 +204,30 @@ class PublishingIntegrationTests(unittest.TestCase):
             "cover.jpg",
         )
 
+    def test_planner_handoff_creates_one_safe_draft_without_delivery(self):
+        from publishing.integrated_ui import create_draft_from_source_post
+
+        post = {
+            "id": 42,
+            "channel": "VK",
+            "title": "Проверка передачи из календаря",
+            "content": "Текст публикации",
+            "hashtags": "#тест #ai_media_pro",
+        }
+        first = create_draft_from_source_post(self.db, post)
+        second = create_draft_from_source_post(self.db, post)
+
+        self.assertTrue(first["created"])
+        self.assertFalse(second["created"])
+        self.assertEqual(first["job_id"], second["job_id"])
+        jobs = list_jobs(self.db)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["platform"], "vk")
+        self.assertEqual(jobs[0]["status"], "draft")
+        self.assertEqual(jobs[0]["source_post_id"], "42")
+        self.assertEqual(jobs[0]["caption"], "Текст публикации\\n\\n#тест #ai_media_pro")
+        self.assertIsNone(get_delivery(self.db, first["job_id"]))
+
     def test_nan_values_are_not_rendered_as_literal_nan(self):
         self.assertEqual(_clean_text(float("nan")), "")
         self.assertEqual(_clean_text(None), "")
