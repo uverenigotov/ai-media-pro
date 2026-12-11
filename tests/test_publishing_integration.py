@@ -225,7 +225,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertEqual(jobs[0]["platform"], "vk")
         self.assertEqual(jobs[0]["status"], "draft")
         self.assertEqual(jobs[0]["source_post_id"], "42")
-        self.assertEqual(jobs[0]["caption"], "Текст публикации\\n\\n#тест #ai_media_pro")
+        self.assertEqual(jobs[0]["caption"], "Текст публикации\n\n#тест #ai_media_pro")
         self.assertIsNone(get_delivery(self.db, first["job_id"]))
 
     def test_nan_values_are_not_rendered_as_literal_nan(self):
