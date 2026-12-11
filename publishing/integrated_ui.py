@@ -1142,7 +1142,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 "Проверьте полный текст ниже. Нажатие следующей кнопки отправит "
                                 "пост в сообщество AI VK MEDIA от имени сообщества."
                             )
-                            full_vk_message = "\\n\\n".join(
+                            full_vk_message = "\n\n".join(
                                 part for part in (
                                     _clean_text(job.get("title")),
                                     _clean_text(job.get("caption")),
