@@ -288,7 +288,8 @@ def create_draft_from_source_post(
         except Exception:
             discard_media(saved_media)
             raise
-        if media_type and str(saved_media.get("mime_type") or "") != media_type:
+        expected_type = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}.get(str(media_type or "").lower(), str(media_type or "").lower())
+        if expected_type and expected_type != str(saved_media.get("mime_type") or ""):
             raise ValueError("Тип переданного файла не совпал с проверенной сигнатурой.")
     job_ids = create_jobs(
         db_path,
