@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import pandas as pd
 import datetime
@@ -19,6 +20,23 @@ from yandex_disk_upload import upload_file_to_yandex_disk
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(APP_DIR, "smm_planner.db")
 STATUS_OPTIONS = ["💡 Идея", "✍️ В работе", "✅ Готов к публикации", "🚀 Опубликован"]
+DEFAULT_POST_HASHTAGS = (
+    "#армавиртелеремонт #ремонтlcdtv #ремонтledtv "
+    "#вейбкодинг #parfiloff #уверениготов"
+)
+
+
+def append_required_hashtags(text):
+    """Ensure the standard ArmavirteleRemont hashtags appear once at the end."""
+    post_text = str(text or "").strip()
+    existing = {tag.casefold() for tag in re.findall(r"#[\w]+", post_text)}
+    missing = [
+        tag for tag in DEFAULT_POST_HASHTAGS.split()
+        if tag.casefold() not in existing
+    ]
+    if missing:
+        post_text = f"{post_text}\n\n{' '.join(missing)}" if post_text else " ".join(missing)
+    return post_text
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -584,9 +602,9 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
 — Не выводи роль, платформу, язык, тему, требования, техническое задание или описание своей задачи.
 — Не показывай план, структуру, этапы Hook / Problem / Solution / Benefits / CTA, варианты заголовков, пояснения, анализ или самопроверку.
 — Не пиши вступления вроде «Вот готовый пост» и заключения от себя.
-— Не используй квадратные заглушки вроде [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА]. Если контактные данные не указаны во входных данных, просто не добавляй их.
+— Сохраняй в тексте заглушки [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА] дословно, если они присутствуют во входных данных: пользователь заполнит их вручную. Не заменяй и не удаляй эти заглушки.
 — Не выдумывай цены, скидки, статистику, сроки, гарантии, контакты и другие факты.
-— Допускаются только сам текст поста, уместные эмодзи, абзацы, выделение и 3–5 подходящих хэштегов.
+— В самом конце поста обязательно добавь все эти хэштеги, без изменений и пропусков: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
 — Перед отправкой проверь, что ответ содержит только публикацию и ничего больше. Не показывай эту проверку пользователю."""
 
         st.markdown("##### 🚀 Сформированный промпт для нейросети:")
@@ -696,9 +714,9 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
 — Не выводи Role, Platform, Language, Topic, Tone, Requirements и любые другие служебные поля.
 — Не показывай план, структуру, Hook, Problem, Solution, Benefits, CTA как отдельные инструкции, варианты, рассуждения, пояснения или самопроверку.
 — Не добавляй фразы «Вот ваш пост», «Готовый вариант» и подобные вступления.
-— Не используй заглушки [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА]. Если данные не предоставлены, опусти их.
+— Если во входных данных есть заглушки [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], сохрани их дословно: пользователь заполнит их вручную. Не удаляй и не заменяй их.
 — Не выдумывай контакты, цены, скидки, статистику, сроки и гарантии.
-— Используй уместные абзацы, эмодзи и форматирование. Хэштеги добавляй только по теме.
+— Используй уместные абзацы, эмодзи и форматирование. В самом конце обязательно добавь все хэштеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
 — В ответе должен находиться один цельный текст, который можно сразу скопировать и опубликовать. Никакого текста до или после него.
 """
                         if include_cta:
@@ -742,7 +760,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                                 continue
 
                         if response and response.text:
-                            st.session_state["current_ai_text"] = response.text
+                            st.session_state["current_ai_text"] = append_required_hashtags(response.text)
                             st.session_state["current_ai_model"] = used_model
                             st.session_state["last_gen_topic"] = topic
                             st.session_state["last_gen_platform"] = platform
@@ -771,8 +789,8 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     rubric=saved_tone,
                     pub_date=today_str,
                     status="✅ Готов к публикации",
-                    content=final_text,
-                    hashtags="#smm #контент #продвижение",
+                    content=append_required_hashtags(final_text),
+                    hashtags=DEFAULT_POST_HASHTAGS,
                     author="Gemini AI"
                 )
                 st.balloons()
