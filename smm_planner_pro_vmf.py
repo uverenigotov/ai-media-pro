@@ -74,6 +74,14 @@ def clean_generated_post(raw_text):
     text = text.replace(fence, "").strip()
     text = text.replace("[[POST_START]]", "").replace("[[POST_END]]", "").strip()
 
+    # If Gemini labels the final publication, discard any preamble before it.
+    final_post_heading = re.search(
+        r"(?im)^\\s*(?:\\*{0,2}\\s*)?(?:Full\\s+post|Final\\s+post|Готовый\\s+пост|Финальный\\s+пост)\\s*:?\\s*(?:\\*{0,2})\\s*$",
+        text,
+    )
+    if final_post_heading:
+        text = text[final_post_heading.end():].strip()
+
     lines = text.splitlines()
     cleaned_lines = []
     service_line = re.compile(
