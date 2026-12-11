@@ -76,7 +76,7 @@ def clean_generated_post(raw_text):
 
     # If Gemini labels the final publication, discard any preamble before it.
     final_post_heading = re.search(
-        r"(?im)^\\s*(?:\\*{0,2}\\s*)?(?:Full\\s+post|Final\\s+post|Готовый\\s+пост|Финальный\\s+пост)\\s*:?\\s*(?:\\*{0,2})\\s*$",
+        r"(?im)^\s*(?:\*{0,2}\s*)?(?:Full\s+post|Final\s+post|Готовый\s+пост|Финальный\s+пост)\s*:?\s*(?:\*{0,2})\s*$",
         text,
     )
     if final_post_heading:
