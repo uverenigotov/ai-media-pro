@@ -152,6 +152,58 @@ def _post_label(post: dict[str, Any]) -> str:
     return f"#{post_id} · {title} · {pub_date}"
 
 
+def create_draft_from_source_post(db_path: str | Path, post: dict[str, Any]) -> dict[str, Any]:
+    """Create one draft in the unified Publishing queue from a planner post.
+
+    This is a safe handoff only: it never invokes a platform adapter or worker.
+    Repeated clicks for the same source post and platform reuse the existing job.
+    """
+    platform_map = {
+        "VK": "vk",
+        "Telegram": "telegram",
+        "Instagram": "instagram",
+        "Facebook": "facebook",
+        "YouTube": "youtube",
+        "TikTok": "tiktok",
+        "MAX": "max",
+        "Google Business Profile": "google_business_profile",
+        "Яндекс Карты": "yandex_maps",
+    }
+    channel = _clean_text(post.get("channel"))
+    platform = platform_map.get(channel)
+    if not platform:
+        raise ValueError(f"Для площадки «{channel or 'не указана'}» нет соответствия в Publishing.")
+
+    initialize(db_path)
+    initialize_queue(db_path)
+    source_id = _clean_text(post.get("id"))
+    existing = [
+        job for job in list_jobs(db_path)
+        if source_id
+        and _clean_text(job.get("source_post_id")) == source_id
+        and job.get("platform") == platform
+        and job.get("status") != "cancelled"
+    ]
+    if existing:
+        return {"created": False, "job_id": str(existing[0]["job_id"])}
+
+    caption = "\n\n".join(
+        part for part in (
+            _clean_text(post.get("content")),
+            _clean_text(post.get("hashtags")),
+        ) if part
+    )
+    job_ids = create_jobs(
+        db_path,
+        platforms=[platform],
+        title=_clean_text(post.get("title")),
+        caption=caption,
+        source_post_id=source_id or None,
+        status="draft",
+    )
+    return {"created": True, "job_id": job_ids[0]}
+
+
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
     root = Path(app_dir).resolve()
     db_path = Path(os.getenv("PUBLISHING_DB_PATH", root / "data" / "publishing.sqlite3"))
