@@ -32,17 +32,18 @@ PUBLISHING_DEFAULT_HASHTAGS = (
 
 def ensure_publishing_hashtags(caption: str) -> str:
     """Append the standard AI MEDIA PRO tags once, preserving existing caption text."""
+    import re
+
     text = str(caption or "").strip()
     existing = {
         tag.casefold()
-        for tag in __import__("re").findall(r"(?<![\\w])#[\\w]+", text, flags=__import__("re").UNICODE)
+        for tag in re.findall(r"(?<!\w)#[\w]+", text, flags=re.UNICODE)
     }
     missing = [tag for tag in PUBLISHING_DEFAULT_HASHTAGS if tag.casefold() not in existing]
     if not missing:
         return text
     tags_line = " ".join(missing)
-    return "\\n\\n".join(part for part in (text, tags_line) if part)
-
+    return "\n\n".join(part for part in (text, tags_line) if part)
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
