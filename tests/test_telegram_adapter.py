@@ -70,7 +70,11 @@ class TelegramAdapterTests(unittest.TestCase):
         )
         self.assertTrue(captured["url"].endswith("/sendMessage"))
         self.assertEqual(captured["body"]["chat_id"], "-100123")
-        self.assertEqual(captured["body"]["text"], "Заголовок" + chr(10) * 2 + "Текст публикации")
+        self.assertEqual(
+            captured["body"]["text"],
+            "Заголовок" + chr(10) * 2 + "Текст публикации" + chr(10) * 2
+            + "#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
+        )
         self.assertEqual(result["message_id"], 321)
         self.assertEqual(result["chat_id"], -100123)
 
