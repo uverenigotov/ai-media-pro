@@ -43,6 +43,7 @@ from social_connector.vk import (
     is_vk_community_configured,
     get_vk_community_token_permissions,
     poll_vk_community_longpoll_once,
+    publish_vk_community_post,
     refresh_vk_id_tokens,
     start_vk_community_longpoll_session,
     store_vk_id_pending_auth,
