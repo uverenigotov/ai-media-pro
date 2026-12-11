@@ -22,7 +22,7 @@ except ImportError:
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
 from publishing.integrated_ui import (
     _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
-    build_publication_preview, render_publication_preview, publish_vk_draft_job,
+    _vk_media_scope_available, build_publication_preview, render_publication_preview, publish_vk_draft_job,
 )
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import (claim_due_jobs, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue, mark_failed)
@@ -253,6 +253,15 @@ class PublishingIntegrationTests(unittest.TestCase):
             render_publication_preview(video_preview, b"video-bytes")
             video.assert_called_once_with(b"video-bytes", format="video/mp4")
             image.assert_not_called()
+
+    def test_vk_media_authorization_requires_both_explicit_scopes(self):
+        self.assertTrue(_vk_media_scope_available({
+            "access_token": "hidden", "requested_scope": "vkid.personal_info photos videos",
+        }))
+        self.assertFalse(_vk_media_scope_available({
+            "access_token": "hidden", "requested_scope": "vkid.personal_info",
+        }))
+        self.assertFalse(_vk_media_scope_available(None))
 
     def test_manual_vk_publish_records_remote_post_and_blocks_duplicate(self):
         create_jobs(
