@@ -64,6 +64,7 @@ from publishing.store import (
     register_media,
     test_database_connection,
     get_migration_status,
+    ensure_publishing_hashtags,
     DatabaseConnectionError,
 )
 
@@ -318,7 +319,7 @@ def publish_vk_draft_job(
     message = "\n\n".join(
         part for part in (
             _clean_text(job.get("title")),
-            _clean_text(job.get("caption")),
+            ensure_publishing_hashtags(_clean_text(job.get("caption"))),
         ) if part
     )
     if not message:
