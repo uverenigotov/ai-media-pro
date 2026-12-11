@@ -88,59 +88,14 @@ def get_all_posts():
     return df
 
 def send_post_to_publishing(post):
-    """Create one draft in the unified Publishing queue; never send to a platform."""
-    from publishing.queue import initialize_queue
-    from publishing.store import create_jobs, initialize, list_jobs
-
-    platform_map = {
-        "VK": "vk",
-        "Telegram": "telegram",
-        "Instagram": "instagram",
-        "Facebook": "facebook",
-        "YouTube": "youtube",
-        "TikTok": "tiktok",
-        "MAX": "max",
-        "Google Business Profile": "google_business_profile",
-        "Яндекс Карты": "yandex_maps",
-    }
-    channel = str(post.get("channel") or "").strip()
-    platform = platform_map.get(channel)
-    if not platform:
-        raise ValueError(f"Для площадки «{channel or 'не указана'}» пока нет адаптера Publishing.")
+    """Hand a planner post to the existing Publishing module as a safe draft."""
+    from publishing.integrated_ui import create_draft_from_source_post
 
     db_path = os.getenv(
         "PUBLISHING_DB_PATH",
         os.path.join(APP_DIR, "data", "publishing.sqlite3"),
     )
-    initialize(db_path)
-    initialize_queue(db_path)
-
-    source_id = str(post.get("id") or "")
-    existing = [
-        job for job in list_jobs(db_path)
-        if source_id
-        and str(job.get("source_post_id") or "") == source_id
-        and job.get("platform") == platform
-        and job.get("status") != "cancelled"
-    ]
-    if existing:
-        return {"created": False, "job_id": str(existing[0]["job_id"])}
-
-    body = "\n\n".join(
-        part for part in (
-            str(post.get("content") or "").strip(),
-            str(post.get("hashtags") or "").strip(),
-        ) if part
-    )
-    job_ids = create_jobs(
-        db_path,
-        platforms=[platform],
-        title=str(post.get("title") or "").strip(),
-        caption=body,
-        source_post_id=source_id or None,
-        status="draft",
-    )
-    return {"created": True, "job_id": job_ids[0]}
+    return create_draft_from_source_post(db_path, post)
 
 def get_publishing_calendar_jobs():
     """Read planned Publishing jobs from the configured SQLite/Neon store."""
