@@ -358,11 +358,13 @@ def publish_vk_draft_job(
             else:
                 raise ValueError("VK принимает в этой публикации только фото или видео.")
             attachments.append(str(uploaded["attachment"]))
-        result = publish_vk_community_post(
-            message=message,
-            guid=str(job["job_id"]),
-            attachments=attachments or None,
-        )
+        post_args = {
+            "message": message,
+            "guid": str(job["job_id"]),
+        }
+        if attachments:
+            post_args["attachments"] = attachments
+        result = publish_vk_community_post(**post_args)
         remote_url = str(result["url"])
         mark_published(
             db_path,
