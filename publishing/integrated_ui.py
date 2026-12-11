@@ -1139,9 +1139,17 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.rerun()
                         else:
                             st.warning(
-                                "Проверьте текст выше. Нажатие следующей кнопки отправит "
+                                "Проверьте полный текст ниже. Нажатие следующей кнопки отправит "
                                 "пост в сообщество AI VK MEDIA от имени сообщества."
                             )
+                            full_vk_message = "\\n\\n".join(
+                                part for part in (
+                                    _clean_text(job.get("title")),
+                                    _clean_text(job.get("caption")),
+                                ) if part
+                            )
+                            with st.expander("Полный текст публикации VK", expanded=True):
+                                st.text(full_vk_message)
                             st.checkbox(
                                 "Подтверждаю публикацию этого текста в VK",
                                 key=confirmed_key,
