@@ -88,14 +88,37 @@ def get_all_posts():
     return df
 
 def send_post_to_publishing(post):
-    """Hand a planner post to the existing Publishing module as a safe draft."""
+    """Hand a planner post and any verified local media asset to Publishing as a safe draft."""
     from publishing.integrated_ui import create_draft_from_source_post
 
     db_path = os.getenv(
         "PUBLISHING_DB_PATH",
         os.path.join(APP_DIR, "data", "publishing.sqlite3"),
     )
-    return create_draft_from_source_post(db_path, post)
+    media_dir = os.getenv(
+        "PUBLISHING_MEDIA_DIR",
+        os.path.join(APP_DIR, "data", "publishing_media"),
+    )
+    media_bytes = None
+    media_name = ""
+    media_type = ""
+    media_reference = str(post.get("media_url") or "").strip()
+    if media_reference:
+        local_asset = asset_by_relative_path(DB_FILE, media_reference)
+        if local_asset:
+            media_bytes = read_media_asset(APP_DIR, local_asset)
+            media_name = str(local_asset.get("original_name") or "planner-media")
+            media_type = str(local_asset.get("mime_type") or "")
+    result = create_draft_from_source_post(
+        db_path,
+        post,
+        media_bytes=media_bytes,
+        media_name=media_name,
+        media_type=media_type,
+        media_dir=media_dir,
+    )
+    result["media_attached"] = bool(media_bytes) and bool(result.get("media_attached", True))
+    return result
 
 def get_publishing_calendar_jobs():
     """Read planned Publishing jobs from the configured SQLite/Neon store."""
