@@ -40,15 +40,34 @@ def append_required_hashtags(text):
     return post_text
 
 def extract_final_post(response_text):
-    """Read the publication text from Gemini's constrained JSON response."""
+    """Extract only the publication enclosed by the explicit output markers."""
     raw_text = str(response_text or "").strip()
-    if raw_text.startswith("```"):
-        raw_text = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", raw_text, flags=re.IGNORECASE)
-    payload = json.loads(raw_text)
-    post_text = payload.get("final_post") if isinstance(payload, dict) else None
-    if not isinstance(post_text, str) or not post_text.strip():
-        raise ValueError("Gemini не вернула поле final_post с готовым текстом.")
-    return append_required_hashtags(post_text)
+    if not raw_text:
+        raise ValueError("Gemini вернула пустой ответ. Попробуйте ещё раз.")
+
+    start_marker = "[[POST_START]]"
+    end_marker = "[[POST_END]]"
+    start = raw_text.find(start_marker)
+    end = raw_text.find(end_marker, start + len(start_marker)) if start >= 0 else -1
+    if start >= 0 and end > start:
+        post_text = raw_text[start + len(start_marker):end].strip()
+        if post_text:
+            return append_required_hashtags(post_text)
+
+    # Compatibility fallback: accept a JSON response if a model returns one.
+    try:
+        payload = json.loads(raw_text)
+        if isinstance(payload, dict):
+            post_text = payload.get("final_post")
+            if isinstance(post_text, str) and post_text.strip():
+                return append_required_hashtags(post_text)
+    except (json.JSONDecodeError, TypeError):
+        pass
+
+    raise ValueError(
+        "Gemini не вернула текст между маркерами публикации. "
+        "Повторите генерацию; технические инструкции не будут показаны как пост."
+    )
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -723,7 +742,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
 
 Учитывай требования при написании, но НЕ выводи их в ответе:
 - Никаких технических сведений, ролей, метаданных, планов, схем, заголовков разделов, вариантов, комментариев и самопроверки.
-- Верни результат строго в формате JSON с единственным ключом "final_post". Значение — только полный текст публикации, без пояснений.
+- Ответь только текстом между двумя маркерами [[POST_START]] и [[POST_END]]. Маркеры должны быть отдельными строками. Между ними размести только один полный готовый пост. Никакого текста вне маркеров.
 - Сохрани дословно плейсхолдеры [НОМЕР ТЕЛЕФОНА], [АДРЕС], [ССЫЛКА], если они используются в тексте. Не выдумывай реальные контакты.
 - Не выдумывай цены, скидки, статистику, сроки и гарантии.
 - В конце текста обязательно добавь хештеги: #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов.
@@ -760,10 +779,7 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                         for model_name in candidates:
                             try:
                                 model = genai.GenerativeModel(model_name)
-                                res = model.generate_content(
-                                    prompt,
-                                    generation_config={"response_mime_type": "application/json"},
-                                )
+                                res = model.generate_content(prompt)
                                 if res and res.text:
                                     response = res
                                     used_model = model_name
