@@ -40,6 +40,7 @@ from social_connector.vk import (
     get_vk_id_cached_profile,
     get_vk_id_tokens,
     is_vk_community_configured,
+    get_vk_community_token_permissions,
     poll_vk_community_longpoll_once,
     refresh_vk_id_tokens,
     start_vk_community_longpoll_session,
@@ -513,6 +514,40 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             "добавьте redirect URI: https://ai-media-pro-integrated-publishing.streamlit.app/ "
             "(точно, со слешем в конце). Токен вручную искать и вставлять не потребуется. "
             "Токен сообщества AI VK MEDIA настраивается отдельно."
+        )
+
+    st.markdown("#### Права токена сообщества AI VK MEDIA")
+    st.caption(
+        "Запрашиваем у VK фактические разрешения именно того токена сообщества, "
+        "который сохранён в Secrets. Проверка только чтение: публикации и сообщения не отправляются."
+    )
+    if is_vk_community_configured():
+        if st.button("🔐 Проверить права токена сообщества", key="publishing_vk_community_permissions"):
+            try:
+                permission_result = get_vk_community_token_permissions()
+                permission_rows = [
+                    {
+                        "Разрешение": item["label"],
+                        "Статус": "Включено" if item["enabled"] else "Выключено",
+                    }
+                    for item in permission_result["permissions"]
+                ]
+                if permission_rows:
+                    st.table(permission_rows)
+                    enabled_names = {
+                        item["name"] for item in permission_result["permissions"] if item["enabled"]
+                    }
+                    if "wall" in enabled_names:
+                        st.success("VK подтвердил: у токена есть разрешение на стену сообщества.")
+                    else:
+                        st.warning("VK подтвердил: разрешение на стену не включено у этого токена.")
+                else:
+                    st.warning("VK ответил, но список разрешений оказался пустым.")
+            except VkAdapterError as exc:
+                st.error(str(exc))
+    else:
+        st.caption(
+            "Проверка станет доступна после настройки SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN в Secrets."
         )
 
     st.markdown("#### Входящие сообщения сообщества AI VK MEDIA")
