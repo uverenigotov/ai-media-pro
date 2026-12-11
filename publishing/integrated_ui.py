@@ -272,7 +272,7 @@ def publish_vk_draft_job(db_path: str | Path, job: dict[str, Any]) -> dict[str, 
             "У этого задания есть вложение. Отправка фотографий через токен сообщества "
             "пока не поддерживается; файл не будет отброшен или опубликован отдельно."
         )
-    message = "\\n\\n".join(
+    message = "\n\n".join(
         part for part in (
             _clean_text(job.get("title")),
             _clean_text(job.get("caption")),
