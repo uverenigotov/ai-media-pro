@@ -12,6 +12,8 @@ import os
 import uuid
 from pathlib import Path
 from typing import Any, Callable
+
+from publishing.store import ensure_publishing_hashtags
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -153,7 +155,7 @@ def publish_job(
         )
 
     title = str(job.get("title") or "").strip()
-    caption = str(job.get("caption") or "").strip()
+    caption = ensure_publishing_hashtags(str(job.get("caption") or ""))
     text = "\n\n".join(part for part in (title, caption) if part)
     if not text:
         text = " "
