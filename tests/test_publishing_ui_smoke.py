@@ -234,6 +234,7 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
 
     def test_ui_renders_safe_mode_and_schedule_controls(self):
+        from streamlit.testing.v1 import AppTest
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertTrue(any("Безопасный режим" in item.value for item in app.warning))
 
