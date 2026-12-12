@@ -624,6 +624,35 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.session_state[vk_persistence_key] = "error"
             st.warning("Сохранённая сессия VK не загружена: проверьте доступность Neon и ключ шифрования.")
     if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
+        # Refresh a restored VK ID session automatically when it is close to expiry.
+        if float(vk_oauth_tokens.get("expires_at") or 0) <= _time.time() + 120:
+            try:
+                previous_scope = str(vk_oauth_tokens.get("requested_scope") or vk_oauth_tokens.get("scope") or "")
+                refreshed_tokens = refresh_vk_id_tokens(
+                    refresh_token=str(vk_oauth_tokens.get("refresh_token") or ""),
+                    device_id=str(vk_oauth_tokens.get("device_id") or ""),
+                    client_id=str(vk_oauth_tokens.get("client_id") or ""),
+                    redirect_uri=str(vk_oauth_tokens.get("redirect_uri") or ""),
+                )
+                refreshed_tokens["requested_scope"] = previous_scope
+                restored_profile = (
+                    st.session_state.get(vk_profile_key)
+                    or get_vk_id_cached_profile()
+                    or {"account_id": "69001940", "account_name": "Профиль VK"}
+                )
+                store_vk_id_tokens(refreshed_tokens, restored_profile)
+                vk_oauth_tokens = refreshed_tokens
+                st.session_state[vk_oauth_key] = refreshed_tokens
+                if is_vk_token_persistence_configured():
+                    try:
+                        save_persisted_vk_tokens(restored_profile["account_id"], refreshed_tokens, restored_profile)
+                        st.session_state[vk_persistence_key] = "saved"
+                    except Exception:
+                        st.session_state[vk_persistence_key] = "error"
+                        st.warning("Сессия VK обновлена, но сохранить новую пару токенов в Neon не удалось.")
+            except VkAdapterError:
+                st.session_state["social_connector_vk_id_refresh_required"] = True
+                st.warning("Сохранённая сессия VK требует переподключения. Нажмите «Подключить / переподключить VK ID».")
         st.session_state[vk_oauth_key] = vk_oauth_tokens
         st.session_state[vk_profile_key] = (
             st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
