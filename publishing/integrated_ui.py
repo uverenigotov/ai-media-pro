@@ -18,7 +18,6 @@ from publishing.media_store import (
     check_connection,
     discard_media,
     get_storage_provider,
-    is_yandex_bridge_configured,
     materialize_media,
     save_upload,
 )
@@ -64,14 +63,12 @@ from social_connector.vk_media import (
 from publishing.store import (
     create_jobs,
     get_events,
-    get_database_provider,
     initialize,
     list_jobs,
     list_media,
     normalize_schedule,
     register_media,
     test_database_connection,
-    get_migration_status,
     ensure_publishing_hashtags,
     DatabaseConnectionError,
 )
@@ -483,133 +480,30 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
     st.subheader("📣 Публикации и Рассылка")
     try:
-        database_status = test_database_connection(db_path)
+        test_database_connection(db_path)
         initialize(db_path)
         initialize_queue(db_path)
     except DatabaseConnectionError:
-        st.error(
-            "Не удалось подключиться к базе Publishing. Если задан DATABASE_URL, "
-            "проверьте секрет Neon в Streamlit → Settings → Secrets. "
-            "SQLite-файл не удалён и автоматически не перезаписывается."
-        )
+        st.error("Не удалось подключиться к хранилищу публикаций. Проверьте настройки подключения.")
         return
     except Exception:
-        st.error(
-            "Не удалось подготовить базу Publishing. Данные не удалялись. "
-            "Проверьте доступность базы и настройки приложения."
-        )
+        st.error("Не удалось подготовить публикации. Проверьте доступность хранилища.")
         return
 
-    if database_status["provider"] == "neon_postgresql":
-        st.success("База Publishing: Neon PostgreSQL · подключение SELECT 1 подтверждено")
-        st.caption("Существующая SQLite-база сохранена. При первом запуске её данные копируются в Neon без удаления оригинала.")
-        try:
-            migration = get_migration_status(db_path)
-            if migration["completed"]:
-                st.success(
-                    "Миграция SQLite → Neon отмечена как завершённая · "
-                    f"{migration.get('completed_at') or 'время не указано'}"
-                )
-                count_rows = [
-                    {
-                        "Таблица": table,
-                        "SQLite / ожидаемо": migration["source_counts"].get(table),
-                        "Neon": migration["destination_counts"].get(table),
-                        "Строк источника по журналу": migration["rows_copied"].get(table, "—"),
-                    }
-                    for table in migration["destination_counts"]
-                ]
-                st.table(count_rows)
-                if not migration["source_exists"]:
-                    st.warning("Исходный SQLite-файл не найден по текущему пути; сравнение исходных данных недоступно.")
-                elif all(
-                    migration["source_counts"].get(table) == migration["destination_counts"].get(table)
-                    for table in migration["destination_counts"]
-                ):
-                    st.success("Количество записей в SQLite и Neon совпадает по всем четырём таблицам.")
-                else:
-                    st.warning(
-                        "Количество строк различается. Это не доказывает потерю данных: "
-                        "в Neon могли быть записи до миграции. Нужна отдельная сверка ключей."
-                    )
-            else:
-                if not migration.get("source_exists"):
-                    st.info(
-                        "Neon PostgreSQL подготовлен как основная база Publishing. "
-                        "Исходная SQLite-база не найдена; перенос старых записей не требуется. "
-                        "Новые черновики и запланированные публикации будут сохраняться в Neon."
-                    )
-                    if migration.get("marker_found"):
-                        st.caption(
-                            "В Neon осталась старая отметка миграции без списка перенесённых таблиц. "
-                            "Она не считается подтверждением переноса и не мешает работе новой базы."
-                        )
-                    else:
-                        st.caption(
-                            "Отметка о переносе SQLite отсутствует. Для новой базы это нормально: "
-                            "источник старых данных не обнаружен."
-                        )
-                else:
-                    if migration.get("marker_found"):
-                        st.warning(
-                            "Найдена старая отметка миграции без списка перенесённых таблиц. "
-                            "Миграция считается неподтверждённой; приложение повторит попытку, "
-                            "если исходный SQLite-файл доступен."
-                        )
-                    else:
-                        st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
-
-                    # Read-only diagnostics are shown only when the legacy source exists.
-                    st.markdown("**Диагностика источника SQLite (только чтение)**")
-                    st.code(str(db_path.resolve()), language=None)
-                    st.success("Файл SQLite найден. Доступно чтение исходной базы.")
-                    st.table([
-                        {
-                            "Таблица": table,                            "Строк в SQLite": migration.get("source_counts", {}).get(table),                            "Строк в Neon": migration.get("destination_counts", {}).get(table),
-                        }
-                        for table in migration.get("destination_counts", {})
-                    ])
-        except Exception:
-            st.warning("Не удалось прочитать статус миграции. Подключение Neon работает, но перенос пока не подтверждён.")
-    else:
-        st.info("База Publishing: локальная SQLite. Для подключения Neon задайте DATABASE_URL в Streamlit Secrets.")
-
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
-    st.info(
-        "VK: доступна ручная отправка текстовых черновиков после отдельного подтверждения. "
-        "Остальные площадки пока работают в режиме подготовки и очереди."
+    st.caption(
+        "VK: ручная отправка текстовых черновиков · остальные площадки: подготовка и очередь"
     )
-    storage_provider = get_storage_provider()
-    if storage_provider == "yandex_disk":
-        if get_database_provider() == "neon_postgresql":
-            st.info(
-                "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
-                "Очередь и задания Publishing хранятся в Neon PostgreSQL."
-            )
-        else:
-            st.info(
-                "Файлы Publishing сохраняются на Яндекс Диск через существующий Bridge. "
-                "Очередь и задания хранятся в отдельной SQLite-базе Publishing."
-            )
-        if st.button("🔎 Проверить Yandex Disk Bridge", key="publishing_storage_check"):
-            try:
-                storage_status = check_connection(media_dir)
-                st.success(
-                    f"Связь подтверждена: папка «{storage_status.get('folder', 'Скрины')}», "
-                    f"файлов в хранилище: {storage_status.get('total', 0)}."
-                )
-            except (ValueError, OSError) as exc:
-                st.error(f"Проверка хранилища не пройдена: {exc}")
-    else:
-        st.info(
-            "Файлы Publishing пока сохраняются локально в контейнере приложения. "
-            "Для постоянного хранения выберите yandex_disk через PUBLISHING_STORAGE_PROVIDER."
-        )
-        if is_yandex_bridge_configured():
-            st.caption(
-                "Ключ Bridge настроен, но сейчас выбран локальный режим. "
-                "Для переключения задайте PUBLISHING_STORAGE_PROVIDER = yandex_disk."
-            )
+    if get_storage_provider() == "yandex_disk":
+        with st.expander("Проверка хранилища файлов"):
+            if st.button("Проверить подключение", key="publishing_storage_check"):
+                try:
+                    storage_status = check_connection(media_dir)
+                    st.success(
+                        f"Хранилище доступно · файлов: {storage_status.get('total', 0)}."
+                    )
+                except (ValueError, OSError) as exc:
+                    st.error(f"Не удалось проверить хранилище: {exc}")
     # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
     vk_oauth_key = "social_connector_vk_id_tokens"
     vk_pending_key = "social_connector_vk_id_pending"
