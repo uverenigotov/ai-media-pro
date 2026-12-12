@@ -75,8 +75,9 @@ def _api_call(
             )
         elif code in {7, 15, 27, 1051}:
             message = (
-                "VK отклонил доступ к методу загрузки медиа для этого типа токена "
-                "или набора прав. Проверьте ограничения VK API для приложения."
+                f"VK отклонил метод {method} (ошибка {code}). "
+                "Это ответ VK API, а не подтверждение наличия или отсутствия запрошенных OAuth-прав. "
+                "Проверьте доступ пользовательского токена к этому методу и ограничения приложения."
             )
         else:
             message = (
@@ -128,6 +129,33 @@ def _multipart_upload(
     if not isinstance(payload, dict) or payload.get("error"):
         raise VkAdapterError("Сервер загрузки VK отклонил файл.")
     return payload
+
+
+def check_vk_wall_photo_upload_permission(
+    *,
+    group_id: str | int,
+    user_token: str,
+    api_version: str = DEFAULT_API_VERSION,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Check whether VK accepts this user token for wall-photo upload.
+
+    This only requests an upload-server URL. It does not upload a file,
+    save a photo, or publish a wall post. The returned URL is deliberately
+    discarded and never exposed to the caller.
+    """
+    server = _api_call(
+        "photos.getWallUploadServer",
+        {"group_id": str(group_id)},
+        token=user_token,
+        api_version=api_version,
+        opener=opener,
+    )
+    if not isinstance(server, dict) or not str(server.get("upload_url") or "").startswith("https://"):
+        raise VkAdapterError(
+            "VK принял запрос, но не вернул безопасный адрес сервера загрузки фотографии."
+        )
+    return {"ok": True, "method": "photos.getWallUploadServer"}
 
 
 def upload_vk_wall_photo(
