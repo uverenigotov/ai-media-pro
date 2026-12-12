@@ -219,7 +219,7 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
-        self.assertTrue(any("ручная отправка текстовых черновиков" in item.value for item in app.info))
+        self.assertTrue(any("ручная отправка текстовых черновиков" in item.value for item in app.caption))
         self.assertTrue(any("Публикации и Рассылка" in item.value for item in app.subheader))
 
         self.assertEqual(
