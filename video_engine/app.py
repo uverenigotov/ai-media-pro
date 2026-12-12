@@ -22,13 +22,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from branding import load_brand_logo, overlay_brand_logo
+from video_engine.video_overlay import render_video_overlay_mode
 from yandex_disk_bridge import (
     DEFAULT_BRIDGE_URL,
     get_file_from_yandex_disk,
     list_yandex_disk_files,
 )
 
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.1.0"
 FORMATS = {
     "Вертикальный 9:16 — HD (720×1280)": (720, 1280),
     "Вертикальный 9:16 — Full HD (1080×1920)": (1080, 1920),
@@ -414,10 +415,20 @@ def main():
     st.title("🎬 AI MEDIA PRO")
     st.subheader(f"VIDEO ENGINE LITE {APP_VERSION}")
     st.caption("Локальный motion design в браузере · без платных AI-генераций")
-    st.info("Монтаж фотографий и анимированных GIF, текста, логотипа и музыки. GIF сохраняют движение в итоговом MP4. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
+    st.info("Два режима: создание видео из фотографий и GIF или оформление готового видеоролика текстом, логотипом и музыкой. Поле описания — заметка к ролику, а не генерация новых AI-сцен.")
     if "workdir" not in st.session_state:
         st.session_state.workdir = tempfile.mkdtemp(prefix="aimediapro_video_")
     workdir = st.session_state.workdir
+
+    mode = st.radio(
+        "Режим работы",
+        ["Создать видео из изображений", "Оформить готовое видео"],
+        horizontal=True,
+        key="video_engine_mode",
+    )
+    if mode == "Оформить готовое видео":
+        render_video_overlay_mode(workdir)
+        return
 
     st.header("1. Материалы")
     uploads = st.file_uploader("Добавить изображения и анимированные GIF", type=["png","jpg","jpeg","webp","bmp","tif","tiff","gif"], accept_multiple_files=True, key="images_upload")
@@ -652,6 +663,65 @@ def main():
     title = st.text_input("Заголовок", "AI MEDIA PRO")
     subtitle = st.text_input("Подзаголовок", "Создавай • Генерируй • Продвигай")
     tag = st.text_input("Нижняя плашка", "ТВОЯ AI-СТУДИЯ ДЛЯ КРЕАТИВА И РОСТА")
+
+    with st.expander("✨ Подготовить видеозадание для Canva AI", expanded=False):
+        st.caption(
+            "Этот блок готовит сценарное ТЗ для генерации через Canva MCP в ChatGPT. "
+            "Он не запускает платную генерацию и не подключается к Canva напрямую из Streamlit."
+        )
+        canva_left, canva_right = st.columns(2)
+        with canva_left:
+            canva_ratio = st.selectbox("Формат для Canva", ["9:16", "16:9"], index=0, key="canva_ratio")
+            canva_duration = st.slider("Длительность AI-клипа, секунд", 5, 30, 15, key="canva_duration")
+        with canva_right:
+            canva_platform = st.selectbox(
+                "Площадка публикации",
+                ["YouTube Shorts / Reels / TikTok", "YouTube", "VK Клипы", "Универсальный ролик"],
+                key="canva_platform",
+            )
+            canva_style = st.text_input(
+                "Визуальный стиль",
+                "Реалистичный технологичный рекламный ролик, фирменная сине-фиолетовая палитра",
+                key="canva_style",
+            )
+        canva_cta = st.text_input("Призыв к действию", "Узнайте больше", key="canva_cta")
+        canva_rules = st.text_area(
+            "Что обязательно сохранить / чего избегать",
+            "Не выдумывать факты, цены, отзывы и характеристики. Не искажать логотипы и реальные объекты. "
+            "Не добавлять нечитаемый текст в кадр — текст и титры можно наложить при финальном монтаже.",
+            height=85,
+            key="canva_rules",
+        )
+        if st.button("СФОРМИРОВАТЬ ТЗ ДЛЯ CANVA AI", key="make_canva_brief"):
+            brief_lines = [
+                "Создай короткий AI-видеоролик для проекта AI MEDIA PRO.",
+                f"Основная идея: {brief.strip() or title.strip() or 'Технологичный промо-ролик'}",
+                f"Заголовок / тема: {title.strip() or 'AI MEDIA PRO'}",
+                f"Подзаголовок: {subtitle.strip()}",
+                f"Формат кадра: {canva_ratio}. Площадка: {canva_platform}.",
+                f"Длительность: {canva_duration} секунд.",
+                f"Визуальное направление: {canva_style.strip()}",
+                f"Призыв к действию: {canva_cta.strip() or 'Без призыва к действию'}",
+                f"Ограничения: {canva_rules.strip()}",
+                "",
+                "Подготовь связную раскадровку с конкретными действиями в каждом кадре, "
+                "логичными переходами, единым визуальным стилем и последовательностью событий.",
+                "Не заявляй о реальных свойствах или результатах, которых нет в исходном описании.",
+                "Сгенерируй видео через подключённый Canva AI инструмент в ChatGPT. "
+                "Перед запуском покажи обязательное предупреждение о расходе AI-лимита и дождись подтверждения.",
+                "После генерации сохрани ролик в Canva Projects; затем его можно экспортировать в MP4 "
+                "и передать в медиатеку AI MEDIA PRO.",
+            ]
+            st.session_state["canva_brief_text"] = "\n".join(brief_lines)
+        if st.session_state.get("canva_brief_text"):
+            st.text_area("Готовое ТЗ — можно скопировать и вставить в ChatGPT", key="canva_brief_text", height=260)
+            st.download_button(
+                "Скачать ТЗ для Canva AI (.txt)",
+                data=st.session_state["canva_brief_text"].encode("utf-8"),
+                file_name="AI_MEDIA_PRO_Canva_AI_video_brief.txt",
+                mime="text/plain",
+                key="download_canva_brief",
+            )
 
     st.header("3. Формат, качество и экспорт")
     left,right = st.columns(2)

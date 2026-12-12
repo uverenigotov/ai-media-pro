@@ -1,6 +1,9 @@
 name: Video Engine Lite smoke test
 
 on:
+  push:
+    branches:
+      - feature/ai-media-pro-integrated-publishing
   pull_request:
     paths:
       - "video_engine/**"
@@ -24,7 +27,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r video_engine/requirements.txt
       - name: Compile app
-        run: python -m py_compile video_engine/app.py
+        run: python -m py_compile video_engine/app.py video_engine/video_overlay.py media_library_streamlit.py
       - name: Render and validate a short MP4 with audio
         env:
           PYTHONPATH: video_engine

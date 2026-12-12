@@ -52,7 +52,11 @@ from social_connector.vk import (
     vk_id_user_info,
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
-from social_connector.vk_media import upload_vk_wall_photo, upload_vk_wall_video
+from social_connector.vk_media import (
+    check_vk_wall_photo_upload_permission,
+    upload_vk_wall_photo,
+    upload_vk_wall_video,
+)
 from publishing.store import (
     create_jobs,
     get_events,
@@ -717,7 +721,24 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error(str(exc))
     active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
     if _vk_media_scope_available(active_media_tokens):
-        st.success("VK ID подключён. Права photos/videos запрошены для загрузки вложений.")
+        st.success("VK ID подключён. Права photos/videos запрошены; фактический доступ VK API ещё не проверен.")
+        if st.button(
+            "🧪 Проверить доступ VK к загрузке фото (без публикации)",
+            key="publishing_vk_media_permission_check",
+        ):
+            try:
+                if not isinstance(active_media_tokens, dict) or not active_media_tokens.get("access_token"):
+                    raise VkAdapterError("Сначала подключите личный профиль VK ID.")
+                check_vk_wall_photo_upload_permission(
+                    group_id=get_vk_community_id(),
+                    user_token=str(active_media_tokens.get("access_token") or ""),
+                )
+                st.success(
+                    "Проверка пройдена: VK выдал адрес сервера загрузки фото. "
+                    "Файл не отправлялся, публикация не создавалась."
+                )
+            except (VkAdapterError, ValueError) as exc:
+                st.error(f"Проверка загрузки фото не пройдена: {exc}")
     else:
         st.caption("VK ID пока не подключён с необходимыми правами. Используйте одну кнопку выше.")
 

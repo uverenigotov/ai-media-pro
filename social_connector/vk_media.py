@@ -28,32 +28,62 @@ def _api_call(
 ) -> Any:
     if not token:
         raise VkAdapterError("Для загрузки медиа требуется отдельная авторизация VK с правами photos/video.")
-    body = urlencode({**params, "v": api_version}).encode("utf-8")
-    request = Request(
-        f"https://api.vk.ru/method/{method}",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-        method="POST",
-    )
-    try:
+    endpoint = f"https://api.vk.ru/method/{method}"
+
+    def send(*, token_in_body: bool) -> dict[str, Any]:
+        request_params = {**params, "v": api_version}
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        if token_in_body:
+            # VK API's documented request format accepts access_token as a
+            # form parameter. Some VK ID-issued tokens are not accepted via
+            # the generic Bearer header on media methods.
+            request_params["access_token"] = token
+        else:
+            headers["Authorization"] = f"Bearer {token}"
+        request = Request(
+            endpoint,
+            data=urlencode(request_params).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
         with (opener or urlopen)(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+            result = json.loads(response.read().decode("utf-8"))
+        if not isinstance(result, dict):
+            raise VkAdapterError("VK вернул некорректный ответ при подготовке загрузки медиа.")
+        return result
+
+    try:
+        payload = send(token_in_body=False)
+        error = payload.get("error")
+        # A code-5 response means the request was rejected before the method
+        # ran, so retrying once with VK's form-parameter auth cannot duplicate
+        # an upload or save operation.
+        if isinstance(error, dict) and error.get("error_code") == 5:
+            payload = send(token_in_body=True)
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError("Не удалось выполнить запрос загрузки медиа в VK.") from exc
+
     if not isinstance(payload, dict):
         raise VkAdapterError("VK вернул некорректный ответ при подготовке загрузки медиа.")
     error = payload.get("error")
     if isinstance(error, dict):
         code = error.get("error_code")
         if code == 5:
-            message = "VK отклонил пользовательскую авторизацию. Подключите VK ID заново."
-        elif code in {7, 15, 27}:
-            message = "VK не разрешил загрузку медиа. Проверьте права photos/video у отдельной авторизации."
+            message = (
+                "VK не принял пользовательский токен для API загрузки медиа "
+                "(ошибка 5). Повторная авторизация тем же способом может не помочь."
+            )
+        elif code in {7, 15, 27, 1051}:
+            message = (
+                f"VK отклонил метод {method} (ошибка {code}). "
+                "Это ответ VK API, а не подтверждение наличия или отсутствия запрошенных OAuth-прав. "
+                "Проверьте доступ пользовательского токена к этому методу и ограничения приложения."
+            )
         else:
-            message = "VK не подтвердил подготовку загрузки медиа. Проверьте права и настройки приложения."
+            message = (
+                f"VK не подтвердил подготовку загрузки медиа (ошибка {code}). "
+                "Проверьте права и настройки приложения."
+            )
         raise VkAdapterError(message)
     if "response" not in payload:
         raise VkAdapterError("VK не вернул данные для загрузки медиа.")
@@ -99,6 +129,33 @@ def _multipart_upload(
     if not isinstance(payload, dict) or payload.get("error"):
         raise VkAdapterError("Сервер загрузки VK отклонил файл.")
     return payload
+
+
+def check_vk_wall_photo_upload_permission(
+    *,
+    group_id: str | int,
+    user_token: str,
+    api_version: str = DEFAULT_API_VERSION,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Check whether VK accepts this user token for wall-photo upload.
+
+    This only requests an upload-server URL. It does not upload a file,
+    save a photo, or publish a wall post. The returned URL is deliberately
+    discarded and never exposed to the caller.
+    """
+    server = _api_call(
+        "photos.getWallUploadServer",
+        {"group_id": str(group_id)},
+        token=user_token,
+        api_version=api_version,
+        opener=opener,
+    )
+    if not isinstance(server, dict) or not str(server.get("upload_url") or "").startswith("https://"):
+        raise VkAdapterError(
+            "VK принял запрос, но не вернул безопасный адрес сервера загрузки фотографии."
+        )
+    return {"ok": True, "method": "photos.getWallUploadServer"}
 
 
 def upload_vk_wall_photo(
