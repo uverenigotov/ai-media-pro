@@ -610,7 +610,7 @@ def create_vk_id_authorization(*, scope: str | None = None) -> dict[str, str]:
     token is still tied to the verified user's VK ID account.
     """
     config = vk_id_client_config()
-    requested_scope = str(scope or config["scope"]).strip()
+    requested_scope = str(scope or " ".join(dict.fromkeys((config["scope"] + " photos videos").split()))).strip()
     redirect_uri = config["redirect_uri"]
     if not redirect_uri.startswith("https://"):
         raise VkAdapterError("Для VK ID требуется HTTPS redirect URI.")
