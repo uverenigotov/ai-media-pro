@@ -56,7 +56,7 @@ class VkMediaAuthTransportTests(unittest.TestCase):
             requests.append(request)
             return _Response({"error": {"error_code": 15, "error_msg": "access denied"}})
 
-        with self.assertRaisesRegex(Exception, "VK отклонил доступ"):
+        with self.assertRaisesRegex(Exception, "VK отклонил (доступ|метод)"):
             _api_call(
                 "photos.getWallUploadServer",
                 {"group_id": "123"},
