@@ -194,7 +194,7 @@ def claim_draft_job_for_manual_delivery(
     lease_seconds: int = 180,
     now: datetime | str | None = None,
 ) -> dict[str, Any]:
-    """Atomically claim one VK draft for a user-confirmed immediate send."""
+    """Atomically claim one supported draft for a user-confirmed immediate send."""
     if not worker_id or not str(worker_id).strip():
         raise ValueError("Для ручной отправки требуется идентификатор операции.")
     current = datetime.fromisoformat(_iso(now))
@@ -208,8 +208,9 @@ def claim_draft_job_for_manual_delivery(
         ).fetchone()
         if job is None:
             raise ValueError("Черновик публикации не найден.")
-        if str(job["platform"]) != "vk":
-            raise ValueError("Ручная отправка этим способом доступна только для VK.")
+        platform = str(job["platform"])
+        if platform not in {"vk", "telegram"}:
+            raise ValueError("Ручная отправка пока доступна только для VK и Telegram.")
         if str(job["status"]) != "draft":
             raise ValueError("Отправлять вручную можно только черновик. Запланированные и отменённые задания не затрагиваются.")
         existing = conn.execute(
@@ -237,7 +238,7 @@ def claim_draft_job_for_manual_delivery(
             """INSERT INTO publication_events
                (job_id,event_type,timestamp_utc,safe_details) VALUES(?,?,?,?)""",
             (job_id, "manual_publish_confirmed", timestamp,
-             json.dumps({"platform": "vk"}, ensure_ascii=False)),
+             json.dumps({"platform": platform}, ensure_ascii=False)),
         )
         result = dict(job)
         result["delivery_status"] = "processing"
