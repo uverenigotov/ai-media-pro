@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 class PublishingUiSmokeTests(unittest.TestCase):
@@ -131,6 +132,23 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertEqual(read_media_asset(app_dir, asset), png_bytes)
         self.assertEqual(len(list_media_assets(main_db)), 1)
 
+    def test_media_library_gif_and_legacy_png_types_are_supported(self):
+        from publishing.integrated_ui import _asset_media_type, _asset_upload_name
+
+        gif_asset = {
+            "mime_type": "image/gif",
+            "original_name": "Gemini_Generated_Gif_xxse86xxse86xxse.gif",
+        }
+        legacy_png_asset = {
+            "mime_type": "application/octet-stream",
+            "original_name": "AI_Media_pro.png",
+        }
+
+        self.assertEqual(_asset_media_type(gif_asset), "image/gif")
+        self.assertEqual(_asset_upload_name(gif_asset), gif_asset["original_name"])
+        self.assertEqual(_asset_media_type(legacy_png_asset), "image/png")
+        self.assertEqual(_asset_upload_name(legacy_png_asset), "AI_Media_pro.png")
+
     def test_isolated_preview_entrypoint_runs(self):
         from streamlit.testing.v1 import AppTest
 
@@ -154,12 +172,54 @@ class PublishingUiSmokeTests(unittest.TestCase):
                 else:
                     os.environ[key] = value
 
-    def test_ui_renders_safe_mode_and_schedule_controls(self):
+
+    def test_vk_connection_check_is_visible_and_read_only(self):
+        from streamlit.testing.v1 import AppTest
+
+        def connection_state(platform_id):
+            return {
+                "platform_id": platform_id,
+                "status": "credentials_present_unverified" if platform_id == "vk" else "not_configured",
+                "credentials_present": platform_id == "vk",
+                "verified": False,
+                "network_checked": False,
+            }
+
+        expected = {
+            "platform_id": "vk",
+            "status": "verified",
+            "verified": True,
+            "network_checked": True,
+            "can_publish": False,
+            "details": {
+                "account_name": "Test VK community",
+                "account_id": 123,
+                "can_publish": False,
+            },
+        }
+        with (
+            patch("publishing.integrated_ui.get_connection_state", side_effect=connection_state),
+            patch("publishing.integrated_ui.verify_connection", return_value=expected) as verify,
+        ):
+            app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+            self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+            check_button = next(
+                item for item in app.button
+                if item.label == "🔎 Проверить VK API (только чтение)"
+            )
+            check_button.click().run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        verify.assert_called_once_with("vk")
+        self.assertTrue(any("Подключение VK подтверждено" in item.value for item in app.success))
+        self.assertTrue(any("публикация не выполнялась" in item.value for item in app.success))
+
+    def test_ui_renders_manual_vk_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
 
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
-        self.assertTrue(any("Безопасный режим" in item.value for item in app.warning))
+        self.assertTrue(any("ручная отправка текстовых черновиков" in item.value for item in app.info))
         self.assertTrue(any("Публикации и Рассылка" in item.value for item in app.subheader))
 
         self.assertEqual(
@@ -170,6 +230,8 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
         self.assertTrue(self.db_path.is_file())
         self.assertTrue(self.media_dir.parent.is_dir())
+
+
 
 
 if __name__ == "__main__":

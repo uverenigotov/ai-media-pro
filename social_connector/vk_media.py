@@ -1,0 +1,201 @@
+"""VK media upload adapter.
+
+Uploads media with a user-authorized VK API token, then returns an attachment
+reference for a community wall post. Community-token wall posting remains a
+separate operation in vk.py. Tokens and upload URLs are never returned or logged.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import secrets
+import uuid
+from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from social_connector.vk import DEFAULT_API_VERSION, VkAdapterError
+
+
+def _api_call(
+    method: str,
+    params: dict[str, Any],
+    *,
+    token: str,
+    api_version: str = DEFAULT_API_VERSION,
+    opener: Callable[..., Any] | None = None,
+) -> Any:
+    if not token:
+        raise VkAdapterError("Для загрузки медиа требуется отдельная авторизация VK с правами photos/video.")
+    body = urlencode({**params, "v": api_version}).encode("utf-8")
+    request = Request(
+        f"https://api.vk.ru/method/{method}",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method="POST",
+    )
+    try:
+        with (opener or urlopen)(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, TimeoutError, ValueError) as exc:
+        raise VkAdapterError("Не удалось выполнить запрос загрузки медиа в VK.") from exc
+    if not isinstance(payload, dict):
+        raise VkAdapterError("VK вернул некорректный ответ при подготовке загрузки медиа.")
+    error = payload.get("error")
+    if isinstance(error, dict):
+        code = error.get("error_code")
+        if code == 5:
+            message = "VK отклонил пользовательскую авторизацию. Подключите VK ID заново."
+        elif code in {7, 15, 27}:
+            message = "VK не разрешил загрузку медиа. Проверьте права photos/video у отдельной авторизации."
+        else:
+            message = "VK не подтвердил подготовку загрузки медиа. Проверьте права и настройки приложения."
+        raise VkAdapterError(message)
+    if "response" not in payload:
+        raise VkAdapterError("VK не вернул данные для загрузки медиа.")
+    return payload["response"]
+
+
+def _multipart_upload(
+    upload_url: str,
+    *,
+    field_name: str,
+    filename: str,
+    media_bytes: bytes,
+    mime_type: str,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    if not upload_url.startswith("https://"):
+        raise VkAdapterError("VK вернул небезопасный адрес загрузки. Операция остановлена.")
+    if not media_bytes:
+        raise VkAdapterError("Нельзя загрузить пустой файл.")
+    boundary = "----AIMediaPro" + uuid.uuid4().hex
+    safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")[:180]
+    parts = [
+        f"--{boundary}\r\n".encode(),
+        f'Content-Disposition: form-data; name="{field_name}"; filename="{safe_name}"\r\n'.encode(),
+        f"Content-Type: {mime_type}\r\n\r\n".encode(),
+        media_bytes,
+        f"\r\n--{boundary}--\r\n".encode(),
+    ]
+    request = Request(
+        upload_url,
+        data=b"".join(parts),
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(sum(len(part) for part in parts)),
+        },
+        method="POST",
+    )
+    try:
+        with (opener or urlopen)(request, timeout=180) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, TimeoutError, ValueError) as exc:
+        raise VkAdapterError("VK не завершил загрузку файла. Проверьте соединение и статус медиа.") from exc
+    if not isinstance(payload, dict) or payload.get("error"):
+        raise VkAdapterError("Сервер загрузки VK отклонил файл.")
+    return payload
+
+
+def upload_vk_wall_photo(
+    *,
+    group_id: str | int,
+    filename: str,
+    media_bytes: bytes,
+    mime_type: str,
+    user_token: str,
+    api_version: str = DEFAULT_API_VERSION,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Upload one image to a community wall and return a VK attachment string."""
+    if not mime_type.startswith("image/") or mime_type == "image/gif":
+        raise VkAdapterError("Для стены VK поддерживаются статичные JPG, PNG и WEBP. GIF нужно преобразовать в статичное изображение.")
+    server = _api_call(
+        "photos.getWallUploadServer",
+        {"group_id": str(group_id)},
+        token=user_token,
+        api_version=api_version,
+        opener=opener,
+    )
+    upload_url = str(server.get("upload_url") or "") if isinstance(server, dict) else ""
+    if not upload_url:
+        raise VkAdapterError("VK не вернул адрес загрузки фотографии.")
+    uploaded = _multipart_upload(
+        upload_url,
+        field_name="photo",
+        filename=filename,
+        media_bytes=media_bytes,
+        mime_type=mime_type or mimetypes.guess_type(filename)[0] or "application/octet-stream",
+        opener=opener,
+    )
+    if not uploaded.get("server") or not uploaded.get("photo") or not uploaded.get("hash"):
+        raise VkAdapterError("VK вернул неполные данные загруженной фотографии.")
+    saved = _api_call(
+        "photos.saveWallPhoto",
+        {
+            "group_id": str(group_id),
+            "server": uploaded["server"],
+            "photo": uploaded["photo"],
+            "hash": uploaded["hash"],
+        },
+        token=user_token,
+        api_version=api_version,
+        opener=opener,
+    )
+    photo = saved[0] if isinstance(saved, list) and saved else None
+    if not isinstance(photo, dict) or not photo.get("id") or not photo.get("owner_id"):
+        raise VkAdapterError("VK не вернул сохранённую фотографию для публикации.")
+    attachment = f"photo{photo['owner_id']}_{photo['id']}"
+    if photo.get("access_key"):
+        attachment += f"_{photo['access_key']}"
+    return {"attachment": attachment, "owner_id": str(photo["owner_id"]), "media_id": str(photo["id"])}
+
+
+def upload_vk_wall_video(
+    *,
+    group_id: str | int,
+    filename: str,
+    media_bytes: bytes,
+    mime_type: str,
+    user_token: str,
+    title: str = "",
+    description: str = "",
+    api_version: str = DEFAULT_API_VERSION,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Upload a video to a community and return a VK wall attachment string."""
+    if mime_type not in {"video/mp4", "video/quicktime", "video/x-msvideo"}:
+        raise VkAdapterError("Для VK используйте видео MP4, MOV или AVI.")
+    saved = _api_call(
+        "video.save",
+        {
+            "group_id": str(group_id),
+            "name": str(title or filename)[:128],
+            "description": str(description or "")[:5000],
+            "wallpost": 0,
+        },
+        token=user_token,
+        api_version=api_version,
+        opener=opener,
+    )
+    upload_url = str(saved.get("upload_url") or "") if isinstance(saved, dict) else ""
+    video_id = saved.get("video_id") if isinstance(saved, dict) else None
+    owner_id = saved.get("owner_id") if isinstance(saved, dict) else None
+    if not upload_url or not video_id or not owner_id:
+        raise VkAdapterError("VK не вернул адрес загрузки или идентификатор видео.")
+    _multipart_upload(
+        upload_url,
+        field_name="video_file",
+        filename=filename,
+        media_bytes=media_bytes,
+        mime_type=mime_type,
+        opener=opener,
+    )
+    attachment = f"video{owner_id}_{video_id}"
+    if saved.get("access_key"):
+        attachment += f"_{saved['access_key']}"
+    return {"attachment": attachment, "owner_id": str(owner_id), "media_id": str(video_id)}

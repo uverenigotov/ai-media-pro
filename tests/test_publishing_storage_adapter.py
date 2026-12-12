@@ -110,6 +110,25 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         self.assertEqual(connection.headers["content-length"], str(len(PNG)))
         self.assertNotIn("x-api-key", connection.headers)
 
+    def test_signed_put_reports_safe_diagnostics_without_signed_url(self):
+        class BrokenConnection(FakeHTTPSConnection):
+            def send(self, data):
+                raise ConnectionResetError(104, "connection reset")
+
+        with patch("publishing.media_store.http.client.HTTPSConnection", BrokenConnection):
+            with self.assertRaises(StorageAdapterError) as raised:
+                _put_signed_url(
+                    "https://upload.example/signed/path?token=DO_NOT_EXPOSE",
+                    BytesIO(PNG),
+                    len(PNG),
+                    "image/png",
+                )
+        message = str(raised.exception)
+        self.assertIn("ConnectionResetError", message)
+        self.assertIn("передано 0/", message)
+        self.assertNotIn("DO_NOT_EXPOSE", message)
+        self.assertNotIn("upload.example", message)
+
     def test_remote_upload_uses_upload_link_then_signed_put_and_verifies_metadata(self):
         self._enable_remote()
         captured = {}
@@ -146,6 +165,47 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         self.assertEqual(captured["put"][2:], (len(PNG), "image/png"))
         self.assertEqual(captured["payloads"][0]["action"], "upload_link")
         self.assertFalse(captured["payloads"][0]["overwrite"])
+
+    def test_remote_avi_upload_keeps_original_bytes_and_mime_type(self):
+        self._enable_remote()
+        avi_bytes = b"RIFF" + b"\x10\x00\x00\x00" + b"AVI " + b"avi-payload"
+        captured = {}
+
+        def bridge(payload, **kwargs):
+            if payload["action"] == "upload_link":
+                captured["path"] = payload["path"]
+                captured["mime_type"] = payload["content_type"]
+                return {
+                    "ok": True,
+                    "method": "PUT",
+                    "upload_url": "https://upload.example/signed",
+                }
+            if payload["action"] == "get":
+                return {
+                    "ok": True,
+                    "filename": payload["path"],
+                    "content_type": "video/x-msvideo",
+                    "size": len(avi_bytes),
+                    "inline": True,
+                    "content_base64": base64.b64encode(avi_bytes).decode(),
+                }
+            raise AssertionError(payload)
+
+        def put(url, source, size, mime):
+            captured["put"] = (url, source.read(), size, mime)
+            return 201
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge), patch(
+            "publishing.media_store._put_signed_url", side_effect=put
+        ):
+            saved = save_upload(BytesIO(avi_bytes), "camera.avi", self.root)
+
+        self.assertEqual(saved["mime_type"], "video/x-msvideo")
+        self.assertTrue(saved["stored_name"].endswith(".avi"))
+        self.assertEqual(saved["sha256"], hashlib.sha256(avi_bytes).hexdigest())
+        self.assertEqual(captured["mime_type"], "video/x-msvideo")
+        self.assertEqual(captured["put"][1], avi_bytes)
+        self.assertEqual(captured["put"][2:], (len(avi_bytes), "video/x-msvideo"))
 
     def test_duplicate_remote_upload_is_reused_only_after_checksum_verification(self):
         self._enable_remote()
