@@ -22,7 +22,7 @@ from publishing.media_store import (
     save_upload,
 )
 from publishing.queue import (
-    claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,
+    cancel_planned_job, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,
     mark_failed, mark_published,
 )
 from publishing.telegram import (
@@ -62,6 +62,7 @@ from social_connector.vk_media import (
 )
 from publishing.store import (
     create_jobs,
+    delete_job,
     get_events,
     initialize,
     list_jobs,
@@ -1222,9 +1223,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         st.link_button("Открыть публикацию VK", delivery["remote_url"])
                 if (
                     job.get("platform") == "vk"
-                    and job.get("status") == "draft"
-                    and delivery is None
+                    and (
+                        (job.get("status") == "draft" and delivery is None)
+                        or (delivery and delivery.get("status") == "failed")
+                    )
                 ):
+                    retry_mode = bool(delivery and delivery.get("status") == "failed")
                     if not is_vk_community_configured():
                         st.caption("Отправка недоступна: не настроен токен сообщества VK.")
                     elif job.get("media_key") and not _vk_media_scope_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
@@ -1234,15 +1238,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         confirmed_key = f"vk_publish_confirm_{job['job_id']}"
                         if not st.session_state.get(armed_key):
                             if st.button(
-                                "📤 Подготовить отправку",
+                                "↻ Подготовить повторную отправку" if retry_mode else "📤 Подготовить отправку",
                                 key=f"vk_publish_arm_button_{job['job_id']}",
                             ):
                                 st.session_state[armed_key] = True
                                 st.rerun()
                         else:
                             st.warning(
-                                "Проверьте полный текст ниже. Нажатие следующей кнопки отправит "
-                                "пост в сообщество AI VK MEDIA от имени сообщества."
+                                "Проверьте полный текст ниже. "
+                                + ("Повторная отправка может создать дубль, если VK уже принял предыдущую попытку. " if retry_mode else "")
+                                + "Нажатие следующей кнопки отправит пост в сообщество AI VK MEDIA."
                             )
                             full_vk_message = "\n\n".join(
                                 part for part in (
@@ -1302,3 +1307,104 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(armed_key, None)
                                 st.session_state.pop(confirmed_key, None)
                                 st.rerun()
+                if (
+                    job.get("platform") == "telegram"
+                    and (
+                        (job.get("status") == "draft" and delivery is None)
+                        or (delivery and delivery.get("status") == "failed")
+                    )
+                ):
+                    retry_mode = bool(delivery and delivery.get("status") == "failed")
+                    if not is_telegram_configured():
+                        st.caption("Отправка недоступна: Telegram Publishing не подключён.")
+                    else:
+                        armed_key = f"telegram_publish_armed_{job['job_id']}"
+                        confirmed_key = f"telegram_publish_confirm_{job['job_id']}"
+                        if not st.session_state.get(armed_key):
+                            if st.button(
+                                "↻ Подготовить повторную отправку" if retry_mode else "📤 Подготовить отправку",
+                                key=f"telegram_publish_arm_button_{job['job_id']}",
+                            ):
+                                st.session_state[armed_key] = True
+                                st.rerun()
+                        else:
+                            st.warning(
+                                "Проверьте публикацию перед отправкой. "
+                                + ("Предыдущая попытка могла пройти, несмотря на ошибку ответа. Повтор может создать дубль. " if retry_mode else "")
+                                + "Сообщение будет отправлено в подключённый Telegram-канал."
+                            )
+                            with st.expander("Полный текст публикации Telegram", expanded=True):
+                                st.text("\\n\\n".join(
+                                    part for part in (
+                                        _clean_text(job.get("title")),
+                                        _clean_text(job.get("caption")),
+                                    ) if part
+                                ))
+                            st.checkbox(
+                                "Подтверждаю отправку этого сообщения в Telegram",
+                                key=confirmed_key,
+                            )
+                            if st.button(
+                                "✅ Подтвердить и отправить",
+                                key=f"telegram_publish_confirm_button_{job['job_id']}",
+                                type="primary",
+                                disabled=not st.session_state.get(confirmed_key, False),
+                            ):
+                                try:
+                                    result = publish_telegram_draft_job(
+                                        db_path, job, media_dir=media_dir,
+                                    )
+                                    st.success(
+                                        f"Telegram подтвердил отправку. ID сообщения: {result.get('message_id') or 'получен'}."
+                                    )
+                                except (TelegramAdapterError, ValueError) as exc:
+                                    st.error(str(exc))
+                                finally:
+                                    st.session_state.pop(armed_key, None)
+                                    st.session_state.pop(confirmed_key, None)
+                            if st.button(
+                                "Отмена",
+                                key=f"telegram_publish_cancel_button_{job['job_id']}",
+                            ):
+                                st.session_state.pop(armed_key, None)
+                                st.session_state.pop(confirmed_key, None)
+                                st.rerun()
+
+                if job.get("status") == "planned":
+                    with st.expander("Управление запланированной публикацией"):
+                        if st.button(
+                            "Отменить запланированную отправку",
+                            key=f"cancel_planned_{job['job_id']}",
+                        ):
+                            try:
+                                cancel_planned_job(db_path, str(job["job_id"]))
+                                st.success("Запланированная отправка отменена.")
+                                st.rerun()
+                            except ValueError as exc:
+                                st.error(str(exc))
+
+                if not (delivery and delivery.get("status") == "processing"):
+                    with st.expander("Удаление записи из очереди"):
+                        st.caption(
+                            "Удаляется запись из AI MEDIA PRO и её история. "
+                            "Уже опубликованный пост в социальной сети останется на площадке."
+                        )
+                        delete_confirm_key = f"delete_job_confirm_{job['job_id']}"
+                        st.checkbox(
+                            "Подтверждаю удаление этой записи",
+                            key=delete_confirm_key,
+                        )
+                        if st.button(
+                            "🗑 Удалить из очереди",
+                            key=f"delete_job_button_{job['job_id']}",
+                            disabled=not st.session_state.get(delete_confirm_key, False),
+                        ):
+                            try:
+                                if delete_job(db_path, str(job["job_id"])):
+                                    st.success("Запись удалена из очереди.")
+                                else:
+                                    st.info("Запись уже отсутствует в очереди.")
+                                st.session_state.pop(delete_confirm_key, None)
+                                st.rerun()
+                            except ValueError as exc:
+                                st.error(str(exc))
