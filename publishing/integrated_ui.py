@@ -673,11 +673,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
     st.markdown("#### Личный профиль VK")
     st.caption(
-        "Безопасный вход VK ID (OAuth 2.1 + PKCE). Базовый вход проверяет профиль. "
-        "Отдельная кнопка ниже запрашивает только photos/videos для загрузки вложений в сообщество; "
-        "права wall и доступ к личным сообщениям не запрашиваются."
+        "Одна авторизация VK ID для профиля и загрузки фото/видео. "
+        "Запрашиваются только vkid.personal_info, photos и videos. "
+        "Публикация записи на стене сообщества по-прежнему выполняется отдельным токеном сообщества."
     )
-    if st.button("🔐 Подключить личный профиль через VK ID", key="publishing_vk_id_start"):
+    if st.button("🔐 Подключить / переподключить VK ID", key="publishing_vk_id_start"):
         try:
             auth_request = create_vk_id_authorization()
             store_vk_id_pending_auth(auth_request)
@@ -686,26 +686,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             }
         except VkAdapterError as exc:
             st.error(str(exc))
-
-    st.caption(
-        "Для загрузки фото и видео VK требует отдельную пользовательскую авторизацию. "
-        "Она используется только для загрузки вложения в сообщество; сам пост отправляется токеном сообщества."
-    )
-    if st.button("🖼️ Подключить права на загрузку фото и видео", key="publishing_vk_media_auth_start"):
-        try:
-            media_auth = create_vk_id_authorization(scope="vkid.personal_info photos videos")
-            store_vk_id_pending_auth(media_auth)
-            st.session_state[vk_pending_key] = {
-                "authorization_url": media_auth["authorization_url"],
-                "purpose": "media_upload",
-            }
-        except VkAdapterError as exc:
-            st.error(str(exc))
     active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
     if _vk_media_scope_available(active_media_tokens):
-        st.success("VK ID подключён с запрошенными scope photos/videos. Фактическая доступность загрузки подтвердится при первой отправке медиа.")
+        st.success("VK ID подключён. Права photos/videos запрошены для загрузки вложений.")
     else:
-        st.caption("Права на загрузку фото/видео ещё не подтверждены. Нажмите кнопку выше и разрешите запрошенные доступы.")
+        st.caption("VK ID пока не подключён с необходимыми правами. Используйте одну кнопку выше.")
 
     pending_vk_auth = st.session_state.get(vk_pending_key)
     if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
@@ -732,12 +717,14 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         if st.button("🔎 Проверить VK ID и обновить сессию", key="publishing_vk_id_check"):
             try:
                 if float(vk_tokens.get("expires_at") or 0) <= _time.time() + 120:
+                    previous_scope = str(vk_tokens.get("requested_scope") or vk_tokens.get("scope") or "")
                     vk_tokens = refresh_vk_id_tokens(
                         refresh_token=str(vk_tokens.get("refresh_token") or ""),
                         device_id=str(vk_tokens.get("device_id") or ""),
                         client_id=str(vk_tokens.get("client_id") or ""),
                         redirect_uri=str(vk_tokens.get("redirect_uri") or ""),
                     )
+                    vk_tokens["requested_scope"] = previous_scope
                     st.session_state[vk_oauth_key] = vk_tokens
                 vk_profile = vk_id_user_info(
                     str(vk_tokens.get("access_token") or ""),
