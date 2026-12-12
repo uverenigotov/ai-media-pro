@@ -1383,28 +1383,71 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             except ValueError as exc:
                                 st.error(str(exc))
 
+                if delivery and delivery.get("status") == "published":
+                    if st.button(
+                        "📄 Создать копию как черновик",
+                        key=f"copy_published_job_{job['job_id']}",
+                        help="Создаст новое задание с тем же текстом и вложением. Опубликованный пост не затрагивается.",
+                    ):
+                        try:
+                            copied_ids = create_jobs(
+                                db_path,
+                                platforms=[str(job["platform"])],
+                                title=_clean_text(job.get("title")),
+                                caption=_clean_text(job.get("caption")),
+                                description=_clean_text(job.get("description")),
+                                media_key=job.get("media_key"),
+                                timezone_name=str(job.get("timezone_name") or "UTC"),
+                                status="draft",
+                                source_post_id=job.get("source_post_id"),
+                            )
+                            st.success("Создан новый черновик. Старую публикацию не меняли.")
+                            st.rerun()
+                        except (ValueError, OSError, RuntimeError) as exc:
+                            st.error(f"Не удалось создать копию: {exc}")
+
                 if not (delivery and delivery.get("status") == "processing"):
-                    with st.expander("Удаление записи из очереди"):
-                        st.caption(
-                            "Удаляется запись из AI MEDIA PRO и её история. "
-                            "Уже опубликованный пост в социальной сети останется на площадке."
+                    delete_confirm_key = f"delete_job_confirm_{job['job_id']}"
+                    delete_open_key = f"delete_job_open_{job['job_id']}"
+                    if not st.session_state.get(delete_open_key, False):
+                        if st.button(
+                            "🗑 Удалить запись",
+                            key=f"delete_job_button_{job['job_id']}",
+                        ):
+                            st.session_state[delete_open_key] = True
+                            st.rerun()
+                    else:
+                        st.warning(
+                            "Удалится запись и её история из AI MEDIA PRO. "
+                            "Уже опубликованный пост в социальной сети останется."
                         )
-                        delete_confirm_key = f"delete_job_confirm_{job['job_id']}"
                         st.checkbox(
-                            "Подтверждаю удаление этой записи",
+                            "Подтверждаю удаление",
                             key=delete_confirm_key,
                         )
-                        if st.button(
-                            "🗑 Удалить из очереди",
-                            key=f"delete_job_button_{job['job_id']}",
-                            disabled=not st.session_state.get(delete_confirm_key, False),
-                        ):
-                            try:
-                                if delete_job(db_path, str(job["job_id"])):
-                                    st.success("Запись удалена из очереди.")
-                                else:
-                                    st.info("Запись уже отсутствует в очереди.")
+                        confirm_col, cancel_col = st.columns(2)
+                        with confirm_col:
+                            if st.button(
+                                "Удалить окончательно",
+                                key=f"delete_job_confirm_button_{job['job_id']}",
+                                type="primary",
+                                disabled=not st.session_state.get(delete_confirm_key, False),
+                            ):
+                                try:
+                                    if delete_job(db_path, str(job["job_id"])):
+                                        st.success("Запись удалена из очереди.")
+                                    else:
+                                        st.info("Запись уже отсутствует в очереди.")
+                                    st.session_state.pop(delete_confirm_key, None)
+                                    st.session_state.pop(delete_open_key, None)
+                                    st.rerun()
+                                except ValueError as exc:
+                                    st.error(str(exc))
+                        with cancel_col:
+                            if st.button(
+                                "Не удалять",
+                                key=f"delete_job_cancel_button_{job['job_id']}",
+                            ):
                                 st.session_state.pop(delete_confirm_key, None)
+                                st.session_state.pop(delete_open_key, None)
                                 st.rerun()
-                            except ValueError as exc:
-                                st.error(str(exc))
