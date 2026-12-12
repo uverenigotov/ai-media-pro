@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import MagicMock, patch
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
@@ -19,10 +20,13 @@ except ImportError:
     sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
 
 from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
-from publishing.integrated_ui import _asset_upload_name, _clean_text, _post_label, _today_in_timezone
+from publishing.integrated_ui import (
+    _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
+    _vk_media_scope_available, build_publication_preview, render_publication_preview, publish_vk_draft_job,
+)
 from publishing.media_store import resolve_media_path, save_upload
-from publishing.queue import claim_due_jobs, get_delivery, initialize_queue, mark_failed
-from publishing.store import create_jobs, get_events, initialize, list_jobs, normalize_schedule, register_media
+from publishing.queue import (claim_due_jobs, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue, mark_failed)
+from publishing.store import create_jobs, get_events, initialize, list_jobs, list_media, normalize_schedule, register_media
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"test-image-payload"
 
@@ -38,6 +42,17 @@ class PublishingIntegrationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_publishing_default_hashtags_are_added_once(self):
+        from publishing.store import ensure_publishing_hashtags
+
+        expected = "#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов"
+        self.assertEqual(ensure_publishing_hashtags("Текст"), "Текст\n\n" + expected)
+        self.assertEqual(ensure_publishing_hashtags("Текст\n\n" + expected), "Текст\n\n" + expected)
+        self.assertEqual(
+            ensure_publishing_hashtags("Текст\n\n#smm #контент #тест"),
+            "Текст\n\n#smm #контент #тест\n\n#продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
+        )
 
     def test_create_one_job_per_platform_and_keep_source_snapshot(self):
         job_ids = create_jobs(
@@ -148,6 +163,25 @@ class PublishingIntegrationTests(unittest.TestCase):
             video_bytes,
         )
 
+    def test_private_media_store_preserves_mov_and_avi_original_bytes(self):
+        mov_bytes = b"\x00\x00\x00\x18ftypqt  " + b"mov-payload"
+        avi_bytes = b"RIFF" + b"\x10\x00\x00\x00" + b"AVI " + b"avi-payload"
+        for filename, payload, expected_mime in (
+            ("camera.mov", mov_bytes, "video/quicktime"),
+            ("camera.avi", avi_bytes, "video/x-msvideo"),
+        ):
+            with self.subTest(filename=filename):
+                saved = save_upload(BytesIO(payload), filename, self.media_dir)
+                self.assertEqual(saved["mime_type"], expected_mime)
+                self.assertEqual(saved["size_bytes"], len(payload))
+                self.assertEqual(
+                    saved["sha256"], __import__("hashlib").sha256(payload).hexdigest()
+                )
+                self.assertEqual(
+                    resolve_media_path(self.media_dir, saved["stored_name"]).read_bytes(),
+                    payload,
+                )
+
     def test_existing_media_library_api_is_compatible_and_original_is_preserved(self):
         main_db = self.root / "main.sqlite3"
         app_dir = self.root / "app"
@@ -184,6 +218,192 @@ class PublishingIntegrationTests(unittest.TestCase):
             _asset_upload_name({"original_name": "cover", "mime_type": "image/jpeg"}),
             "cover.jpg",
         )
+
+    def test_shared_publication_preview_is_platform_neutral(self):
+        preview = build_publication_preview(
+            title="Заголовок",
+            caption="Текст\\n#хэштег",
+            description="Описание",
+            platforms=["VK", "Telegram"],
+            media_name="cover.png",
+            media_type="image/png",
+            scheduled_at="2026-12-12T09:00:00+00:00",
+            timezone_name="Europe/Moscow",
+        )
+        self.assertEqual(preview["platforms"], ["VK", "Telegram"])
+        self.assertEqual(preview["caption"], "Текст\\n#хэштег")
+        self.assertEqual(preview["media_type"], "image/png")
+        self.assertEqual(preview["timezone_name"], "Europe/Moscow")
+
+    def test_shared_preview_renders_image_and_video_media(self):
+        image_preview = build_publication_preview(
+            title="Фото",
+            caption="Подпись",
+            media_name="cover.png",
+            media_type="image/png",
+        )
+        video_preview = build_publication_preview(
+            title="Видео",
+            caption="Подпись",
+            media_name="clip.mp4",
+            media_type="video/mp4",
+        )
+        container = MagicMock()
+        with (
+            patch("publishing.integrated_ui.st.container", return_value=container),
+            patch("publishing.integrated_ui.st.markdown"),
+            patch("publishing.integrated_ui.st.write"),
+            patch("publishing.integrated_ui.st.caption"),
+            patch("publishing.integrated_ui.st.image") as image,
+            patch("publishing.integrated_ui.st.video") as video,
+        ):
+            render_publication_preview(image_preview, b"image-bytes")
+            image.assert_called_once()
+            video.assert_not_called()
+            image.reset_mock()
+            render_publication_preview(video_preview, b"video-bytes")
+            video.assert_called_once_with(b"video-bytes", format="video/mp4")
+            image.assert_not_called()
+
+    def test_vk_media_authorization_requires_both_explicit_scopes(self):
+        self.assertTrue(_vk_media_scope_available({
+            "access_token": "hidden", "requested_scope": "vkid.personal_info photos videos",
+        }))
+        self.assertFalse(_vk_media_scope_available({
+            "access_token": "hidden", "requested_scope": "vkid.personal_info",
+        }))
+        self.assertFalse(_vk_media_scope_available(None))
+
+    def test_manual_vk_publish_records_remote_post_and_blocks_duplicate(self):
+        create_jobs(
+            self.db,
+            platforms=["vk"],
+            title="Заголовок VK",
+            caption="Текст поста",
+            status="draft",
+        )
+        job = list_jobs(self.db)[0]
+        with patch(
+            "publishing.integrated_ui.publish_vk_community_post",
+            return_value={
+                "group_id": "456",
+                "post_id": 987,
+                "url": "https://vk.com/wall-456_987",
+            },
+        ) as send:
+            result = publish_vk_draft_job(self.db, job)
+        send.assert_called_once_with(
+            message="Заголовок VK\n\nТекст поста\n\n#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
+            guid=job["job_id"],
+        )
+        self.assertEqual(result["post_id"], 987)
+        delivery = get_delivery(self.db, job["job_id"])
+        self.assertEqual(delivery["status"], "published")
+        self.assertEqual(delivery["remote_post_id"], "987")
+        self.assertEqual(delivery["remote_url"], "https://vk.com/wall-456_987")
+        self.assertIn(
+            "manual_publish_confirmed",
+            [event["event_type"] for event in get_events(self.db, job["job_id"])],
+        )
+        with patch("publishing.integrated_ui.publish_vk_community_post") as send_again:
+            with self.assertRaisesRegex(ValueError, "уже начиналась отправка"):
+                publish_vk_draft_job(self.db, job)
+            send_again.assert_not_called()
+
+    def test_manual_vk_publish_requires_user_media_authorization_for_attachments(self):
+        with patch("publishing.integrated_ui.publish_vk_community_post") as send:
+            with self.assertRaisesRegex(ValueError, "отдельную авторизацию VK"):
+                publish_vk_draft_job(
+                    self.db,
+                    {"job_id": "job-with-media", "platform": "vk", "media_key": "media-1"},
+                )
+            send.assert_not_called()
+
+    def test_manual_vk_publish_uploads_photo_then_posts_as_community(self):
+        saved = save_upload(BytesIO(PNG_BYTES), "cover.png", self.media_dir)
+        media_key = register_media(self.db, saved)
+        create_jobs(
+            self.db, platforms=["vk"], title="Фото VK", caption="Подпись",
+            media_key=media_key, status="draft",
+        )
+        job = list_jobs(self.db)[0]
+        with (
+            patch("publishing.integrated_ui.get_vk_community_id", return_value="456"),
+            patch(
+                "publishing.integrated_ui.upload_vk_wall_photo",
+                return_value={"attachment": "photo-456_789", "owner_id": "-456", "media_id": "789"},
+            ) as upload,
+            patch(
+                "publishing.integrated_ui.publish_vk_community_post",
+                return_value={"group_id": "456", "post_id": 990, "url": "https://vk.com/wall-456_990"},
+            ) as send,
+        ):
+            result = publish_vk_draft_job(
+                self.db, job, media_dir=self.media_dir, user_token="vk-user-media-token",
+            )
+        upload.assert_called_once()
+        self.assertEqual(upload.call_args.kwargs["group_id"], "456")
+        self.assertEqual(upload.call_args.kwargs["user_token"], "vk-user-media-token")
+        send.assert_called_once_with(
+            message="Фото VK\n\nПодпись\n\n#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов",
+            guid=job["job_id"],
+            attachments=["photo-456_789"],
+        )
+        self.assertEqual(result["post_id"], 990)
+        self.assertEqual(get_delivery(self.db, job["job_id"])["status"], "published")
+
+    def test_planner_handoff_can_copy_verified_media_into_publishing_store(self):
+        from publishing.integrated_ui import create_draft_from_source_post
+
+        result = create_draft_from_source_post(
+            self.db,
+            {
+                "id": 77, "channel": "VK", "title": "Пост с фото",
+                "content": "Описание", "hashtags": "#тест",
+            },
+            media_bytes=PNG_BYTES,
+            media_name="planner-cover.png",
+            media_type="image/png",
+            media_dir=self.media_dir,
+        )
+        job = list_jobs(self.db)[0]
+        self.assertTrue(result["media_attached"])
+        self.assertTrue(job["media_key"])
+        media_record = next(item for item in list_media(self.db) if item["media_key"] == job["media_key"])
+        self.assertEqual(media_record["original_name"], "planner-cover.png")
+
+    def test_manual_delivery_claim_is_limited_to_vk_drafts(self):
+        create_jobs(self.db, platforms=["telegram"], title="Не VK", status="draft")
+        job = list_jobs(self.db)[0]
+        with self.assertRaisesRegex(ValueError, "только для VK"):
+            claim_draft_job_for_manual_delivery(
+                self.db, job["job_id"], worker_id="manual-test"
+            )
+        self.assertIsNone(get_delivery(self.db, job["job_id"]))
+
+    def test_planner_handoff_creates_one_safe_draft_without_delivery(self):
+        from publishing.integrated_ui import create_draft_from_source_post
+
+        post = {
+            "id": 42,
+            "channel": "VK",
+            "title": "Проверка передачи из календаря",
+            "content": "Текст публикации",
+            "hashtags": "#тест #ai_media_pro",
+        }
+        first = create_draft_from_source_post(self.db, post)
+        second = create_draft_from_source_post(self.db, post)
+
+        self.assertTrue(first["created"])
+        self.assertFalse(second["created"])
+        self.assertEqual(first["job_id"], second["job_id"])
+        jobs = list_jobs(self.db)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["platform"], "vk")
+        self.assertEqual(jobs[0]["status"], "draft")
+        self.assertEqual(jobs[0]["source_post_id"], "42")
+        self.assertEqual(jobs[0]["caption"], "Текст публикации\n\n#тест #ai_media_pro\n\n#smm #контент #продвижение #армавиртелеремонт #ремонтlcdtv #ремонтledtv #вейбкодинг #parfiloff #уверениготов")
+        self.assertIsNone(get_delivery(self.db, first["job_id"]))
 
     def test_nan_values_are_not_rendered_as_literal_nan(self):
         self.assertEqual(_clean_text(float("nan")), "")

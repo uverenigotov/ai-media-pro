@@ -186,6 +186,65 @@ def claim_due_jobs(
     return claimed
 
 
+def claim_draft_job_for_manual_delivery(
+    db_path: str | Path,
+    job_id: str,
+    *,
+    worker_id: str,
+    lease_seconds: int = 180,
+    now: datetime | str | None = None,
+) -> dict[str, Any]:
+    """Atomically claim one VK draft for a user-confirmed immediate send."""
+    if not worker_id or not str(worker_id).strip():
+        raise ValueError("Для ручной отправки требуется идентификатор операции.")
+    current = datetime.fromisoformat(_iso(now))
+    timestamp = current.isoformat(timespec="seconds")
+    lease_until = (current + timedelta(seconds=max(30, min(int(lease_seconds), 600)))).isoformat(timespec="seconds")
+    with connect(db_path) as conn:
+        conn.execute("BEGIN")
+        job = conn.execute(
+            "SELECT * FROM publication_jobs WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if job is None:
+            raise ValueError("Черновик публикации не найден.")
+        if str(job["platform"]) != "vk":
+            raise ValueError("Ручная отправка этим способом доступна только для VK.")
+        if str(job["status"]) != "draft":
+            raise ValueError("Отправлять вручную можно только черновик. Запланированные и отменённые задания не затрагиваются.")
+        existing = conn.execute(
+            "SELECT status FROM publication_delivery WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if existing is not None:
+            raise ValueError("Для этого задания уже начиналась отправка. Повтор заблокирован во избежание дубля.")
+        conn.execute(
+            """INSERT INTO publication_delivery
+               (job_id,status,attempts,available_at_utc,worker_id,lease_until_utc,created_at,updated_at)
+               VALUES(?, 'pending', 0, ?, NULL, NULL, ?, ?)""",
+            (job_id, timestamp, timestamp, timestamp),
+        )
+        changed = conn.execute(
+            """UPDATE publication_delivery
+               SET status='processing', attempts=attempts+1, worker_id=?,
+                   lease_until_utc=?, updated_at=?
+               WHERE job_id=? AND status='pending'""",
+            (worker_id, lease_until, timestamp, job_id),
+        ).rowcount
+        if not changed:
+            raise ValueError("Не удалось зарезервировать черновик для отправки.")
+        conn.execute(
+            """INSERT INTO publication_events
+               (job_id,event_type,timestamp_utc,safe_details) VALUES(?,?,?,?)""",
+            (job_id, "manual_publish_confirmed", timestamp,
+             json.dumps({"platform": "vk"}, ensure_ascii=False)),
+        )
+        result = dict(job)
+        result["delivery_status"] = "processing"
+        result["worker_id"] = worker_id
+        return result
+
+
 def mark_published(
     db_path: str | Path,
     job_id: str,

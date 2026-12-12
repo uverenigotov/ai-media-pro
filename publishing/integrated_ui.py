@@ -1,14 +1,13 @@
-"""Publishing interface embedded in the main AI MEDIA PRO planner.
-
-This module only prepares drafts/scheduled jobs. It never sends content to platforms.
-"""
+"""Publishing interface for AI MEDIA PRO with confirmed manual VK delivery."""
 from __future__ import annotations
 
 import os
+import time as _time
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import streamlit as st
@@ -19,20 +18,53 @@ from publishing.media_store import (
     discard_media,
     get_storage_provider,
     is_yandex_bridge_configured,
+    materialize_media,
     save_upload,
 )
-from publishing.queue import get_delivery, initialize_queue
+from publishing.queue import (
+    claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,
+    mark_failed, mark_published,
+)
 from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
+from social_connector import VkAdapterError, get_connection_state, verify_connection
+from social_connector.vk_token_store import (
+    delete_vk_tokens as delete_persisted_vk_tokens,
+    is_vk_token_persistence_configured,
+    load_vk_tokens as load_persisted_vk_tokens,
+    save_vk_tokens as save_persisted_vk_tokens,
+)
+from social_connector.vk import (
+    clear_vk_id_tokens,
+    consume_vk_id_pending_auth,
+    create_vk_id_authorization,
+    exchange_vk_id_code,
+    get_vk_id_cached_profile,
+    get_vk_id_tokens,
+    is_vk_community_configured,
+    get_vk_community_token_permissions,
+    get_vk_community_id,
+    poll_vk_community_longpoll_once,
+    publish_vk_community_post,
+    refresh_vk_id_tokens,
+    start_vk_community_longpoll_session,
+    store_vk_id_pending_auth,
+    store_vk_id_tokens,
+    vk_id_user_info,
+)
+from publishing.video_transform import VIDEO_FORMATS, transform_video
+from social_connector.vk_media import upload_vk_wall_photo, upload_vk_wall_video
 from publishing.store import (
     create_jobs,
     get_events,
+    get_database_provider,
     initialize,
     list_jobs,
+    list_media,
     normalize_schedule,
     register_media,
-    get_database_provider,
     test_database_connection,
     get_migration_status,
+    ensure_publishing_hashtags,
     DatabaseConnectionError,
 )
 
@@ -55,16 +87,54 @@ DELIVERY_LABELS = {
     "cancelled": "Отменено",
 }
 JOB_LABELS = {"draft": "Черновик", "planned": "Запланировано", "cancelled": "Отменено"}
-MEDIA_EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MEDIA_EXTENSIONS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+MEDIA_SUFFIX_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _asset_media_type(asset: dict[str, Any]) -> str:
+    """Normalize legacy MIME aliases and fall back to the recorded filename extension."""
+    mime_type = _clean_text(asset.get("mime_type")).lower()
+    aliases = {
+        "image/jpg": "image/jpeg",
+        "image/pjpeg": "image/jpeg",
+        "image/x-png": "image/png",
+    }
+    mime_type = aliases.get(mime_type, mime_type)
+    if mime_type in MEDIA_EXTENSIONS:
+        return mime_type
+    original_name = _clean_text(asset.get("original_name"))
+    stored_name = _clean_text(asset.get("stored_name"))
+    suffix = Path(original_name or stored_name).suffix.lower()
+    return MEDIA_SUFFIX_TYPES.get(suffix, "")
 
 
 def _asset_upload_name(asset: dict[str, Any]) -> str:
-    """Use the verified MIME type, not a possibly misleading source extension."""
+    """Use normalized MIME metadata, falling back to the media-library filename."""
     original = Path(_clean_text(asset.get("original_name")) or "media")
-    extension = MEDIA_EXTENSIONS.get(_clean_text(asset.get("mime_type")).lower())
+    extension = MEDIA_EXTENSIONS.get(_asset_media_type(asset))
     if not extension:
         raise ValueError("Этот тип изображения не поддерживается публикациями.")
     return f"{original.stem or 'media'}{extension}"
+
+
+def _vk_media_scope_available(tokens: Any) -> bool:
+    """Only treat a session as media-authorized when explicit VK ID scopes were requested."""
+    if not isinstance(tokens, dict):
+        return False
+    scope = str(tokens.get("requested_scope") or tokens.get("scope") or "")
+    scopes = set(scope.replace(",", " ").split())
+    return {"photos", "videos"}.issubset(scopes)
 
 
 def _clean_text(value: Any) -> str:
@@ -94,6 +164,243 @@ def _post_label(post: dict[str, Any]) -> str:
     title = _clean_text(post.get("title")) or "Без заголовка"
     pub_date = _clean_text(post.get("pub_date")) or "без даты"
     return f"#{post_id} · {title} · {pub_date}"
+
+
+def build_publication_preview(
+    *,
+    title: str,
+    caption: str,
+    description: str = "",
+    platforms: list[str] | None = None,
+    media_name: str = "",
+    media_type: str = "",
+    scheduled_at: str = "",
+    timezone_name: str = "",
+) -> dict[str, Any]:
+    """Build a platform-neutral preview model shared by every social adapter."""
+    return {
+        "title": _clean_text(title),
+        "caption": _clean_text(caption),
+        "description": _clean_text(description),
+        "platforms": list(platforms or []),
+        "media_name": _clean_text(media_name),
+        "media_type": _clean_text(media_type),
+        "scheduled_at": _clean_text(scheduled_at),
+        "timezone_name": _clean_text(timezone_name),
+    }
+
+
+def render_publication_preview(preview: dict[str, Any], media_bytes: bytes | None = None) -> None:
+    """Render the common preview; platform-specific renderers can extend this later."""
+    with st.container(border=True):
+        st.markdown("#### 👁 Предпросмотр публикации")
+        if preview.get("title"):
+            st.markdown(f"**{preview['title']}**")
+        if preview.get("caption"):
+            st.write(preview["caption"])
+        if preview.get("description"):
+            st.caption(preview["description"])
+        platforms = preview.get("platforms") or []
+        st.caption("Площадки: " + (", ".join(platforms) if platforms else "не выбраны"))
+        media_type = str(preview.get("media_type") or "").lower()
+        media_name = preview.get("media_name") or "Прикреплённый файл"
+        if media_bytes and media_type.startswith("image/"):
+            st.image(
+                media_bytes,
+                caption=media_name,
+                use_container_width=True,
+            )
+        elif media_bytes and media_type.startswith("video/"):
+            st.video(media_bytes, format=media_type)
+            st.caption(media_name)
+        elif preview.get("media_name"):
+            st.caption(
+                f"Вложение: {media_name} · "
+                f"{media_type or 'тип не определён'}. "
+                "Для этого типа файла встроенный просмотр не поддерживается."
+            )
+        if preview.get("scheduled_at"):
+            st.caption(
+                f"Планируемое время: {preview['scheduled_at']} "
+                f"({preview.get('timezone_name') or 'часовой пояс не указан'})"
+            )
+        st.caption("Это общий предпросмотр содержания. Он не отправляет публикацию.")
+
+
+def create_draft_from_source_post(
+    db_path: str | Path,
+    post: dict[str, Any],
+    *,
+    media_bytes: bytes | None = None,
+    media_name: str = "",
+    media_type: str = "",
+    media_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Create one draft in the unified Publishing queue from a planner post.
+
+    This is a safe handoff only: it never invokes a platform adapter or worker.
+    A verified local media-library asset may be copied into the shared Publishing store.
+    Repeated clicks for the same source post and platform reuse the existing job.
+    """
+    platform_map = {
+        "VK": "vk",
+        "Telegram": "telegram",
+        "Instagram": "instagram",
+        "Facebook": "facebook",
+        "YouTube": "youtube",
+        "TikTok": "tiktok",
+        "MAX": "max",
+        "Google Business Profile": "google_business_profile",
+        "Яндекс Карты": "yandex_maps",
+    }
+    channel = _clean_text(post.get("channel"))
+    platform = platform_map.get(channel)
+    if not platform:
+        raise ValueError(f"Для площадки «{channel or 'не указана'}» нет соответствия в Publishing.")
+
+    initialize(db_path)
+    initialize_queue(db_path)
+    source_id = _clean_text(post.get("id"))
+    existing = [
+        job for job in list_jobs(db_path)
+        if source_id
+        and _clean_text(job.get("source_post_id")) == source_id
+        and job.get("platform") == platform
+        and job.get("status") != "cancelled"
+    ]
+    if existing:
+        return {"created": False, "job_id": str(existing[0]["job_id"])}
+
+    caption = "\n\n".join(
+        part for part in (
+            _clean_text(post.get("content")),
+            _clean_text(post.get("hashtags")),
+        ) if part
+    )
+    media_key = None
+    if media_bytes:
+        if not media_dir or not media_name:
+            raise ValueError("Для передачи вложения не задано хранилище или имя файла.")
+        saved_media = save_upload(BytesIO(media_bytes), media_name, media_dir)
+        try:
+            media_key = register_media(db_path, saved_media)
+            if media_key != saved_media["media_key"]:
+                discard_media(saved_media)
+        except Exception:
+            discard_media(saved_media)
+            raise
+        expected_type = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}.get(str(media_type or "").lower(), str(media_type or "").lower())
+        if expected_type and expected_type != str(saved_media.get("mime_type") or ""):
+            raise ValueError("Тип переданного файла не совпал с проверенной сигнатурой.")
+    job_ids = create_jobs(
+        db_path,
+        platforms=[platform],
+        title=_clean_text(post.get("title")),
+        caption=caption,
+        media_key=media_key,
+        source_post_id=source_id or None,
+        status="draft",
+    )
+    return {"created": True, "job_id": job_ids[0], "media_attached": bool(media_key)}
+
+
+def publish_vk_draft_job(
+    db_path: str | Path,
+    job: dict[str, Any],
+    *,
+    media_dir: str | Path | None = None,
+    user_token: str | None = None,
+) -> dict[str, Any]:
+    """Publish a confirmed VK draft; upload media with user auth, post as the community."""
+    if str(job.get("platform") or "") != "vk":
+        raise ValueError("Эта операция предназначена только для публикаций VK.")
+    if job.get("media_key") and not user_token:
+        raise ValueError("Для загрузки фото или видео подключите отдельную авторизацию VK с правами photos/video.")
+    message = "\n\n".join(
+        part for part in (
+            _clean_text(job.get("title")),
+            ensure_publishing_hashtags(_clean_text(job.get("caption"))),
+        ) if part
+    )
+    if not message:
+        raise ValueError("Добавьте заголовок или текст публикации.")
+    worker_id = "manual-vk-" + uuid4().hex
+    claimed = claim_draft_job_for_manual_delivery(
+        db_path, str(job["job_id"]), worker_id=worker_id
+    )
+    try:
+        attachments: list[str] = []
+        if job.get("media_key"):
+            if media_dir is None:
+                raise ValueError("Не задано хранилище медиа для загрузки в VK.")
+            media_record = next(
+                (item for item in list_media(db_path) if str(item.get("media_key")) == str(job["media_key"])),
+                None,
+            )
+            if not media_record:
+                raise ValueError("Вложение задания не найдено в медиатеке Publishing.")
+            with materialize_media(media_dir, media_record) as media_path:
+                media_bytes = media_path.read_bytes()
+            group_id = get_vk_community_id()
+            mime_type = str(media_record.get("mime_type") or "").lower()
+            filename = str(media_record.get("original_name") or "media")
+            if mime_type.startswith("image/"):
+                uploaded = upload_vk_wall_photo(
+                    group_id=group_id, filename=filename, media_bytes=media_bytes,
+                    mime_type=mime_type, user_token=user_token or "",
+                )
+            elif mime_type.startswith("video/"):
+                uploaded = upload_vk_wall_video(
+                    group_id=group_id, filename=filename, media_bytes=media_bytes,
+                    mime_type=mime_type, user_token=user_token or "",
+                    title=str(job.get("title") or filename),
+                    description=str(job.get("description") or ""),
+                )
+            else:
+                raise ValueError("VK принимает в этой публикации только фото или видео.")
+            attachments.append(str(uploaded["attachment"]))
+        post_args = {
+            "message": message,
+            "guid": str(job["job_id"]),
+        }
+        if attachments:
+            post_args["attachments"] = attachments
+        result = publish_vk_community_post(**post_args)
+        remote_url = str(result["url"])
+        mark_published(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            remote_post_id=str(result["post_id"]),
+            remote_url=remote_url,
+        )
+        return result
+    except VkAdapterError as exc:
+        mark_failed(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            error_code="VK_API_REJECTED",
+            safe_error_message=str(exc),
+            retryable=False,
+        )
+        raise
+    except Exception as exc:
+        mark_failed(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            error_code="VK_DELIVERY_UNCONFIRMED",
+            safe_error_message=(
+                "VK не подтвердил результат отправки. Проверьте стену сообщества "
+                "перед любыми повторными действиями."
+            ),
+            retryable=False,
+        )
+        raise VkAdapterError(
+            "VK не подтвердил результат отправки. Проверьте стену сообщества: "
+            "публикация могла пройти, даже если ответ API не дошёл. Повтор заблокирован."
+        ) from exc
 
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
@@ -154,23 +461,53 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         "в Neon могли быть записи до миграции. Нужна отдельная сверка ключей."
                     )
             else:
-                if migration.get("marker_found"):
-                    st.warning(
-                        "Найдена старая отметка миграции без списка перенесённых таблиц. "
-                        "Миграция считается неподтверждённой; приложение повторит попытку, "
-                        "если исходный SQLite-файл доступен."
+                if not migration.get("source_exists"):
+                    st.info(
+                        "Neon PostgreSQL подготовлен как основная база Publishing. "
+                        "Исходная SQLite-база не найдена; перенос старых записей не требуется. "
+                        "Новые черновики и запланированные публикации будут сохраняться в Neon."
                     )
+                    if migration.get("marker_found"):
+                        st.caption(
+                            "В Neon осталась старая отметка миграции без списка перенесённых таблиц. "
+                            "Она не считается подтверждением переноса и не мешает работе новой базы."
+                        )
+                    else:
+                        st.caption(
+                            "Отметка о переносе SQLite отсутствует. Для новой базы это нормально: "
+                            "источник старых данных не обнаружен."
+                        )
                 else:
-                    st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
+                    if migration.get("marker_found"):
+                        st.warning(
+                            "Найдена старая отметка миграции без списка перенесённых таблиц. "
+                            "Миграция считается неподтверждённой; приложение повторит попытку, "
+                            "если исходный SQLite-файл доступен."
+                        )
+                    else:
+                        st.warning("В Neon пока не найдена отметка о завершении миграции SQLite → Neon.")
+
+                    # Read-only diagnostics are shown only when the legacy source exists.
+                    st.markdown("**Диагностика источника SQLite (только чтение)**")
+                    st.code(str(db_path.resolve()), language=None)
+                    st.success("Файл SQLite найден. Доступно чтение исходной базы.")
+                    st.table([
+                        {
+                            "Таблица": table,
+                            "Строк в SQLite": migration.get("source_counts", {}).get(table),
+                            "Строк в Neon": migration.get("destination_counts", {}).get(table),
+                        }
+                        for table in migration.get("destination_counts", {})
+                    ])
         except Exception:
             st.warning("Не удалось прочитать статус миграции. Подключение Neon работает, но перенос пока не подтверждён.")
     else:
         st.info("База Publishing: локальная SQLite. Для подключения Neon задайте DATABASE_URL в Streamlit Secrets.")
 
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
-    st.warning(
-        "Безопасный режим: здесь создаются только черновики и задания. "
-        "Реальная отправка в социальные сети не выполняется."
+    st.info(
+        "VK: доступна ручная отправка текстовых черновиков после отдельного подтверждения. "
+        "Остальные площадки пока работают в режиме подготовки и очереди."
     )
     storage_provider = get_storage_provider()
     if storage_provider == "yandex_disk":
@@ -203,23 +540,148 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 "Ключ Bridge настроен, но сейчас выбран локальный режим. "
                 "Для переключения задайте PUBLISHING_STORAGE_PROVIDER = yandex_disk."
             )
-    st.caption(
-        "Подключения платформ пока не настроены. Для неподтверждённых интеграций "
-        "позже будет предусмотрен ручной переход в официальный кабинет."
-    )
-    telegram_state = (
-        "Секреты заданы · API ещё не проверен"
-        if is_telegram_configured()
-        else "Не подключено · нужны отдельные реквизиты Publishing"
-    )
+    # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
+    vk_oauth_key = "social_connector_vk_id_tokens"
+    vk_pending_key = "social_connector_vk_id_pending"
+    vk_profile_key = "social_connector_vk_id_profile"
+    vk_persistence_key = "social_connector_vk_id_persistence_status"
+    callback_code = str(st.query_params.get("code") or "")
+    callback_error = str(st.query_params.get("error") or "")
+    if callback_code or callback_error:
+        returned_state = str(st.query_params.get("state") or "")
+        pending = consume_vk_id_pending_auth(returned_state)
+        try:
+            if callback_error:
+                raise VkAdapterError("Вход через VK ID отменён или отклонён. Можно начать заново.")
+            if not isinstance(pending, dict):
+                raise VkAdapterError("Запрос авторизации VK ID истёк или уже использован. Начните вход заново.")
+            tokens = exchange_vk_id_code(
+                code=callback_code,
+                device_id=str(st.query_params.get("device_id") or ""),
+                state=str(st.query_params.get("state") or ""),
+                expected_state=str(pending.get("state") or ""),
+                code_verifier=str(pending.get("code_verifier") or ""),
+                client_id=str(pending.get("client_id") or ""),
+                redirect_uri=str(pending.get("redirect_uri") or ""),
+            )
+            tokens["requested_scope"] = str(pending.get("scope") or "")
+            profile = vk_id_user_info(
+                str(tokens.get("access_token") or ""),
+                client_id=str(tokens.get("client_id") or ""),
+            )
+            store_vk_id_tokens(tokens, profile)
+            persistence_status = "not_configured"
+            if is_vk_token_persistence_configured():
+                try:
+                    save_persisted_vk_tokens(profile["account_id"], tokens, profile)
+                    persistence_status = "saved"
+                except Exception:
+                    # OAuth itself succeeded. Keep the verified session in memory,
+                    # but never report durable storage when the DB write failed.
+                    persistence_status = "error"
+            st.session_state[vk_persistence_key] = persistence_status
+            st.session_state[vk_oauth_key] = tokens
+            st.session_state[vk_profile_key] = profile
+            scope_notice = (
+                "Запрошены photos/videos для загрузки вложений; публикация на стене по-прежнему выполняется токеном сообщества."
+                if _vk_media_scope_available(tokens)
+                else "Права на публикацию стены не запрашивались."
+            )
+            st.success(
+                f"VK ID подключён: {profile['account_name']} · ID {profile['account_id']}. "
+                + ("Зашифрованные токены сохранены в Neon." if persistence_status == "saved" else "Профиль подтверждён; сессия пока доступна только в памяти.")
+                + " " + scope_notice
+            )
+            if persistence_status == "error":
+                st.warning("VK ID подключён, но запись токенов в Neon не удалась. После перезапуска приложения потребуется повторный вход.")
+        except VkAdapterError as exc:
+            st.session_state.pop(vk_oauth_key, None)
+            st.session_state.pop(vk_profile_key, None)
+            st.error(str(exc))
+        finally:
+            st.session_state.pop(vk_pending_key, None)
+            st.query_params.clear()
+
+    # Connector reads credential presence only; no platform request is made here.
+    connection_states = {
+        platform_id: get_connection_state(platform_id)
+        for platform_id in PLATFORM_LABELS.values()
+    }
+
+    vk_oauth_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+    if not vk_oauth_tokens and is_vk_token_persistence_configured():
+        try:
+            persisted = load_persisted_vk_tokens("69001940")
+            if persisted:
+                vk_oauth_tokens, persisted_profile = persisted
+                store_vk_id_tokens(vk_oauth_tokens, persisted_profile)
+                st.session_state[vk_oauth_key] = vk_oauth_tokens
+                st.session_state[vk_profile_key] = persisted_profile
+                st.session_state[vk_persistence_key] = "loaded"
+            else:
+                st.session_state[vk_persistence_key] = "not_saved"
+        except Exception:
+            st.session_state[vk_persistence_key] = "error"
+            st.warning("Сохранённая сессия VK не загружена: проверьте доступность Neon и ключ шифрования.")
+    if isinstance(vk_oauth_tokens, dict) and vk_oauth_tokens.get("access_token"):
+        # Refresh a restored VK ID session automatically when it is close to expiry.
+        if float(vk_oauth_tokens.get("expires_at") or 0) <= _time.time() + 120:
+            try:
+                previous_scope = str(vk_oauth_tokens.get("requested_scope") or vk_oauth_tokens.get("scope") or "")
+                refreshed_tokens = refresh_vk_id_tokens(
+                    refresh_token=str(vk_oauth_tokens.get("refresh_token") or ""),
+                    device_id=str(vk_oauth_tokens.get("device_id") or ""),
+                    client_id=str(vk_oauth_tokens.get("client_id") or ""),
+                    redirect_uri=str(vk_oauth_tokens.get("redirect_uri") or ""),
+                )
+                refreshed_tokens["requested_scope"] = previous_scope
+                restored_profile = (
+                    st.session_state.get(vk_profile_key)
+                    or get_vk_id_cached_profile()
+                    or {"account_id": "69001940", "account_name": "Профиль VK"}
+                )
+                store_vk_id_tokens(refreshed_tokens, restored_profile)
+                vk_oauth_tokens = refreshed_tokens
+                st.session_state[vk_oauth_key] = refreshed_tokens
+                if is_vk_token_persistence_configured():
+                    try:
+                        save_persisted_vk_tokens(restored_profile["account_id"], refreshed_tokens, restored_profile)
+                        st.session_state[vk_persistence_key] = "saved"
+                    except Exception:
+                        st.session_state[vk_persistence_key] = "error"
+                        st.warning("Сессия VK обновлена, но сохранить новую пару токенов в Neon не удалось.")
+            except VkAdapterError:
+                st.session_state["social_connector_vk_id_refresh_required"] = True
+                st.warning("Сохранённая сессия VK требует переподключения. Нажмите «Подключить / переподключить VK ID».")
+        st.session_state[vk_oauth_key] = vk_oauth_tokens
+        st.session_state[vk_profile_key] = (
+            st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
+        )
+        connection_states["vk"]["credentials_present"] = True
+        connection_states["vk"]["verified"] = True
+        connection_states["vk"]["status"] = "verified"
+
+    def _connection_label(platform_id: str, state: dict[str, object]) -> str:
+        if platform_id == "vk" and state.get("verified"):
+            return "Подключено через VK ID · профиль подтверждён"
+        if state.get("credentials_present"):
+            return "Секреты заданы · API ещё не проверен"
+        if platform_id == "telegram":
+            return "Не подключено · нужны отдельные реквизиты Publishing"
+        if platform_id == "vk":
+            return "Не подключено · добавьте токен VK в Secrets"
+        if state.get("status") == "manual_handoff":
+            return "Подготовка доступна · публикация вручную"
+        return "Пока не подключено · подготовка доступна"
+
     st.table([
         {
             "Площадка": name,
-            "Состояние": telegram_state if name == "Telegram"
-            else "Не подключено · подготовка доступна",
+            "Состояние": _connection_label(platform_id, connection_states[platform_id]),
         }
-        for name in PLATFORM_LABELS
+        for name, platform_id in PLATFORM_LABELS.items()
     ])
+
     if is_telegram_configured():
         if st.button("🔎 Проверить Telegram и права канала", key="publishing_telegram_check"):
             try:
@@ -236,6 +698,187 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         st.caption(
             "Для проверки Telegram добавьте отдельные PUBLISHING_TELEGRAM_BOT_TOKEN "
             "и PUBLISHING_TELEGRAM_CHAT_ID в Secrets основного приложения."
+        )
+
+    st.markdown("#### Личный профиль VK")
+    st.caption(
+        "Одна авторизация VK ID для профиля и загрузки фото/видео. "
+        "Запрашиваются только vkid.personal_info, photos и videos. "
+        "Публикация записи на стене сообщества по-прежнему выполняется отдельным токеном сообщества."
+    )
+    if st.button("🔐 Подключить / переподключить VK ID", key="publishing_vk_id_start"):
+        try:
+            auth_request = create_vk_id_authorization()
+            store_vk_id_pending_auth(auth_request)
+            st.session_state[vk_pending_key] = {
+                "authorization_url": auth_request["authorization_url"],
+            }
+        except VkAdapterError as exc:
+            st.error(str(exc))
+    active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+    if _vk_media_scope_available(active_media_tokens):
+        st.success("VK ID подключён. Права photos/videos запрошены для загрузки вложений.")
+    else:
+        st.caption("VK ID пока не подключён с необходимыми правами. Используйте одну кнопку выше.")
+
+    pending_vk_auth = st.session_state.get(vk_pending_key)
+    if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
+        st.link_button(
+            "Открыть VK ID и подтвердить вход",
+            str(pending_vk_auth["authorization_url"]),
+            key="publishing_vk_id_authorize_link",
+        )
+        st.caption("После подтверждения VK ID вернёт браузер в AI MEDIA PRO.")
+
+    vk_tokens = st.session_state.get(vk_oauth_key)
+    vk_profile = st.session_state.get(vk_profile_key)
+    if isinstance(vk_tokens, dict) and vk_tokens.get("access_token"):
+        profile_name = str((vk_profile or {}).get("account_name") or "профиль VK")
+        profile_id = str((vk_profile or {}).get("account_id") or "—")
+        st.success(f"Подключено: {profile_name} · ID {profile_id}")
+        persistence_status = st.session_state.get(vk_persistence_key, "memory")
+        if persistence_status in {"saved", "loaded"}:
+            st.success("Постоянное хранение: зашифрованные токены подтверждённо записаны в Neon." if persistence_status == "saved" else "Постоянное хранение: зашифрованная сессия загружена из Neon.")
+        elif persistence_status == "error":
+            st.warning("Постоянное хранение не подтверждено: запись или чтение Neon завершились ошибкой. Сессия пока только в памяти.")
+        else:
+            st.info("Постоянное хранение не подтверждено: сессия доступна только в памяти текущего процесса.")
+        if st.button("🔎 Проверить VK ID и обновить сессию", key="publishing_vk_id_check"):
+            try:
+                if float(vk_tokens.get("expires_at") or 0) <= _time.time() + 120:
+                    previous_scope = str(vk_tokens.get("requested_scope") or vk_tokens.get("scope") or "")
+                    vk_tokens = refresh_vk_id_tokens(
+                        refresh_token=str(vk_tokens.get("refresh_token") or ""),
+                        device_id=str(vk_tokens.get("device_id") or ""),
+                        client_id=str(vk_tokens.get("client_id") or ""),
+                        redirect_uri=str(vk_tokens.get("redirect_uri") or ""),
+                    )
+                    vk_tokens["requested_scope"] = previous_scope
+                    st.session_state[vk_oauth_key] = vk_tokens
+                vk_profile = vk_id_user_info(
+                    str(vk_tokens.get("access_token") or ""),
+                    client_id=str(vk_tokens.get("client_id") or ""),
+                )
+                st.session_state[vk_profile_key] = vk_profile
+                store_vk_id_tokens(vk_tokens, vk_profile)
+                persistence_status = "not_configured"
+                if is_vk_token_persistence_configured():
+                    try:
+                        save_persisted_vk_tokens(vk_profile["account_id"], vk_tokens, vk_profile)
+                        persistence_status = "saved"
+                    except Exception:
+                        persistence_status = "error"
+                st.session_state[vk_persistence_key] = persistence_status
+                st.success(
+                    f"Профиль подтверждён: {vk_profile['account_name']} · ID {vk_profile['account_id']}."
+                )
+                if persistence_status == "saved":
+                    st.success("Постоянное хранение подтверждено: зашифрованные токены записаны в Neon.")
+                elif persistence_status == "error":
+                    st.warning("Профиль работает в памяти, но сохранить токены в Neon не удалось. После перезапуска потребуется повторный вход.")
+                else:
+                    st.info("Профиль работает в памяти. Neon или ключ шифрования для постоянного хранения не настроен.")
+            except VkAdapterError as exc:
+                st.session_state.pop(vk_oauth_key, None)
+                st.session_state.pop(vk_profile_key, None)
+                st.error(str(exc) + " При необходимости подключите профиль заново.")
+        if st.button("Отключить VK ID в этой сессии", key="publishing_vk_id_disconnect"):
+            st.session_state.pop(vk_oauth_key, None)
+            st.session_state.pop(vk_profile_key, None)
+            clear_vk_id_tokens()
+            delete_persisted_vk_tokens("69001940")
+            st.rerun()
+    elif connection_states["vk"].get("credentials_present"):
+        if st.button("🔎 Проверить VK API (только чтение)", key="publishing_vk_check"):
+            try:
+                result = verify_connection("vk")
+                details = result.get("details", {})
+                account_name = str(details.get("account_name") or "аккаунт VK")
+                account_id = details.get("account_id")
+                account_suffix = f" · ID {account_id}" if account_id is not None else ""
+                st.success(
+                    f"Подключение VK подтверждено: {account_name}{account_suffix}. "
+                    "Проверка только чтение; публикация не выполнялась."
+                )
+            except VkAdapterError as exc:
+                st.error(str(exc))
+    else:
+        st.caption(
+            "Используется приложение VK ID №54734622. В настройках приложения VK ID "
+            "добавьте redirect URI: https://ai-media-pro-integrated-publishing.streamlit.app/ "
+            "(точно, со слешем в конце). Токен вручную искать и вставлять не потребуется. "
+            "Токен сообщества AI VK MEDIA настраивается отдельно."
+        )
+
+    st.markdown("#### Права токена сообщества AI VK MEDIA")
+    st.caption(
+        "Запрашиваем у VK фактические разрешения именно того токена сообщества, "
+        "который сохранён в Secrets. Проверка только чтение: публикации и сообщения не отправляются."
+    )
+    if is_vk_community_configured():
+        if st.button("🔐 Проверить права токена сообщества", key="publishing_vk_community_permissions"):
+            try:
+                permission_result = get_vk_community_token_permissions()
+                permission_rows = [
+                    {
+                        "Разрешение": item["label"],
+                        "Статус": "Включено" if item["enabled"] else "Выключено",
+                    }
+                    for item in permission_result["permissions"]
+                ]
+                if permission_rows:
+                    st.table(permission_rows)
+                    enabled_names = {
+                        item["name"] for item in permission_result["permissions"] if item["enabled"]
+                    }
+                    if "wall" in enabled_names:
+                        st.success("VK подтвердил: у токена есть разрешение на стену сообщества.")
+                    else:
+                        st.warning("VK подтвердил: разрешение на стену не включено у этого токена.")
+                else:
+                    st.warning("VK ответил, но список разрешений оказался пустым.")
+            except VkAdapterError as exc:
+                st.error(str(exc))
+    else:
+        st.caption(
+            "Проверка станет доступна после настройки SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN в Secrets."
+        )
+
+    st.markdown("#### Входящие сообщения сообщества AI VK MEDIA")
+    st.caption(
+        "Диагностическая проверка Bots Long Poll: ожидает события до 20 секунд. "
+        "Постоянный фоновый приём и автоматические ответы этим тестом не включаются."
+    )
+    if is_vk_community_configured():
+        if st.button("📨 Проверить входящие сообщения AI VK MEDIA", key="publishing_vk_community_longpoll"):
+            try:
+                session_key = "publishing_vk_community_longpoll_session"
+                lp_session = st.session_state.get(session_key)
+                if not lp_session:
+                    lp_session = start_vk_community_longpoll_session()
+                    st.session_state[session_key] = lp_session
+                incoming = poll_vk_community_longpoll_once(lp_session, wait=20)
+                st.session_state[session_key] = lp_session
+                if incoming:
+                    st.success(f"Получено новых входящих сообщений: {len(incoming)}")
+                    for item in incoming:
+                        sender = item.get("from_id") or "неизвестен"
+                        st.info(
+                            f"Отправитель VK ID {sender}: "
+                            f"{item.get('text') or '[сообщение без текста]'}"
+                        )
+                        if item.get("attachments"):
+                            st.caption("Вложения: " + ", ".join(item["attachments"]))
+                else:
+                    st.info("Новых входящих сообщений за время проверки не поступило.")
+            except VkAdapterError as exc:
+                st.session_state.pop("publishing_vk_community_longpoll_session", None)
+                st.error(str(exc))
+    else:
+        st.caption(
+            "После проверки кода добавьте отдельный SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN "
+            "и SOCIAL_CONNECTOR_VK_GROUP_DOMAIN = ai_vk_media в Secrets. "
+            "Не используйте здесь токен личного профиля."
         )
 
     posts = posts_df.to_dict("records") if posts_df is not None and not posts_df.empty else []
@@ -285,8 +928,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
         assets = [
             asset for asset in list_media_assets(main_db_file)
-            if str(asset.get("mime_type") or "").lower() in
-            {"image/jpeg", "image/png", "image/webp"}
+            if _asset_media_type(asset) in MEDIA_EXTENSIONS
         ]
         asset_options = {"— Без изображения —": None}
         for asset in assets:
@@ -298,12 +940,36 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             list(asset_options),
             key=f"pub_asset_{post_key}",
         )
+        selected_asset_id_for_preview = asset_options.get(selected_asset_label)
+        if selected_asset_id_for_preview:
+            preview_asset = get_media_asset(main_db_file, selected_asset_id_for_preview)
+            if preview_asset:
+                try:
+                    st.image(
+                        read_media_asset(root, preview_asset),
+                        caption=(
+                            f"Выбрано из медиатеки: {preview_asset['original_name']} · "
+                            f"{_asset_media_type(preview_asset)}"
+                        ),
+                        use_container_width=True,
+                    )
+                except Exception:
+                    st.caption("Файл выбран, но его предпросмотр сейчас недоступен.")
         uploaded_media = st.file_uploader(
-            "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV)",
-            type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov"],
+            "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
+            type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
             key=f"pub_upload_{post_key}",
-            help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
+            help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео MP4, MOV и AVI можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
         )
+
+        video_format_label = st.selectbox(
+            "Формат выходного видео",
+            list(VIDEO_FORMATS),
+            index=0,
+            key=f"pub_video_format_{post_key}",
+            help="Для MP4, MOV и AVI будет создан отдельный MP4 с полным исходным кадром и размытым фоном. Фото и GIF сохраняются без изменения.",
+        )
+        st.caption("Форматы и разрешения совпадают с Video Studio. Оригинальный файл сохраняется отдельно.")
 
         schedule_mode = st.radio(
             "Режим",
@@ -347,9 +1013,44 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             except ValueError as exc:
                 st.error(str(exc))
 
+        preview_requested = st.form_submit_button(
+            "👁 Предпросмотр",
+            use_container_width=True,
+        )
         submitted = st.form_submit_button(
             "💾 Сохранить подготовку", type="primary", use_container_width=True
         )
+
+    if preview_requested:
+        preview_media_bytes = None
+        preview_media_name = ""
+        preview_media_type = ""
+        try:
+            if uploaded_media is not None:
+                preview_media_bytes = uploaded_media.getvalue()
+                preview_media_name = uploaded_media.name
+                preview_media_type = uploaded_media.type or ""
+            else:
+                selected_asset_id = asset_options.get(selected_asset_label)
+                if selected_asset_id:
+                    preview_asset = get_media_asset(main_db_file, selected_asset_id)
+                    if preview_asset:
+                        preview_media_bytes = read_media_asset(root, preview_asset)
+                        preview_media_name = str(preview_asset.get("original_name") or "")
+                        preview_media_type = _asset_media_type(preview_asset)
+        except (OSError, ValueError):
+            st.warning("Не удалось загрузить файл для предпросмотра. Остальные данные доступны.")
+        preview_model = build_publication_preview(
+            title=title,
+            caption=caption,
+            description=description,
+            platforms=selected_platforms,
+            media_name=preview_media_name,
+            media_type=preview_media_type,
+            scheduled_at=planned_at or "",
+            timezone_name=timezone_name,
+        )
+        render_publication_preview(preview_model, preview_media_bytes)
 
     if submitted:
         if not title.strip() and not caption.strip():
@@ -366,27 +1067,63 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         else:
             media_key = None
             media = None
+            source_media = None
             asset_id = None
+            source_media_key = None
+            output_format = None
             try:
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if uploaded_media is not None:
-                    media = save_upload(uploaded_media, uploaded_media.name, media_dir)
+                    source_media = save_upload(uploaded_media, uploaded_media.name, media_dir)
                 elif selected_asset_id:
                     asset_id = selected_asset_id
                     asset = get_media_asset(main_db_file, asset_id)
                     if not asset:
                         raise ValueError("Выбранный файл больше не найден в медиатеке.")
                     data = read_media_asset(root, asset)
-                    media = save_upload(
+                    source_media = save_upload(
                         BytesIO(data),
                         _asset_upload_name(asset),
                         media_dir,
                     )
 
-                if media:
-                    media_key = register_media(db_path, media)
-                    if media_key != media["media_key"]:
-                        discard_media(media)
+                media = source_media
+                if source_media:
+                    source_media_key = register_media(db_path, source_media)
+
+                    source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
+                    if source_is_video:
+                        import tempfile
+
+                        preset = VIDEO_FORMATS[video_format_label]
+                        with materialize_media(media_dir, source_media) as source_path:
+                            with tempfile.TemporaryDirectory(prefix="aimp-video-export-") as temp_dir:
+                                output_path = Path(temp_dir) / "publishing-export.mp4"
+                                transform_video(source_path, output_path, preset)
+                                with output_path.open("rb") as output_stream:
+                                    media = save_upload(
+                                        output_stream,
+                                        f"{Path(str(source_media.get('original_name') or 'video')).stem}_{preset['slug']}.mp4",
+                                        media_dir,
+                                    )
+                        media_key = register_media(db_path, media)
+                        if media_key != media["media_key"]:
+                            discard_media(media)
+                        output_format = {
+                            "preset": video_format_label,
+                            "width": preset["width"],
+                            "height": preset["height"],
+                            "fit": "contain_with_blurred_background",
+                        }
+                    else:
+                        media = source_media
+                        media_key = source_media_key
+
+                    # A duplicate upload may resolve to an already-registered
+                    # canonical media record. Keep the temporary copy until
+                    # after a possible video conversion has consumed it.
+                    if source_media_key != source_media["media_key"]:
+                        discard_media(source_media)
 
                 job_ids = create_jobs(
                     db_path,
@@ -402,9 +1139,13 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     platform_payloads={
                         PLATFORM_LABELS[name]: {
                             "source_media_asset_id": asset_id,
-                            "source_media_sha256": media["sha256"] if media_key and media else None,
-                            "source_media_type": media["mime_type"] if media_key and media else None,
+                            "source_media_key": source_media_key,
+                            "source_media_sha256": source_media["sha256"] if source_media else None,
+                            "source_media_type": source_media["mime_type"] if source_media else None,
+                            "published_media_sha256": media["sha256"] if media_key and media else None,
+                            "published_media_type": media["mime_type"] if media_key and media else None,
                             "media_source": "media_library" if asset_id else "direct_upload",
+                            "output_format": output_format,
                         }
                         for name in selected_platforms
                     } if media_key else None,
@@ -412,10 +1153,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 initialize_queue(db_path)
                 st.success(
                     f"Создано отдельных заданий: {len(job_ids)}. "
-                    "Отправка не выполнялась."
+                    + ("Видео преобразовано в MP4; оригинал сохранён отдельно. " if output_format else "")
+                    + "Отправка не выполнялась."
                 )
                 st.rerun()
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 st.error(f"Не удалось сохранить подготовку: {exc}")
 
     st.markdown("---")
@@ -424,6 +1166,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     if not jobs:
         st.info("Пока нет подготовленных публикаций.")
         return
+    media_by_key = {
+        str(item["media_key"]): item
+        for item in list_media(db_path)
+        if item.get("media_key")
+    }
+    preview_bytes_by_key: dict[str, bytes] = {}
 
     for job in jobs:
         with st.container(border=True):
@@ -439,6 +1187,38 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 )
                 st.caption(job["caption"][:260] if job["caption"] else "Без текста")
                 st.caption(f"Медиа: {job.get('media_name') or 'не прикреплено'}")
+                media_record = media_by_key.get(str(job.get("media_key") or ""))
+                if media_record and str(media_record.get("mime_type") or "").startswith(("image/", "video/")):
+                    media_key = str(media_record["media_key"])
+                    media_size = int(media_record.get("size_bytes") or 0)
+                    media_type = str(media_record.get("mime_type") or "")
+                    if media_key not in preview_bytes_by_key:
+                        if media_size > 20 * 1024 * 1024:
+                            preview_bytes_by_key[media_key] = b""
+                        else:
+                            try:
+                                with materialize_media(media_dir, media_record) as preview_path:
+                                    preview_bytes_by_key[media_key] = preview_path.read_bytes()
+                            except (OSError, ValueError):
+                                preview_bytes_by_key[media_key] = b""
+                    preview_data = preview_bytes_by_key[media_key]
+                    if preview_data:
+                        try:
+                            if media_type.startswith("image/"):
+                                st.image(
+                                    preview_data,
+                                    caption=media_record.get("original_name") or "Прикреплённое изображение",
+                                    use_container_width=True,
+                                )
+                            else:
+                                st.video(preview_data, format=media_type)
+                                st.caption(media_record.get("original_name") or "Прикреплённое видео")
+                        except Exception:
+                            st.caption("Файл прикреплён, но предпросмотр недоступен.")
+                    elif media_size > 20 * 1024 * 1024:
+                        st.caption("Предпросмотр скрыт: файл больше 20 МБ.")
+                    else:
+                        st.caption("Предпросмотр временно недоступен; файл остаётся прикреплённым.")
                 st.caption(
                     f"UTC: {job.get('scheduled_at_utc') or 'не задано'} · "
                     f"часовой пояс: {job['timezone_name']}"
@@ -451,9 +1231,93 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 )
                 st.write(status)
                 if delivery:
-                    st.caption(f"Попытки worker: {delivery['attempts']}")
+                    st.caption(f"Попытки отправки: {delivery['attempts']}")
                     if delivery.get("safe_error_message"):
                         st.caption(delivery["safe_error_message"])
+                    if delivery.get("remote_url"):
+                        st.link_button("Открыть публикацию VK", delivery["remote_url"])
+                if (
+                    job.get("platform") == "vk"
+                    and job.get("status") == "draft"
+                    and delivery is None
+                ):
+                    if not is_vk_community_configured():
+                        st.caption("Отправка недоступна: не настроен токен сообщества VK.")
+                    elif job.get("media_key") and not _vk_media_scope_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
+                        st.caption("Для вложения сначала подключите VK ID с правами загрузки фото и видео в блоке «Личный профиль VK».")
+                    else:
+                        armed_key = f"vk_publish_armed_{job['job_id']}"
+                        confirmed_key = f"vk_publish_confirm_{job['job_id']}"
+                        if not st.session_state.get(armed_key):
+                            if st.button(
+                                "📤 Подготовить отправку в VK",
+                                key=f"vk_publish_arm_button_{job['job_id']}",
+                            ):
+                                st.session_state[armed_key] = True
+                                st.rerun()
+                        else:
+                            st.warning(
+                                "Проверьте полный текст ниже. Нажатие следующей кнопки отправит "
+                                "пост в сообщество AI VK MEDIA от имени сообщества."
+                            )
+                            full_vk_message = "\n\n".join(
+                                part for part in (
+                                    _clean_text(job.get("title")),
+                                    _clean_text(job.get("caption")),
+                                ) if part
+                            )
+                            with st.expander("Полный текст публикации VK", expanded=True):
+                                st.text(full_vk_message)
+                            st.checkbox(
+                                "Подтверждаю публикацию этого текста в VK",
+                                key=confirmed_key,
+                            )
+                            if st.button(
+                                "✅ Подтвердить и опубликовать",
+                                key=f"vk_publish_confirm_button_{job['job_id']}",
+                                type="primary",
+                                disabled=not st.session_state.get(confirmed_key, False),
+                            ):
+                                try:
+                                    active_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+                                    media_token = None
+                                    if job.get("media_key"):
+                                        if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
+                                            raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
+                                        if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
+                                            previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
+                                            active_tokens = refresh_vk_id_tokens(
+                                                refresh_token=str(active_tokens.get("refresh_token") or ""),
+                                                device_id=str(active_tokens.get("device_id") or ""),
+                                                client_id=str(active_tokens.get("client_id") or ""),
+                                                redirect_uri=str(active_tokens.get("redirect_uri") or ""),
+                                            )
+                                            active_tokens["requested_scope"] = previous_scope
+                                            profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
+                                            store_vk_id_tokens(active_tokens, profile)
+                                            st.session_state[vk_oauth_key] = active_tokens
+                                            if profile and is_vk_token_persistence_configured():
+                                                save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
+                                        media_token = str(active_tokens.get("access_token") or "")
+                                    result = publish_vk_draft_job(
+                                        db_path, job, media_dir=media_dir, user_token=media_token,
+                                    )
+                                    st.success(
+                                        f"VK подтвердил публикацию №{result['post_id']}."
+                                    )
+                                    st.link_button("Открыть пост VK", result["url"])
+                                except (VkAdapterError, ValueError) as exc:
+                                    st.error(str(exc))
+                                finally:
+                                    st.session_state.pop(armed_key, None)
+                                    st.session_state.pop(confirmed_key, None)
+                            if st.button(
+                                "Отмена",
+                                key=f"vk_publish_cancel_button_{job['job_id']}",
+                            ):
+                                st.session_state.pop(armed_key, None)
+                                st.session_state.pop(confirmed_key, None)
+                                st.rerun()
             with st.expander("История задания"):
                 events = get_events(db_path, job["job_id"])
                 if not events:

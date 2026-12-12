@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 ALLOWED = {
     ".mp4": ("video/mp4",),
     ".mov": ("video/quicktime",),
+    ".avi": ("video/x-msvideo",),
     ".jpg": ("image/jpeg",),
     ".jpeg": ("image/jpeg",),
     ".png": ("image/png",),
@@ -35,6 +36,8 @@ DEFAULT_MAX_BYTES = 500 * 1024 * 1024
 def _sniff(data: bytes, extension: str) -> str:
     if extension in (".mp4", ".mov") and len(data) >= 12 and data[4:8] == b"ftyp":
         return "video/mp4" if extension == ".mp4" else "video/quicktime"
+    if extension == ".avi" and len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"AVI ":
+        return "video/x-msvideo"
     if extension in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
     if extension == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -50,7 +53,7 @@ def _save_local_upload(upload: BinaryIO, original_name: str, root: str | Path,
                 max_bytes: int | None = None) -> dict[str, object]:
     extension = Path(original_name).suffix.lower()
     if extension not in ALLOWED:
-        raise ValueError("Разрешены MP4, MOV, JPG, PNG, WEBP и GIF.")
+        raise ValueError("Разрешены MP4, MOV, AVI, JPG, PNG, WEBP и GIF.")
     limit = max_bytes if max_bytes is not None else int(os.getenv("PUBLISHING_MAX_UPLOAD_BYTES", DEFAULT_MAX_BYTES))
     if limit < 1:
         raise ValueError("Лимит загрузки должен быть положительным.")
@@ -226,13 +229,13 @@ def _put_signed_url(upload_url: str, source: BinaryIO, size: int, mime_type: str
     target = parsed.path or "/"
     if parsed.query:
         target += "?" + parsed.query
+    sent = 0
     try:
         connection.putrequest("PUT", target)
         connection.putheader("Content-Type", mime_type)
         connection.putheader("Content-Length", str(size))
         connection.endheaders()
         source.seek(0)
-        sent = 0
         while True:
             chunk = source.read(CHUNK_SIZE)
             if not chunk:
@@ -252,7 +255,16 @@ def _put_signed_url(upload_url: str, source: BinaryIO, size: int, mime_type: str
     except StorageAdapterError:
         raise
     except (OSError, TimeoutError, http.client.HTTPException) as exc:
-        raise StorageAdapterError("Прямая загрузка на Яндекс Диск прервалась.") from exc
+        # Expose only safe diagnostics: exception class, errno and byte progress.
+        # Never include the signed upload URL, its query string, or credentials.
+        detail = type(exc).__name__
+        error_number = getattr(exc, "errno", None)
+        diagnostic = f"{detail}; передано {sent}/{size} байт"
+        if error_number is not None:
+            diagnostic += f"; errno={error_number}"
+        raise StorageAdapterError(
+            f"Прямая загрузка на Яндекс Диск прервалась. Диагностика: {diagnostic}."
+        ) from exc
     finally:
         connection.close()
 
@@ -327,7 +339,7 @@ class YandexDiskBridge:
         filename = Path(original_name).name.replace("\\", "_").replace("/", "_")[:255]
         extension = Path(filename).suffix.lower()
         if extension not in ALLOWED:
-            raise StorageAdapterError("Разрешены MP4, MOV, JPG, PNG, WEBP и GIF.")
+            raise StorageAdapterError("Разрешены MP4, MOV, AVI, JPG, PNG, WEBP и GIF.")
         limit = max_bytes if max_bytes is not None else int(
             _secret_value("PUBLISHING_MAX_UPLOAD_BYTES", str(DEFAULT_MAX_BYTES))
         )
@@ -343,6 +355,7 @@ class YandexDiskBridge:
                 "image/gif": ".gif",
                 "video/mp4": ".mp4",
                 "video/quicktime": ".mov",
+                "video/x-msvideo": ".avi",
             }[mime_type]
             # A deterministic name avoids creating duplicate remote copies.
             # The deployed Bridge stores files inside its configured Скрины folder.
