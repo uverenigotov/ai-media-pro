@@ -100,7 +100,7 @@ def _api_call(
                 provider_message,
             )
             provider_message = re.sub(
-                r"(?i)Bearer\s+\\S+",
+                r"(?i)Bearer\s+\S+",
                 "Bearer [скрыто]",
                 provider_message,
             )
