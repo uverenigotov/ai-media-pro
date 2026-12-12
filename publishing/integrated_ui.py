@@ -25,7 +25,10 @@ from publishing.queue import (
     claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,
     mark_failed, mark_published,
 )
-from publishing.telegram import TelegramAdapterError, is_telegram_configured, verify_telegram_connection
+from publishing.telegram import (
+    TelegramAdapterError, is_telegram_configured,
+    publish_job as publish_telegram_job, verify_telegram_connection,
+)
 from social_connector import VkAdapterError, get_connection_state, verify_connection
 from social_connector.vk_token_store import (
     delete_vk_tokens as delete_persisted_vk_tokens,
@@ -405,6 +408,71 @@ def publish_vk_draft_job(
             "VK не подтвердил результат отправки. Проверьте стену сообщества: "
             "публикация могла пройти, даже если ответ API не дошёл. Повтор заблокирован."
         ) from exc
+
+
+
+def publish_telegram_draft_job(
+    db_path: str | Path,
+    job: dict[str, Any],
+    *,
+    media_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Publish a confirmed Telegram draft through the Telegram adapter."""
+    if str(job.get("platform") or "") != "telegram":
+        raise ValueError("Эта операция предназначена только для публикаций Telegram.")
+    if not is_telegram_configured():
+        raise TelegramAdapterError("Telegram Publishing не настроен: проверьте отдельные реквизиты Publishing.")
+
+    worker_id = "manual-telegram-" + uuid4().hex
+    claim_draft_job_for_manual_delivery(
+        db_path, str(job["job_id"]), worker_id=worker_id
+    )
+    try:
+        media_context = None
+        media_key = job.get("media_key")
+        if media_key:
+            if media_dir is None:
+                raise TelegramAdapterError("Не задано приватное хранилище медиа для Telegram.")
+            media_record = next(
+                (
+                    item for item in list_media(db_path)
+                    if str(item.get("media_key")) == str(media_key)
+                ),
+                None,
+            )
+            if not media_record:
+                raise TelegramAdapterError("Вложение задания не найдено в медиатеке Publishing.")
+            media_context = materialize_media(media_dir, media_record)
+
+        if media_context is None:
+            remote = publish_telegram_job(job)
+        else:
+            with media_context as media_path:
+                remote = publish_telegram_job(job, media_path)
+
+        mark_published(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            remote_post_id=str(remote.get("message_id") or ""),
+        )
+        return remote
+    except Exception as exc:
+        safe_message = (
+            str(exc) if isinstance(exc, (TelegramAdapterError, StorageAdapterError))
+            else "Telegram не подтвердил результат отправки. Проверьте канал и историю задания перед повтором."
+        )
+        mark_failed(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            error_code="TELEGRAM_MANUAL_DELIVERY_UNCONFIRMED",
+            safe_error_message=safe_message,
+            retryable=False,
+        )
+        if isinstance(exc, TelegramAdapterError):
+            raise
+        raise TelegramAdapterError(safe_message) from exc
 
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
@@ -1272,7 +1340,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         confirmed_key = f"vk_publish_confirm_{job['job_id']}"
                         if not st.session_state.get(armed_key):
                             if st.button(
-                                "📤 Подготовить отправку в VK",
+                                "📤 Подготовить отправку",
                                 key=f"vk_publish_arm_button_{job['job_id']}",
                             ):
                                 st.session_state[armed_key] = True
@@ -1340,6 +1408,67 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(armed_key, None)
                                 st.session_state.pop(confirmed_key, None)
                                 st.rerun()
+
+                if (
+                    job.get("platform") == "telegram"
+                    and job.get("status") == "draft"
+                    and delivery is None
+                ):
+                    if not is_telegram_configured():
+                        st.caption("Отправка недоступна: Telegram Publishing ещё не настроен.")
+                    else:
+                        armed_key = f"telegram_publish_armed_{job['job_id']}"
+                        confirmed_key = f"telegram_publish_confirm_{job['job_id']}"
+                        if not st.session_state.get(armed_key):
+                            if st.button(
+                                "📤 Подготовить отправку",
+                                key=f"telegram_publish_arm_button_{job['job_id']}",
+                            ):
+                                st.session_state[armed_key] = True
+                                st.rerun()
+                        else:
+                            st.warning(
+                                "Проверьте полный текст ниже. Следующее подтверждение отправит "
+                                "публикацию в подключённый Telegram-канал."
+                            )
+                            full_telegram_message = "\n\n".join(
+                                part for part in (
+                                    _clean_text(job.get("title")),
+                                    _clean_text(job.get("caption")),
+                                ) if part
+                            )
+                            with st.expander("Полный текст публикации Telegram", expanded=True):
+                                st.text(full_telegram_message)
+                            st.checkbox(
+                                "Подтверждаю публикацию этого материала в Telegram",
+                                key=confirmed_key,
+                            )
+                            if st.button(
+                                "✅ Подтвердить и опубликовать",
+                                key=f"telegram_publish_confirm_button_{job['job_id']}",
+                                type="primary",
+                                disabled=not st.session_state.get(confirmed_key, False),
+                            ):
+                                try:
+                                    result = publish_telegram_draft_job(
+                                        db_path, job, media_dir=media_dir,
+                                    )
+                                    st.success(
+                                        f"Telegram подтвердил отправку сообщения №{result.get('message_id') or '—'}."
+                                    )
+                                except (TelegramAdapterError, ValueError) as exc:
+                                    st.error(str(exc))
+                                finally:
+                                    st.session_state.pop(armed_key, None)
+                                    st.session_state.pop(confirmed_key, None)
+                            if st.button(
+                                "Отмена",
+                                key=f"telegram_publish_cancel_button_{job['job_id']}",
+                            ):
+                                st.session_state.pop(armed_key, None)
+                                st.session_state.pop(confirmed_key, None)
+                                st.rerun()
+
             with st.expander("История задания"):
                 events = get_events(db_path, job["job_id"])
                 if not events:
