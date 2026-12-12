@@ -14,6 +14,7 @@ import streamlit as st
 
 from media_library import get_media_asset, list_media_assets, read_media_asset
 from publishing.media_store import (
+    StorageAdapterError,
     check_connection,
     discard_media,
     get_storage_provider,
@@ -1408,74 +1409,3 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(armed_key, None)
                                 st.session_state.pop(confirmed_key, None)
                                 st.rerun()
-
-                if (
-                    job.get("platform") == "telegram"
-                    and job.get("status") == "draft"
-                    and delivery is None
-                ):
-                    if not is_telegram_configured():
-                        st.caption("Отправка недоступна: Telegram Publishing ещё не настроен.")
-                    else:
-                        armed_key = f"telegram_publish_armed_{job['job_id']}"
-                        confirmed_key = f"telegram_publish_confirm_{job['job_id']}"
-                        if not st.session_state.get(armed_key):
-                            if st.button(
-                                "📤 Подготовить отправку",
-                                key=f"telegram_publish_arm_button_{job['job_id']}",
-                            ):
-                                st.session_state[armed_key] = True
-                                st.rerun()
-                        else:
-                            st.warning(
-                                "Проверьте полный текст ниже. Следующее подтверждение отправит "
-                                "публикацию в подключённый Telegram-канал."
-                            )
-                            full_telegram_message = "\n\n".join(
-                                part for part in (
-                                    _clean_text(job.get("title")),
-                                    _clean_text(job.get("caption")),
-                                ) if part
-                            )
-                            with st.expander("Полный текст публикации Telegram", expanded=True):
-                                st.text(full_telegram_message)
-                            st.checkbox(
-                                "Подтверждаю публикацию этого материала в Telegram",
-                                key=confirmed_key,
-                            )
-                            if st.button(
-                                "✅ Подтвердить и опубликовать",
-                                key=f"telegram_publish_confirm_button_{job['job_id']}",
-                                type="primary",
-                                disabled=not st.session_state.get(confirmed_key, False),
-                            ):
-                                try:
-                                    result = publish_telegram_draft_job(
-                                        db_path, job, media_dir=media_dir,
-                                    )
-                                    st.success(
-                                        f"Telegram подтвердил отправку сообщения №{result.get('message_id') or '—'}."
-                                    )
-                                except (TelegramAdapterError, ValueError) as exc:
-                                    st.error(str(exc))
-                                finally:
-                                    st.session_state.pop(armed_key, None)
-                                    st.session_state.pop(confirmed_key, None)
-                            if st.button(
-                                "Отмена",
-                                key=f"telegram_publish_cancel_button_{job['job_id']}",
-                            ):
-                                st.session_state.pop(armed_key, None)
-                                st.session_state.pop(confirmed_key, None)
-                                st.rerun()
-
-            with st.expander("История задания"):
-                events = get_events(db_path, job["job_id"])
-                if not events:
-                    st.caption("Событий пока нет.")
-                else:
-                    for event in events:
-                        st.caption(
-                            f"{event['timestamp_utc']} · {event['event_type']} · "
-                            f"{event['safe_details']}"
-                        )
