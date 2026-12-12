@@ -1158,8 +1158,18 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     }
     preview_bytes_by_key: dict[str, bytes] = {}
 
+    selected_job_ids: list[str] = []
     for job in jobs:
+        delivery = get_delivery(db_path, job["job_id"])
+        is_processing = bool(delivery and delivery.get("status") == "processing")
         with st.container(border=True):
+            if st.checkbox(
+                "Выбрать для группового действия",
+                key=f"bulk_select_job_{job['job_id']}",
+                disabled=is_processing,
+                help="Активная отправка недоступна для группового удаления." if is_processing else None,
+            ):
+                selected_job_ids.append(str(job["job_id"]))
             left, right = st.columns([3, 1])
             with left:
                 st.markdown(
@@ -1209,7 +1219,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     f"часовой пояс: {job['timezone_name']}"
                 )
             with right:
-                delivery = get_delivery(db_path, job["job_id"])
                 status = (
                     DELIVERY_LABELS.get(delivery["status"], delivery["status"])
                     if delivery else JOB_LABELS.get(job["status"], job["status"])
@@ -1451,3 +1460,48 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(delete_confirm_key, None)
                                 st.session_state.pop(delete_open_key, None)
                                 st.rerun()
+ 
+    st.markdown("#### Групповые действия")
+    st.caption(
+        f"Выбрано записей: {len(selected_job_ids)}. "
+        "Выбор действует для записей, показанных в текущем списке (до 100)."
+    )
+    bulk_confirm_key = "publishing_bulk_delete_confirm"
+    if selected_job_ids:
+        st.warning(
+            "Будут удалены выбранные записи и их локальная история. "
+            "Уже опубликованные сообщения в социальных сетях останутся."
+        )
+        st.checkbox(
+            "Подтверждаю групповое удаление выбранных записей",
+            key=bulk_confirm_key,
+        )
+        if st.button(
+            f"🗑 Удалить выбранные ({len(selected_job_ids)})",
+            key="publishing_bulk_delete_button",
+            type="primary",
+            disabled=not st.session_state.get(bulk_confirm_key, False),
+        ):
+            deleted_count = 0
+            skipped_count = 0
+            errors: list[str] = []
+            for selected_id in selected_job_ids:
+                try:
+                    if delete_job(db_path, selected_id):
+                        deleted_count += 1
+                    else:
+                        skipped_count += 1
+                except ValueError as exc:
+                    skipped_count += 1
+                    errors.append(str(exc))
+                st.session_state.pop(f"bulk_select_job_{selected_id}", None)
+            st.session_state.pop(bulk_confirm_key, None)
+            st.success(f"Удалено записей: {deleted_count}.")
+            if skipped_count:
+                st.warning(f"Пропущено записей: {skipped_count}.")
+            if errors:
+                for error in errors[:5]:
+                    st.caption(error)
+            st.rerun()
+    else:
+        st.caption("Отметьте флажками нужные записи выше — тогда появится групповое удаление.")
