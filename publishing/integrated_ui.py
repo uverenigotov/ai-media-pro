@@ -497,8 +497,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     st.success("Файл SQLite найден. Доступно чтение исходной базы.")
                     st.table([
                         {
-                            "Таблица": table,
-                            "Строк в SQLite": migration.get("source_counts", {}).get(table),
+                            "Таблица": table,                            "Строк в SQLite": migration.get("source_counts", {}).get(table),
                             "Строк в Neon": migration.get("destination_counts", {}).get(table),
                         }
                         for table in migration.get("destination_counts", {})
@@ -705,6 +704,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         )
 
     st.markdown("#### Личный профиль VK")
+    st.markdown("🌐 **Публичная страница VK:** [vk.ru/parfiloff_too](https://vk.ru/parfiloff_too)")
     st.caption(
         "Одна авторизация VK ID для профиля и загрузки фото/видео. "
         "Запрашиваются только vkid.personal_info, photos и videos. "
@@ -997,8 +997,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             ["Сохранить черновик", "Запланировать"],
             horizontal=True,
             key=f"pub_mode_{post_key}",
-        )
-        timezone_name = st.text_input(
+        )        timezone_name = st.text_input(
             "Часовой пояс IANA",
             value=default_zone,
             key=f"pub_zone_{post_key}",
