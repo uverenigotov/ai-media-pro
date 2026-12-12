@@ -95,12 +95,12 @@ def _api_call(
             import re
 
             provider_message = re.sub(
-                r"(?i)(access_token|refresh_token|client_secret|authorization)\\s*[:=]\\s*[^&\\s,;]+",
-                r"\\1=[скрыто]",
+                r"(?i)(access_token|refresh_token|client_secret|authorization)\s*[:=]\s*[^&\s,;]+",
+                r"\1=[скрыто]",
                 provider_message,
             )
             provider_message = re.sub(
-                r"(?i)Bearer\\s+\\S+",
+                r"(?i)Bearer\s+\\S+",
                 "Bearer [скрыто]",
                 provider_message,
             )
