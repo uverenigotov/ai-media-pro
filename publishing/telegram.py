@@ -12,6 +12,8 @@ import os
 import uuid
 from pathlib import Path
 from typing import Any, Callable
+
+from publishing.store import ensure_publishing_hashtags
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -153,7 +155,7 @@ def publish_job(
         )
 
     title = str(job.get("title") or "").strip()
-    caption = str(job.get("caption") or "").strip()
+    caption = ensure_publishing_hashtags(str(job.get("caption") or ""))
     text = "\n\n".join(part for part in (title, caption) if part)
     if not text:
         text = " "
@@ -174,12 +176,15 @@ def publish_job(
             method, file_field = "sendAnimation", "animation"
             mime_type = "image/gif"
             max_file_bytes = 50 * 1024 * 1024
-        elif extension in {".webp", ".mov"}:
+        elif extension in {".webp", ".mov", ".avi"}:
             method, file_field = "sendDocument", "document"
-            mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            mime_type = (
+                "video/x-msvideo" if extension == ".avi"
+                else mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            )
             max_file_bytes = 50 * 1024 * 1024
         else:
-            raise TelegramAdapterError("Telegram Publishing поддерживает JPG, PNG, WEBP, GIF, MP4 и MOV.")
+            raise TelegramAdapterError("Telegram Publishing поддерживает JPG, PNG, WEBP, GIF, MP4, MOV и AVI.")
         if path.stat().st_size > max_file_bytes:
             raise TelegramAdapterError(
                 f"Файл превышает лимит Telegram для выбранного типа отправки ({max_file_bytes // (1024 * 1024)} МБ)."
