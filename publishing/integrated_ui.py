@@ -1,4 +1,4 @@
-"""Publishing interface for AI MEDIA PRO with confirmed manual VK delivery."""
+"""Publishing interface for AI MEDIA PRO with confirmed Telegram and VK delivery."""
 from __future__ import annotations
 
 import os
@@ -409,7 +409,6 @@ def publish_vk_draft_job(
             "VK не подтвердил результат отправки. Проверьте стену сообщества: "
             "публикация могла пройти, даже если ответ API не дошёл. Повтор заблокирован."
         ) from exc
-
 
 
 def publish_telegram_draft_job(
