@@ -1334,7 +1334,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 + "Сообщение будет отправлено в подключённый Telegram-канал."
                             )
                             with st.expander("Полный текст публикации Telegram", expanded=True):
-                                st.text("\\n\\n".join(
+                                st.text("\n\n".join(
                                     part for part in (
                                         _clean_text(job.get("title")),
                                         _clean_text(job.get("caption")),
