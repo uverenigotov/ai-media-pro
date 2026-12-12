@@ -522,7 +522,7 @@ def poll_vk_community_longpoll_once(
 
 DEFAULT_VK_ID_CLIENT_ID = "54734622"
 DEFAULT_VK_ID_REDIRECT_URI = "https://ai-media-pro-integrated-publishing.streamlit.app/"
-DEFAULT_VK_ID_SCOPE = "vkid.personal_info"
+DEFAULT_VK_ID_SCOPE = "vkid.personal_info photos videos"
 VK_ID_OAUTH_URL = "https://id.vk.ru/authorize"
 VK_ID_TOKEN_URL = "https://id.vk.ru/oauth2/auth"
 VK_ID_USER_INFO_URL = "https://id.vk.ru/oauth2/user_info"
