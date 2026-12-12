@@ -316,6 +316,23 @@ def list_jobs(db_path: str | Path, limit: int = 100) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def delete_job(db_path: str | Path, job_id: str) -> bool:
+    """Delete one local publication record; never interrupt an active delivery."""
+    with connect(db_path) as conn:
+        conn.execute("BEGIN")
+        delivery = conn.execute(
+            "SELECT status FROM publication_delivery WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if delivery is not None and str(delivery["status"]) == "processing":
+            raise ValueError("Нельзя удалить публикацию во время отправки. Дождитесь завершения операции.")
+        deleted = conn.execute(
+            "DELETE FROM publication_jobs WHERE job_id=?",
+            (job_id,),
+        ).rowcount
+    return bool(deleted)
+
+
 def list_media(db_path: str | Path) -> list[dict[str, Any]]:
     with connect(db_path) as conn:
         rows = conn.execute(
