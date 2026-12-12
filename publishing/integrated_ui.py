@@ -706,29 +706,66 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
     st.markdown("#### Личный профиль VK")
     st.caption(
-        "Одна авторизация VK ID для профиля и загрузки фото/видео. "
-        "Запрашиваются только vkid.personal_info, photos и videos. "
-        "Публикация записи на стене сообщества по-прежнему выполняется отдельным токеном сообщества."
+        "Единое подключение VK ID: профиль и загрузка фото/видео подтверждаются за один вход. "
+        "Повторная авторизация не нужна, пока действующая сессия сохранена. "
+        "Для публикации на стене сообщества используется отдельный заранее настроенный токен сообщества "
+        "(это требование VK, а не второй вход в профиль)."
     )
-    if st.button("🔐 Подключить / переподключить VK ID", key="publishing_vk_id_start"):
-        try:
-            auth_request = create_vk_id_authorization()
-            store_vk_id_pending_auth(auth_request)
-            st.session_state[vk_pending_key] = {
-                "authorization_url": auth_request["authorization_url"],
-            }
-        except VkAdapterError as exc:
-            st.error(str(exc))
     active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
-    if _vk_media_scope_available(active_media_tokens):
-        st.success("VK ID подключён. При входе были запрошены photos/videos; фактический доступ VK API ещё не проверен.")
+    has_vk_id_session = (
+        isinstance(active_media_tokens, dict)
+        and bool(active_media_tokens.get("access_token"))
+    )
+    if not has_vk_id_session:
+        if st.button(
+            "🔐 Подключить VK ID (профиль + фото/видео одним входом)",
+            key="publishing_vk_id_start",
+        ):
+            try:
+                auth_request = create_vk_id_authorization()
+                store_vk_id_pending_auth(auth_request)
+                st.session_state[vk_pending_key] = {
+                    "authorization_url": auth_request["authorization_url"],
+                }
+            except VkAdapterError as exc:
+                st.error(str(exc))
+    else:
+        active_profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
+        active_name = str(active_profile.get("account_name") or "профиль VK")
+        active_id = str(active_profile.get("account_id") or "—")
+        st.success(
+            f"VK ID уже подключён: {active_name} · ID {active_id}. "
+            "Повторно входить в VK не нужно."
+        )
+        with st.expander("Переподключить VK ID только если соединение действительно перестало работать"):
+            st.caption(
+                "Обычная проверка прав и загрузка вложений не требуют повторного входа. "
+                "Переподключение сбросит текущую авторизацию и откроет VK ID."
+            )
+            if st.button(
+                "Переподключить VK ID",
+                key="publishing_vk_id_start",
+            ):
+                try:
+                    auth_request = create_vk_id_authorization()
+                    store_vk_id_pending_auth(auth_request)
+                    st.session_state[vk_pending_key] = {
+                        "authorization_url": auth_request["authorization_url"],
+                    }
+                except VkAdapterError as exc:
+                    st.error(str(exc))
+
+    if has_vk_id_session:
+        if not _vk_media_scope_available(active_media_tokens):
+            st.warning(
+                "Сохранённая сессия VK ID не содержит отметки о полном наборе photos/videos. "
+                "Сначала выполните проверку ниже; повторный вход понадобится только если VK отклонит доступ."
+            )
         if st.button(
             "🧪 Проверить доступ VK к загрузке фото (без публикации)",
             key="publishing_vk_media_permission_check",
         ):
             try:
-                if not isinstance(active_media_tokens, dict) or not active_media_tokens.get("access_token"):
-                    raise VkAdapterError("Сначала подключите личный профиль VK ID.")
                 permission_check = check_vk_wall_photo_upload_permission(
                     group_id=get_vk_community_id(),
                     user_token=str(active_media_tokens.get("access_token") or ""),
@@ -740,7 +777,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             except (VkAdapterError, ValueError) as exc:
                 st.error(f"Проверка загрузки фото не пройдена: {exc}")
     else:
-        st.caption("VK ID пока не подключён с необходимыми правами. Используйте одну кнопку выше.")
+        st.caption("VK ID ещё не подключён. Выполните единый вход выше — отдельного входа для фото/видео не будет.")
 
     pending_vk_auth = st.session_state.get(vk_pending_key)
     if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
