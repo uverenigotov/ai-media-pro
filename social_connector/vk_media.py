@@ -84,6 +84,28 @@ def _api_call(
                 f"VK не подтвердил подготовку загрузки медиа (ошибка {code}). "
                 "Проверьте права и настройки приложения."
             )
+
+        # Preserve VK's diagnostic subcode/message so method restrictions can
+        # be distinguished from OAuth-scope issues. Never expose credentials.
+        subcode = error.get("error_subcode")
+        if subcode not in (None, ""):
+            message += f" Подкод VK: {str(subcode)[:32]}."
+        provider_message = str(error.get("error_msg") or "").strip()
+        if provider_message:
+            import re
+
+            provider_message = re.sub(
+                r"(?i)(access_token|refresh_token|client_secret|authorization)\\s*[:=]\\s*[^&\\s,;]+",
+                r"\\1=[скрыто]",
+                provider_message,
+            )
+            provider_message = re.sub(
+                r"(?i)Bearer\\s+\\S+",
+                "Bearer [скрыто]",
+                provider_message,
+            )
+            provider_message = provider_message[:240]
+            message += f" Сообщение VK: {provider_message}"
         raise VkAdapterError(message)
     if "response" not in payload:
         raise VkAdapterError("VK не вернул данные для загрузки медиа.")
