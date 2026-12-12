@@ -998,7 +998,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             ["Сохранить черновик", "Запланировать"],
             horizontal=True,
             key=f"pub_mode_{post_key}",
-        )        timezone_name = st.text_input(            "Часовой пояс IANA",
+        )
+        timezone_name = st.text_input(            "Часовой пояс IANA",
             value=default_zone,
             key=f"pub_zone_{post_key}",
             help="Например, Europe/Moscow или Europe/Berlin",
