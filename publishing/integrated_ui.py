@@ -1157,10 +1157,38 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         if item.get("media_key")
     }
     preview_bytes_by_key: dict[str, bytes] = {}
+    deliveries_by_job = {
+        str(job["job_id"]): get_delivery(db_path, str(job["job_id"]))
+        for job in jobs
+    }
+    selectable_job_ids = [
+        str(job["job_id"])
+        for job in jobs
+        if not (
+            deliveries_by_job.get(str(job["job_id"]))
+            and deliveries_by_job[str(job["job_id"])].get("status") == "processing"
+        )
+    ]
+    select_all_col, clear_selection_col = st.columns(2)
+    with select_all_col:
+        if st.button(
+            "☑ Выбрать все доступные",
+            key="publishing_select_all_visible",
+            help="Выбирает все записи, показанные в текущем списке (до 100). Активные отправки пропускаются.",
+        ):
+            for selectable_id in selectable_job_ids:
+                st.session_state[f"bulk_select_job_{selectable_id}"] = True
+            st.rerun()
+    with clear_selection_col:
+        if st.button("Снять выделение", key="publishing_clear_bulk_selection"):
+            for selectable_id in selectable_job_ids:
+                st.session_state[f"bulk_select_job_{selectable_id}"] = False
+            st.session_state.pop("publishing_bulk_delete_confirm", None)
+            st.rerun()
 
     selected_job_ids: list[str] = []
     for job in jobs:
-        delivery = get_delivery(db_path, job["job_id"])
+        delivery = deliveries_by_job.get(str(job["job_id"]))
         is_processing = bool(delivery and delivery.get("status") == "processing")
         with st.container(border=True):
             if st.checkbox(
