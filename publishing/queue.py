@@ -211,25 +211,30 @@ def claim_draft_job_for_manual_delivery(
         platform = str(job["platform"])
         if platform not in {"vk", "telegram"}:
             raise ValueError("Ручная отправка пока доступна только для VK и Telegram.")
-        if str(job["status"]) != "draft":
-            raise ValueError("Отправлять вручную можно только черновик. Запланированные и отменённые задания не затрагиваются.")
         existing = conn.execute(
             "SELECT status FROM publication_delivery WHERE job_id=?",
             (job_id,),
         ).fetchone()
-        if existing is not None:
-            raise ValueError("Для этого задания уже начиналась отправка. Повтор заблокирован во избежание дубля.")
-        conn.execute(
-            """INSERT INTO publication_delivery
-               (job_id,status,attempts,available_at_utc,worker_id,lease_until_utc,created_at,updated_at)
-               VALUES(?, 'pending', 0, ?, NULL, NULL, ?, ?)""",
-            (job_id, timestamp, timestamp, timestamp),
-        )
+        existing_status = str(existing["status"]) if existing is not None else None
+        is_explicit_retry = existing_status == "failed"
+        if str(job["status"]) != "draft" and not (
+            is_explicit_retry and str(job["status"]) == "planned"
+        ):
+            raise ValueError("Вручную отправлять можно только черновик или задание с подтверждённой ошибкой.")
+        if existing_status not in {None, "failed"}:
+            raise ValueError("Повтор недоступен: задание уже выполняется, ожидает отправки или опубликовано.")
+        if existing is None:
+            conn.execute(
+                """INSERT INTO publication_delivery
+                   (job_id,status,attempts,available_at_utc,worker_id,lease_until_utc,created_at,updated_at)
+                   VALUES(?, 'pending', 0, ?, NULL, NULL, ?, ?)""",
+                (job_id, timestamp, timestamp, timestamp),
+            )
         changed = conn.execute(
             """UPDATE publication_delivery
                SET status='processing', attempts=attempts+1, worker_id=?,
                    lease_until_utc=?, updated_at=?
-               WHERE job_id=? AND status='pending'""",
+               WHERE job_id=? AND status IN ('pending','failed')""",
             (worker_id, lease_until, timestamp, job_id),
         ).rowcount
         if not changed:
@@ -237,8 +242,8 @@ def claim_draft_job_for_manual_delivery(
         conn.execute(
             """INSERT INTO publication_events
                (job_id,event_type,timestamp_utc,safe_details) VALUES(?,?,?,?)""",
-            (job_id, "manual_publish_confirmed", timestamp,
-             json.dumps({"platform": platform}, ensure_ascii=False)),
+            (job_id, "manual_retry_confirmed" if is_explicit_retry else "manual_publish_confirmed", timestamp,
+             json.dumps({"platform": platform, "retry": is_explicit_retry}, ensure_ascii=False)),
         )
         result = dict(job)
         result["delivery_status"] = "processing"
@@ -312,6 +317,41 @@ def mark_failed(
              json.dumps({"error_code": error_code[:80], "message": safe_error_message[:500]}, ensure_ascii=False)),
         )
     return next_status
+
+
+def cancel_planned_job(db_path: str | Path, job_id: str) -> None:
+    """Cancel a planned publication and remove it from automatic delivery."""
+    timestamp = _iso(None)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN")
+        job = conn.execute(
+            "SELECT status FROM publication_jobs WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if job is None:
+            raise ValueError("Запланированная публикация не найдена.")
+        if str(job["status"]) != "planned":
+            raise ValueError("Отменить можно только запланированную публикацию.")
+        delivery = conn.execute(
+            "SELECT status FROM publication_delivery WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if delivery is not None and str(delivery["status"]) == "processing":
+            raise ValueError("Публикация уже отправляется. Дождитесь завершения операции.")
+        conn.execute(
+            "UPDATE publication_jobs SET status='cancelled', updated_at=? WHERE job_id=?",
+            (timestamp, job_id),
+        )
+        if delivery is not None and str(delivery["status"]) in {"pending", "failed"}:
+            conn.execute(
+                "UPDATE publication_delivery SET status='cancelled', worker_id=NULL, lease_until_utc=NULL, updated_at=? WHERE job_id=?",
+                (timestamp, job_id),
+            )
+        conn.execute(
+            """INSERT INTO publication_events
+               (job_id,event_type,timestamp_utc,safe_details) VALUES(?,?,?,?)""",
+            (job_id, "cancelled_by_user", timestamp, json.dumps({}, ensure_ascii=False)),
+        )
 
 
 def get_delivery(db_path: str | Path, job_id: str) -> dict[str, Any] | None:
