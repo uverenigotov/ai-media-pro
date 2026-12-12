@@ -254,7 +254,7 @@ def delete_post(post_id):
 # 2. CONFIGURATION & CUSTOM STYLES
 # ==========================================
 st.set_page_config(
-    page_title="PRO SMM Planner • Universal Edition",
+    page_title="AI MEDIA PRO — Создавай. Генерируй. Продвигай.",
     page_icon="🚀",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -262,21 +262,33 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    .stApp { background-color: #F8FAFC; }
+    .stApp { background: radial-gradient(circle at 8% 0%, #eef2ff 0, #f8faff 38%, #f5f7fc 100%); }
     .header-banner {
-        background: linear-gradient(135deg, #0F172A 0%, #1E293B 50%, #3B82F6 100%);
-        color: white; padding: 26px 30px; border-radius: 16px;
-        box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.2);
-        margin-bottom: 25px; border-left: 6px solid #60A5FA;
+        background: linear-gradient(118deg, #101936 0%, #29256f 48%, #315bdc 100%);
+        color: white; padding: 30px 34px; border-radius: 20px;
+        box-shadow: 0 14px 34px rgba(35, 45, 110, 0.20);
+        margin-bottom: 24px; border: 1px solid rgba(255,255,255,.18);
+        position: relative; overflow: hidden;
     }
-    .header-banner h1 { color: #FFFFFF !important; font-size: 2.2rem; font-weight: 800; margin: 0; }
-    .header-banner p { color: #94A3B8; margin-top: 6px; font-size: 1.05rem; }
-    
+    .header-banner h1 { color: #FFFFFF !important; font-size: 2.35rem; font-weight: 850; margin: 0; letter-spacing: .02em; }
+    .header-banner p { color: #dbeafe; margin-top: 8px; font-size: 1.08rem; }
+    .dashboard-heading { margin: 8px 0 18px; }
+    .dashboard-heading h2 { color: #172554; font-size: 1.55rem; margin: 0 0 5px; }
+    .dashboard-heading p { color: #64748b; margin: 0; }
+    .dashboard-card {
+        min-height: 154px; padding: 20px; margin: 0 0 10px;
+        border: 1px solid #dfe6f5; border-radius: 18px;
+        background: linear-gradient(145deg, rgba(255,255,255,.98), rgba(246,248,255,.96));
+        box-shadow: 0 8px 22px rgba(31, 48, 96, .07);
+    }
+    .dashboard-icon { font-size: 1.9rem; margin-bottom: 8px; }
+    .dashboard-title { color: #18264a; font-size: 1.12rem; font-weight: 750; margin-bottom: 6px; }
+    .dashboard-desc { color: #64748b; font-size: .91rem; line-height: 1.45; }
+    [data-testid="stSidebar"] { background: linear-gradient(180deg, #f7f8ff 0%, #eef2ff 100%); }
     .badge-idea { background-color: #FEF3C7; color: #92400E; padding: 4px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; }
     .badge-work { background-color: #DBEAFE; color: #1E40AF; padding: 4px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; }
     .badge-ready { background-color: #D1FAE5; color: #065F46; padding: 4px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; }
     .badge-published { background-color: #E0E7FF; color: #3730A3; padding: 4px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; }
-    
     .preview-box { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 22px; box-shadow: 0 4px 15px rgba(0,0,0,0.04); }
     .metric-card { background: white; padding: 20px; border-radius: 12px; text-align: center; border: 1px solid #E2E8F0; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }
     .metric-value { font-size: 2rem; font-weight: 800; color: #0F172A; }
@@ -286,31 +298,94 @@ st.markdown("""
 
 st.markdown("""
 <div class="header-banner">
-    <h1>🚀 PRO SMM PLANNER & AI EDITOR</h1>
-    <p>Универсальный центр планирования контента, AI-копирайтинга и визуального дизайна</p>
+    <h1>✦ AI MEDIA PRO</h1>
+    <p>Создавай. Генерируй. Продвигай. &nbsp;|&nbsp; Единая платформа управления контентом</p>
 </div>
 """, unsafe_allow_html=True)
 
 # ==========================================
 # 3. NAVIGATION SIDEBAR
 # ==========================================
-st.sidebar.title("🧭 Навигация")
+st.sidebar.markdown("## ✦ AI MEDIA PRO")
+st.sidebar.caption("Единый центр управления")
+def navigate_to(menu_name: str):
+    st.session_state["main_navigation"] = menu_name
+
 menu = st.sidebar.radio(
-    "Выберите модуль:",
+    "Разделы платформы:",
     [
+        "🏠 Главная панель",
         "📅 Календарь и Сетка", 
         "✍ PRO Редактор и AI-Генератор", 
         "📦 Архив и База Сохраненных Постов",
         "🗂 Медиатека и Video Engine",
         "📣 Публикации и Рассылка",
         "⚙️ Настройки и Инструкция"
-    ]
+    ],
+    key="main_navigation"
 )
 
 # ==========================================
 # MODULE 1: КАЛЕНДАРЬ И СЕТКА ПУБЛИКАЦИЙ
 # ==========================================
-if menu == "📅 Календарь и Сетка":
+if menu == "🏠 Главная панель":
+    st.markdown(
+        "<div class='dashboard-heading'><h2>ЕДИНЫЙ ИНТЕРФЕЙС УПРАВЛЕНИЯ</h2>"
+        "<p>Все основные инструменты AI MEDIA PRO — в одном месте.</p></div>",
+        unsafe_allow_html=True
+    )
+    row1 = st.columns(3)
+    cards1 = [
+        ("✍️", "Контент и планирование", "Календарь, редактор и AI-подготовка публикаций."),
+        ("🎨", "Графика и дизайн", "AI-обложки, иллюстрации и визуальные материалы."),
+        ("🗂️", "Медиатека", "Единое хранение изображений и материалов проекта."),
+    ]
+    for col, card in zip(row1, cards1):
+        with col:
+            st.markdown(
+                f"<div class='dashboard-card'><div class='dashboard-icon'>{card[0]}</div>"
+                f"<div class='dashboard-title'>{card[1]}</div>"
+                f"<div class='dashboard-desc'>{card[2]}</div></div>",
+                unsafe_allow_html=True
+            )
+    with row1[0]:
+        st.button("Открыть календарь", key="home_calendar", use_container_width=True,
+                  on_click=navigate_to, args=("📅 Календарь и Сетка",))
+    with row1[1]:
+        st.button("Открыть графику и дизайн", key="home_graphics", use_container_width=True,
+                  on_click=navigate_to, args=("✍ PRO Редактор и AI-Генератор",))
+        st.caption("В редакторе выберите вкладку «🎨 AI-Обложки и Иллюстрации».")
+    with row1[2]:
+        st.button("Открыть медиатеку", key="home_media", use_container_width=True,
+                  on_click=navigate_to, args=("🗂 Медиатека и Video Engine",))
+
+    row2 = st.columns(3)
+    cards2 = [
+        ("📣", "Публикации", "Подготовка, очередь и управление размещением контента."),
+        ("🎬", "Video Studio", "Монтаж и подготовка видеоматериалов."),
+        ("⚡", "Video Engine Lite", "Лёгкий видеоредактор для быстрой сборки роликов."),
+    ]
+    for col, card in zip(row2, cards2):
+        with col:
+            st.markdown(
+                f"<div class='dashboard-card'><div class='dashboard-icon'>{card[0]}</div>"
+                f"<div class='dashboard-title'>{card[1]}</div>"
+                f"<div class='dashboard-desc'>{card[2]}</div></div>",
+                unsafe_allow_html=True
+            )
+    with row2[0]:
+        st.button("Открыть публикации", key="home_publishing", use_container_width=True,
+                  on_click=navigate_to, args=("📣 Публикации и Рассылка",))
+    with row2[1]:
+        st.page_link("pages/01_Видео_Студия.py", label="Открыть Video Studio",
+                     icon="🎬", use_container_width=True)
+    with row2[2]:
+        st.page_link("pages/02_Video_Engine_Lite.py", label="Открыть Video Engine Lite",
+                     icon="⚡", use_container_width=True)
+
+    st.markdown("---")
+    st.caption("Архив и настройки доступны в боковой навигации.")
+elif menu == "📅 Календарь и Сетка":
     st.subheader("📅 Контент-Календарь и Сетка Публикаций")
     
     df = get_all_posts()
