@@ -18,6 +18,7 @@ from publishing.media_store import (
     check_connection,
     discard_media,
     get_storage_provider,
+    get_temporary_download_url,
     materialize_media,
     save_upload,
 )
@@ -59,6 +60,7 @@ from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
+    validate_gbp_image_bytes,
 )
 from publishing.metricool_store import (
     complete_gbp_schedule, get_gbp_schedule, is_persistent_token_storage_configured,
@@ -650,8 +652,9 @@ def render_metricool_gbp_job_controls(
     db_path: str | Path,
     job: dict[str, Any],
     default_timezone: str,
+    media_dir: str | Path,
 ) -> None:
-    """Offer one-confirmation Metricool scheduling for text-only GBP jobs."""
+    """Offer one-confirmation Metricool scheduling for GBP text and image jobs."""
     if str(job.get("platform") or "") != "google_business_profile":
         return
 
@@ -685,15 +688,41 @@ def render_metricool_gbp_job_controls(
     if str(job.get("status") or "") != "planned":
         st.caption("Для отправки в Google Business сначала сохраните задание как запланированное.")
         return
+
+    media_record = None
     if job.get("media_key"):
-        st.caption(
-            "Пока подключена отправка текстовых публикаций GBP. "
-            "Изображения из приватной медиатеки не передаются в Metricool автоматически."
+        media_record = next(
+            (
+                item for item in list_media(db_path)
+                if str(item.get("media_key")) == str(job.get("media_key"))
+            ),
+            None,
         )
-        return
+        if not media_record:
+            st.error("Вложение задания не найдено в приватной медиатеке Publishing.")
+            return
+        media_mime = str(media_record.get("mime_type") or "").lower()
+        media_size = int(media_record.get("size_bytes") or 0)
+        if media_mime not in {"image/jpeg", "image/png"}:
+            st.warning("Для Google Business Profile сейчас поддерживаются только JPG и PNG.")
+            return
+        if not 10 * 1024 <= media_size <= 5 * 1024 * 1024:
+            st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
+            return
+        try:
+            if get_storage_provider() != "yandex_disk":
+                st.warning(
+                    "Для безопасной передачи фото в Metricool подключите хранилище Yandex Disk. "
+                    "Локальные файлы Publisher не открываются в интернет."
+                )
+                return
+        except StorageAdapterError as exc:
+            st.warning(str(exc))
+            return
+
     post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
-    if not post_text:
-        st.caption("Нельзя запланировать пустую публикацию Google Business Profile.")
+    if not post_text and not media_record:
+        st.caption("Для Google Business нужен текст или изображение.")
         return
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
@@ -740,16 +769,29 @@ def render_metricool_gbp_job_controls(
         return
 
     st.warning(
-        "Проверьте текст и время. После подтверждения Publisher создаст "
+        "Проверьте текст, изображение и время. После подтверждения Publisher создаст "
         "запланированную публикацию в календаре Metricool. Это не мгновенная публикация."
     )
     with st.expander("Предпросмотр Google Business Profile", expanded=True):
-        st.text(post_text)
+        if post_text:
+            st.text(post_text)
+        if media_record:
+            st.caption(
+                f"Изображение: {media_record.get('original_name') or 'фото'} · "
+                f"{media_record.get('mime_type')} · "
+                f"{int(media_record.get('size_bytes') or 0) / (1024 * 1024):.2f} МБ"
+            )
+            st.caption(
+                "Файл останется в приватном хранилище. Для передачи Metricool Publisher "
+                "получит краткоживущую подписанную ссылку Yandex Disk; ссылка не сохраняется."
+            )
+            st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
+        else:
+            st.caption("Бренд Metricool: Армавиртелеремонт · текстовая публикация без вложений.")
         st.caption(
             f"Время UTC: {scheduled_at_utc} · часовой пояс: "
             f"{job.get('timezone_name') or default_timezone}"
         )
-        st.caption("Бренд Metricool: Армавиртелеремонт · только текст, без вложений.")
     st.checkbox(
         "Подтверждаю создание этой запланированной публикации в Metricool",
         key=confirmed_key,
@@ -768,18 +810,35 @@ def render_metricool_gbp_job_controls(
             tools = client.list_tools()
             schedule_tool = find_scheduling_tool(tools)
             timezone_name = str(job.get("timezone_name") or default_timezone)
+            media_urls: list[str] = []
+            media_sha256 = ""
+            if media_record:
+                with materialize_media(media_dir, media_record) as media_path:
+                    image_bytes = media_path.read_bytes()
+                validate_gbp_image_bytes(
+                    image_bytes,
+                    str(media_record.get("mime_type") or ""),
+                )
+                # This is an expiring direct-download URL from the existing Bridge.
+                # It is sent only in the Metricool call and is never persisted or logged.
+                media_urls = [
+                    get_temporary_download_url(str(media_record.get("stored_name") or ""))
+                ]
+                media_sha256 = str(media_record.get("sha256") or "")
             arguments = build_gbp_schedule_arguments(
                 schedule_tool,
                 brand,
                 scheduled_at_utc=scheduled_at_utc,
                 timezone_name=timezone_name,
                 text=post_text,
+                media_urls=media_urls,
             )
             fingerprint = request_fingerprint(
                 job_id,
                 brand_identifier(brand),
                 scheduled_at_utc,
                 post_text,
+                media_sha256,
             )
             reserved, existing = reserve_gbp_schedule(
                 str(db_path), job_id, fingerprint, scheduled_at_utc
@@ -1769,7 +1828,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(confirmed_key, None)
                                 st.rerun()
 
-                render_metricool_gbp_job_controls(db_path, job, default_zone)
+                render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
                     external_gbp = (
