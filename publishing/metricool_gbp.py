@@ -98,11 +98,11 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
                 (k for k in properties if _normal(k) in {"gmbdata", "googlebusinessdata"}),
                 None,
             )
-            if gmb_data_key and gmb_data_key in item_required:
+            if gmb_data_key:
                 gmb_schema = properties[gmb_data_key]
                 if isinstance(gmb_schema, Mapping) and gmb_schema.get("type") == "object" and not gmb_schema.get("required"):
                     item_args[gmb_data_key] = {}
-                else:
+                elif gmb_data_key in item_required:
                     raise MetricoolMCPError(
                         "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
                     )
@@ -203,13 +203,14 @@ def build_gbp_schedule_arguments(
         if normalized in {"media", "mediafiles", "attachments"} and key in required:
             args[key] = []
             continue
-        if normalized in {"gmbdata", "googlebusinessdata"} and key in required:
+        if normalized in {"gmbdata", "googlebusinessdata"}:
             if isinstance(prop, Mapping) and prop.get("type") == "object" and not prop.get("required"):
                 args[key] = {}
                 continue
-            raise MetricoolMCPError(
-                "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
-            )
+            if key in required:
+                raise MetricoolMCPError(
+                    "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
+                )
 
     missing = sorted(key for key in required if key not in args)
     if not network_key:
