@@ -68,7 +68,7 @@ class TemporaryYandexLinkTests(unittest.TestCase):
             media_path = Path(temp_dir) / "clip.mp4"
             media_path.write_bytes(mp4)
             media = {
-                "stored_name": "local-clip.mp4",
+                "stored_name": "clip.mp4",
                 "original_name": "clip.mp4",
                 "mime_type": "video/mp4",
                 "size_bytes": len(mp4),
