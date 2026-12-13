@@ -264,17 +264,19 @@ class MetricoolGbpTests(unittest.TestCase):
         self.assertEqual(args["text"], "")
         self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
 
-    def test_video_with_caption_is_blocked_instead_of_silently_losing_text(self):
+    def test_video_with_caption_is_adapted_to_gallery_without_caption(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-video"
-        with self.assertRaisesRegex(MetricoolMCPError, "Текст не будет отброшен молча"):
-            build_gbp_schedule_arguments(
-                self._image_tool(), self.brand,
-                scheduled_at_utc="2026-12-13T00:35:00+00:00",
-                timezone_name="Europe/Moscow",
-                text="Короткое видео о ремонте",
-                media_urls=[url],
-                media_kind="video",
-            )
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Короткое видео о ремонте #армавиртелеремонт",
+            media_urls=[url],
+            media_kind="video",
+        )
+        self.assertEqual(args["text"], "")
+        self.assertEqual(args["media"], [url])
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
 
     def test_builds_current_metricool_mcp_info_payload(self):
         tool = MCPTool(
