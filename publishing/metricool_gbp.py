@@ -92,7 +92,27 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
         network_prop = properties.get(network_key) if network_key else None
         if isinstance(network_prop, Mapping):
             value = _network_value(network_prop)
-            return [{network_key: value}]
+            item_args = {network_key: value}
+            item_required = set(item_schema.get("required") or [])
+            gmb_data_key = next(
+                (k for k in properties if _normal(k) in {"gmbdata", "googlebusinessdata"}),
+                None,
+            )
+            if gmb_data_key and gmb_data_key in item_required:
+                gmb_schema = properties[gmb_data_key]
+                if isinstance(gmb_schema, Mapping) and gmb_schema.get("type") == "object" and not gmb_schema.get("required"):
+                    item_args[gmb_data_key] = {}
+                else:
+                    raise MetricoolMCPError(
+                        "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
+                    )
+            missing_item = sorted(item_required - set(item_args))
+            if missing_item:
+                raise MetricoolMCPError(
+                    "Схема Metricool требует неподдерживаемые поля provider: "
+                    + ", ".join(missing_item)
+                )
+            return [item_args]
     if item_schema.get("type") == "string":
         if isinstance(item_schema.get("enum"), list):
             return [_network_value(item_schema)]
@@ -183,6 +203,13 @@ def build_gbp_schedule_arguments(
         if normalized in {"media", "mediafiles", "attachments"} and key in required:
             args[key] = []
             continue
+        if normalized in {"gmbdata", "googlebusinessdata"} and key in required:
+            if isinstance(prop, Mapping) and prop.get("type") == "object" and not prop.get("required"):
+                args[key] = {}
+                continue
+            raise MetricoolMCPError(
+                "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
+            )
 
     missing = sorted(key for key in required if key not in args)
     if not network_key:
