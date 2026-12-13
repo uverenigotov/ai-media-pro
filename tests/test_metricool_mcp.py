@@ -58,6 +58,32 @@ class MetricoolMCPClientTests(unittest.TestCase):
             "tools/list",
         )
 
+    def test_google_business_profile_maps_to_gmb_provider(self):
+        brand = {"networksData": {"gbpData": "accounts/1/locations/2"}}
+        self.assertEqual(
+            MetricoolMCPClient.connected_networks(brand),
+            {"gmb"},
+        )
+        self.assertTrue(MetricoolMCPClient.is_provider_connected(brand, "gmb"))
+        self.assertFalse(MetricoolMCPClient.is_provider_connected(brand, "facebook"))
+
+    def test_parse_brands_reads_metricool_mcp_text_payload(self):
+        result = {
+            "content": [{
+                "type": "text",
+                "text": json.dumps({
+                    "data": [{
+                        "id": 123,
+                        "label": "Армавиртелеремонт",
+                        "networksData": {"gbpData": "accounts/1/locations/2"},
+                    }]
+                }, ensure_ascii=False),
+            }]
+        }
+        brands = MetricoolMCPClient.parse_brands(result)
+        self.assertEqual(brands[0]["label"], "Армавиртелеремонт")
+        self.assertTrue(MetricoolMCPClient.is_provider_connected(brands[0], "gmb"))
+
     @patch("publishing.metricool_mcp.urllib.request.urlopen")
     def test_server_error_body_is_not_exposed(self, mocked):
         import urllib.error
