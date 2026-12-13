@@ -85,10 +85,6 @@ def _metadata() -> tuple[dict[str, Any], dict[str, Any]]:
 
 def begin_authorization(redirect_uri: str | None = None) -> tuple[str, dict[str, str]]:
     """Register a public local client and return its authorization URL + one-time PKCE state."""
-    protected, metadata = _metadata()
-    registration_endpoint = metadata.get("registration_endpoint")
-    if not registration_endpoint:
-        raise MetricoolOAuthError("Metricool не объявил endpoint регистрации OAuth-клиента.")
     redirect = (redirect_uri or _secret("METRICOOL_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT_URI).strip()
     parsed = urllib.parse.urlparse(redirect)
     # Older builds registered the callback with a fixed query marker. Remove
@@ -104,6 +100,10 @@ def begin_authorization(redirect_uri: str | None = None) -> tuple[str, dict[str,
             )
     if parsed.fragment:
         raise MetricoolOAuthError("Callback Metricool не должен содержать fragment.")
+    protected, metadata = _metadata()
+    registration_endpoint = metadata.get("registration_endpoint")
+    if not registration_endpoint:
+        raise MetricoolOAuthError("Metricool не объявил endpoint регистрации OAuth-клиента.")
     configured_redirect = bool(_secret("METRICOOL_OAUTH_REDIRECT_URI"))
     local_callback = parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
     hosted_callback = parsed.scheme == "https" and bool(parsed.hostname) and (
