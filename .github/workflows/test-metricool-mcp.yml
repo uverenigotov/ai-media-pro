@@ -1,0 +1,33 @@
+name: Metricool MCP isolated tests
+
+on:
+  pull_request:
+    paths:
+      - "publishing/metricool_mcp.py"
+      - "tests/test_metricool_mcp.py"
+      - ".github/workflows/test-metricool-mcp.yml"
+  push:
+    branches:
+      - "feature/metricool-free-mcp-integration"
+    paths:
+      - "publishing/metricool_mcp.py"
+      - "tests/test_metricool_mcp.py"
+      - ".github/workflows/test-metricool-mcp.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  metricool-mcp-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile isolated client
+        run: python -m py_compile publishing/metricool_mcp.py tests/test_metricool_mcp.py
+      - name: Run isolated unit tests
+        run: python -m unittest discover -s tests -p "test_metricool_mcp.py" -v
