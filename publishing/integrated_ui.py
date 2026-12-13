@@ -167,12 +167,36 @@ def _asset_upload_name(asset: dict[str, Any]) -> str:
 
 
 def _vk_media_scope_available(tokens: Any) -> bool:
-    """Only treat a session as media-authorized when explicit VK ID scopes were requested."""
+    """Return True only when VK's token response explicitly includes both media scopes.
+
+    Locally remembered requested_scope is deliberately not treated as a grant:
+    only the scope field returned by VK can support this informational check.
+    Actual method access is verified separately by calling the relevant VK API method.
+    """
     if not isinstance(tokens, dict):
         return False
-    scope = str(tokens.get("requested_scope") or tokens.get("scope") or "")
-    scopes = set(scope.replace(",", " ").split())
+    scope_value = tokens.get("scope")
+    if isinstance(scope_value, (list, tuple, set)):
+        scopes = {str(item).strip() for item in scope_value if str(item).strip()}
+    elif isinstance(scope_value, str):
+        scopes = set(scope_value.replace(",", " ").split())
+    else:
+        return False
     return {"photos", "videos"}.issubset(scopes)
+
+
+def _vk_media_token_available(tokens: Any) -> bool:
+    """A connected user access token is enough to offer a live VK API check."""
+    return isinstance(tokens, dict) and bool(str(tokens.get("access_token") or "").strip())
+
+
+def _vk_media_scope_status(tokens: Any) -> str:
+    """Describe only the grant metadata VK actually returned, never requested scopes."""
+    if not isinstance(tokens, dict) or not tokens.get("scope"):
+        return "VK ID не передал фактический список разрешений; доступ проверяется вызовом VK API."
+    if _vk_media_scope_available(tokens):
+        return "В ответе VK ID указаны photos/videos; доступ к методу всё равно проверяется отдельно."
+    return "В ответе VK ID не подтверждены оба разрешения photos/videos; проверка метода VK API покажет фактический доступ."
 
 
 def _clean_text(value: Any) -> str:
@@ -978,9 +1002,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.session_state[vk_oauth_key] = tokens
             st.session_state[vk_profile_key] = profile
             scope_notice = (
-                "Запрошены photos/videos для загрузки вложений; публикация на стене по-прежнему выполняется токеном сообщества."
-                if _vk_media_scope_available(tokens)
-                else "Права на публикацию стены не запрашивались."
+                _vk_media_scope_status(tokens)
+                + " Публикация на стене по-прежнему выполняется отдельным токеном сообщества."
             )
             st.success(
                 f"VK ID подключён: {profile['account_name']} · ID {profile['account_id']}. "
@@ -1114,8 +1137,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         except VkAdapterError as exc:
             st.error(str(exc))
     active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
-    if _vk_media_scope_available(active_media_tokens):
-        st.success("VK ID подключён. Права photos/videos запрошены; фактический доступ VK API ещё не проверен.")
+    if _vk_media_token_available(active_media_tokens):
+        st.info("VK ID подключён. " + _vk_media_scope_status(active_media_tokens))
         if st.button(
             "🧪 Проверить доступ VK к загрузке фото (без публикации)",
             key="publishing_vk_media_permission_check",
@@ -1744,8 +1767,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     retry_mode = bool(delivery and delivery.get("status") == "failed")
                     if not is_vk_community_configured():
                         st.caption("Отправка недоступна: не настроен токен сообщества VK.")
-                    elif job.get("media_key") and not _vk_media_scope_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
-                        st.caption("Для вложения сначала подключите VK ID с правами загрузки фото и видео в блоке «Личный профиль VK».")
+                    elif job.get("media_key") and not _vk_media_token_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
+                        st.caption("Для вложения сначала подключите личный профиль VK ID в блоке «Личный профиль VK». Фактический доступ к загрузке проверяется ответом VK API.")
                     else:
                         armed_key = f"vk_publish_armed_{job['job_id']}"
                         confirmed_key = f"vk_publish_confirm_{job['job_id']}"
