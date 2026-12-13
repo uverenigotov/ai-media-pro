@@ -334,7 +334,13 @@ class YandexDiskBridge:
         """Return a short-lived, signed Yandex download URL without publishing the file."""
         if not path or Path(path).name != path:
             raise StorageAdapterError("Некорректный путь удалённого медиа.")
-        result = _bridge_request({"action": "get", "path": path})
+        try:
+            # New Bridge versions can return a signed URL directly for any file size.
+            result = _bridge_request({"action": "download_link", "path": path})
+        except BridgeRequestError:
+            # Backward compatibility: the current deployed Bridge only returns
+            # download_url for files larger than its inline threshold.
+            result = _bridge_request({"action": "get", "path": path})
         if result.get("inline") is True or result.get("content_base64"):
             raise StorageAdapterError(
                 "Этот файл меньше или равен 3 МиБ: текущий Yandex Disk Bridge возвращает его "
