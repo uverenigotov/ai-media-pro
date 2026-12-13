@@ -718,22 +718,21 @@ def render_metricool_gbp_job_controls(
             return
         media_mime = str(media_record.get("mime_type") or "").lower()
         media_size = int(media_record.get("size_bytes") or 0)
-        if media_mime not in {"image/jpeg", "image/png"}:
-            st.warning("Для Google Business Profile сейчас поддерживаются только JPG и PNG.")
-            return
-        if not 10 * 1024 <= media_size <= 5 * 1024 * 1024:
-            st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
-            return
-        try:
-            if get_storage_provider() != "yandex_disk":
-                st.warning(
-                    "Для безопасной передачи фото в Metricool подключите хранилище Yandex Disk. "
-                    "Локальные файлы Publisher не открываются в интернет."
-                )
+        media_is_video = media_mime in {"video/mp4", "video/quicktime", "image/gif"}
+        if media_is_video:
+            if media_size <= 0 or media_size > 75 * 1024 * 1024:
+                st.warning("Размер видео для Google Business Profile не должен превышать 75 МБ.")
                 return
-        except StorageAdapterError as exc:
-            st.warning(str(exc))
-            return
+            if not (_clean_text(job.get("caption")) or _clean_text(job.get("title"))):
+                st.warning("Для видео в Google Business Profile требуется текст публикации.")
+                return
+        else:
+            if media_mime not in {"image/jpeg", "image/png"}:
+                st.warning("Для Google Business Profile подходят JPG, PNG, MP4, MOV или GIF.")
+                return
+            if not 10 * 1024 <= media_size <= 5 * 1024 * 1024:
+                st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
+                return
 
     post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
     if not post_text and not media_record:
@@ -791,17 +790,28 @@ def render_metricool_gbp_job_controls(
         if post_text:
             st.text(post_text)
         if media_record:
+            media_kind = "video" if media_mime in {"video/mp4", "video/quicktime", "image/gif"} else "image"
             st.caption(
-                f"Изображение: {media_record.get('original_name') or 'фото'} · "
-                f"{media_record.get('mime_type')} · "
-                f"{int(media_record.get('size_bytes') or 0) / (1024 * 1024):.2f} МБ"
+                f"{'Видео' if media_kind == 'video' else 'Изображение'}: "
+                f"{media_record.get('original_name') or 'медиа'} · {media_mime} · "
+                f"{media_size / (1024 * 1024):.2f} МБ"
             )
+            try:
+                with materialize_media(media_dir, media_record) as preview_path:
+                    if media_kind == "video":
+                        st.video(str(preview_path))
+                    elif media_mime in {"image/jpeg", "image/png"}:
+                        st.image(str(preview_path), use_container_width=True)
+            except (OSError, StorageAdapterError):
+                st.caption("Предпросмотр файла сейчас недоступен.")
             st.caption(
-                "Файл останется в приватной папке. Publisher запросит краткоживущую ссылку "
-                "Yandex Disk и передаст её Metricool; ссылка не сохраняется. Для файлов до "
-                "3 МиБ требуется поддержка действия download_link в Bridge."
+                "При подтверждении Publisher подготовит краткоживущую HTTPS-ссылку через "
+                "Яндекс Бридж. Файл и папка не публикуются, ссылка не сохраняется."
             )
-            st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
+            if media_kind == "video":
+                st.caption("Тип GBP: публикация с видео и текстом.")
+            else:
+                st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
         else:
             st.caption("Бренд Metricool: Армавиртелеремонт · текстовая публикация без вложений.")
         st.caption(
@@ -831,15 +841,14 @@ def render_metricool_gbp_job_controls(
             if media_record:
                 with materialize_media(media_dir, media_record) as media_path:
                     image_bytes = media_path.read_bytes()
-                validate_gbp_image_bytes(
-                    image_bytes,
-                    str(media_record.get("mime_type") or ""),
-                )
-                # This is an expiring direct-download URL from the existing Bridge.
-                # It is sent only in the Metricool call and is never persisted or logged.
-                media_urls = [
-                    get_temporary_download_url(str(media_record.get("stored_name") or ""))
-                ]
+                media_mime = str(media_record.get("mime_type") or "").lower()
+                media_kind = "video" if media_mime in {"video/mp4", "video/quicktime", "image/gif"} else "image"
+                if media_kind == "video":
+                    validate_gbp_video_bytes(image_bytes, media_mime)
+                else:
+                    validate_gbp_image_bytes(image_bytes, media_mime)
+                # The signed URL is used only in the Metricool call; it is never stored or shown.
+                media_urls = [get_metricool_media_url(media_dir, media_record)]
                 media_sha256 = str(media_record.get("sha256") or "")
             arguments = build_gbp_schedule_arguments(
                 schedule_tool,
@@ -848,6 +857,7 @@ def render_metricool_gbp_job_controls(
                 timezone_name=timezone_name,
                 text=post_text,
                 media_urls=media_urls,
+                media_kind=media_kind if media_record else "image",
             )
             fingerprint = request_fingerprint(
                 job_id,
