@@ -104,6 +104,13 @@ def delete_oauth_tokens() -> None:
         return
     with connect("unused") as conn:
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS publishing_metricool_tokens (
+                token_key TEXT PRIMARY KEY,
+                encrypted_payload TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
             "DELETE FROM publishing_metricool_tokens WHERE token_key=?",
             (TOKEN_KEY,),
         )
