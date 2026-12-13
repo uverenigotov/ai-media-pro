@@ -203,7 +203,7 @@ def get_publishing_calendar_jobs():
 
         title = str(row["title"] or "").strip()
         if not title:
-            title = str(row["caption"] or "").strip().replace("\n", " ")[:90]
+            title = str(row["caption"] or "").strip().replace("\\n", " ")[:90]
         scheduled_jobs.append({
             "job_id": str(row["job_id"]),
             "source_post_id": str(row["source_post_id"]) if row["source_post_id"] is not None else "",
