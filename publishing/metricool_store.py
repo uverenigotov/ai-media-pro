@@ -136,19 +136,20 @@ def reserve_gbp_schedule(
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        inserted = conn.execute(
+            """INSERT INTO metricool_gbp_deliveries
+               (job_id, status, request_fingerprint, scheduled_at_utc, updated_at)
+               VALUES (?, 'submitting', ?, ?, CURRENT_TIMESTAMP)
+               ON CONFLICT(job_id) DO NOTHING""",
+            (job_id, request_fingerprint, scheduled_at_utc),
+        )
+        if int(getattr(inserted, "rowcount", 0) or 0) == 1:
+            return True, None
         existing = conn.execute(
             "SELECT * FROM metricool_gbp_deliveries WHERE job_id=?",
             (job_id,),
         ).fetchone()
-        if existing:
-            return False, dict(existing)
-        conn.execute(
-            """INSERT INTO metricool_gbp_deliveries
-               (job_id, status, request_fingerprint, scheduled_at_utc, updated_at)
-               VALUES (?, 'submitting', ?, ?, CURRENT_TIMESTAMP)""",
-            (job_id, request_fingerprint, scheduled_at_utc),
-        )
-    return True, None
+        return False, dict(existing) if existing else None
 
 
 def get_gbp_schedule(db_path: str, job_id: str) -> dict[str, Any] | None:
