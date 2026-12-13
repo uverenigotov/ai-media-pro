@@ -278,7 +278,18 @@ def load_tokens(path: str | Path | None = None) -> dict[str, Any] | None:
         decoded = json.loads(cipher.decrypt(target.read_bytes()).decode("utf-8"))
     except Exception:
         raise MetricoolOAuthError("Не удалось расшифровать сохранённую авторизацию Metricool.") from None
-    return decoded if isinstance(decoded, dict) else None
+    if not isinstance(decoded, dict):
+        return None
+    try:
+        from publishing.store import get_database_provider
+        if get_database_provider() == "neon_postgresql":
+            from publishing.metricool_store import save_oauth_tokens
+            save_oauth_tokens(decoded)
+    except Exception:
+        raise MetricoolOAuthError(
+            "Локальная авторизация Metricool прочитана, но её перенос в постоянное хранилище не удался."
+        ) from None
+    return decoded
 
 
 def clear_tokens(path: str | Path | None = None) -> None:
