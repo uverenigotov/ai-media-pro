@@ -1,0 +1,106 @@
+name: Yandex Direct read-only access check
+
+on:
+  push:
+    branches:
+      - feature/serp-monitor
+    paths:
+      - ".github/workflows/yandex-direct-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-direct-access:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mask OAuth token
+        shell: bash
+        env:
+          DIRECT_TOKEN: ${{ secrets.SERP_YANDEX_DIRECT_TOKEN }}
+        run: |
+          if [ -z "$DIRECT_TOKEN" ]; then
+            echo "::error::Repository secret SERP_YANDEX_DIRECT_TOKEN is missing."
+            exit 1
+          fi
+          echo "::add-mask::$DIRECT_TOKEN"
+
+      - name: Read own Yandex Direct campaigns
+        shell: bash
+        env:
+          DIRECT_TOKEN: ${{ secrets.SERP_YANDEX_DIRECT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          token = os.environ.get("DIRECT_TOKEN", "").strip()
+          if not token:
+              print("ERROR: SERP_YANDEX_DIRECT_TOKEN is not configured.")
+              sys.exit(1)
+
+          url = "https://api.direct.yandex.com/json/v501/campaigns"
+          payload = {
+              "method": "get",
+              "params": {
+                  "SelectionCriteria": {},
+                  "FieldNames": ["Id", "Name"]
+              }
+          }
+          request = urllib.request.Request(
+              url,
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept-Language": "ru",
+                  "Content-Type": "application/json; charset=utf-8",
+              },
+              method="POST",
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  data = json.loads(response.read().decode("utf-8"))
+                  request_id = response.headers.get("RequestId", "не указан")
+          except urllib.error.HTTPError as exc:
+              body = exc.read().decode("utf-8", errors="replace")
+              try:
+                  error_data = json.loads(body)
+                  err = error_data.get("error", {})
+                  print(
+                      "Yandex Direct API error:",
+                      err.get("error_code", exc.code),
+                      err.get("error_string", "HTTP error"),
+                      err.get("error_detail", ""),
+                  )
+                  print("RequestId:", err.get("request_id", "не указан"))
+              except json.JSONDecodeError:
+                  print(f"Yandex Direct HTTP error: {exc.code}")
+              sys.exit(1)
+          except Exception as exc:
+              print(f"Connection/request error: {type(exc).__name__}: {exc}")
+              sys.exit(1)
+
+          if "error" in data:
+              err = data["error"]
+              print(
+                  "Yandex Direct API error:",
+                  err.get("error_code"),
+                  err.get("error_string"),
+                  err.get("error_detail", ""),
+              )
+              print("RequestId:", err.get("request_id", "не указан"))
+              sys.exit(1)
+
+          campaigns = data.get("result", {}).get("Campaigns", [])
+          print("SUCCESS: Yandex Direct API access confirmed.")
+          print("Campaign count:", len(campaigns))
+          print("RequestId:", request_id)
+          for campaign in campaigns:
+              print(f"- {campaign.get('Name', '(без названия)')} (ID: {campaign.get('Id')})")
+          print("Read-only check complete. No campaign settings were changed.")
+          PY
