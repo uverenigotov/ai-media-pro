@@ -200,9 +200,19 @@ class MetricoolGbpTests(unittest.TestCase):
         self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
 
     def test_refuses_to_drop_media_when_tool_schema_has_no_media_field(self):
+        properties = dict(self.tool.input_schema["properties"])
+        properties.pop("media", None)
+        tool_without_media = MCPTool(
+            name=self.tool.name,
+            description=self.tool.description,
+            input_schema={
+                **self.tool.input_schema,
+                "properties": properties,
+            },
+        )
         with self.assertRaises(MetricoolMCPError):
             build_gbp_schedule_arguments(
-                self.tool, self.brand,
+                tool_without_media, self.brand,
                 scheduled_at_utc="2026-12-13T00:35:00+00:00",
                 timezone_name="Europe/Moscow",
                 text="Текст",
