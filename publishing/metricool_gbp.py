@@ -1,0 +1,212 @@
+"""Safe Google Business Profile scheduling through the existing Metricool MCP connection."""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime
+from typing import Any, Mapping
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from publishing.metricool_mcp import MCPTool, MetricoolMCPError
+
+
+_GBP_NETWORK_ALIASES = {
+    "gmb", "googlebusiness", "googlebusinessprofile", "googlemybusiness",
+}
+
+
+def _normal(value: str) -> str:
+    return "".join(ch for ch in str(value).casefold() if ch.isalnum())
+
+
+def _brand_id(brand: Mapping[str, Any]) -> str:
+    for key in ("blogId", "blog_id", "blogID", "brand_id", "brandId", "id"):
+        value = brand.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    raise MetricoolMCPError("Metricool не вернул идентификатор бренда для планирования.")
+
+
+def find_gbp_brand(brands: list[dict[str, Any]], preferred_name: str = "Армавиртелеремонт") -> dict[str, Any]:
+    connected = [
+        brand for brand in brands
+        if isinstance(brand, dict)
+        and bool(brand.get("networksData"))
+        and "gmb" in _connected_networks(brand)
+    ]
+    if not connected:
+        raise MetricoolMCPError("В Metricool не найден бренд с подключённым Google Business Profile.")
+    preferred = [
+        brand for brand in connected
+        if str(brand.get("label") or brand.get("name") or "").strip().casefold()
+        == preferred_name.casefold()
+    ]
+    if len(preferred) == 1:
+        return preferred[0]
+    if len(connected) == 1:
+        return connected[0]
+    names = ", ".join(
+        str(item.get("label") or item.get("name") or _brand_id(item))
+        for item in connected
+    )
+    raise MetricoolMCPError(
+        "В Metricool найдено несколько брендов с Google Business Profile. "
+        f"Нужно выбрать бренд в настройках Publisher: {names}."
+    )
+
+
+def _connected_networks(brand: Mapping[str, Any]) -> set[str]:
+    networks = brand.get("networksData")
+    if not isinstance(networks, Mapping):
+        return set()
+    return {"gmb"} if networks.get("gbpData") else set()
+
+
+def _network_value(schema: Mapping[str, Any]) -> Any:
+    """Choose GBP only when the MCP schema declares a compatible network value."""
+    item_schema = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
+    if item_schema.get("type") == "object":
+        properties = item_schema.get("properties") or {}
+        network_prop = next(
+            (v for k, v in properties.items() if _normal(k) in {"network", "provider"}),
+            None,
+        )
+        if isinstance(network_prop, Mapping):
+            value = _network_value(network_prop)
+            return [{next(k for k in properties if _normal(k) in {"network", "provider"}): value}]
+    enum = schema.get("enum")
+    if isinstance(enum, list):
+        for candidate in enum:
+            if _normal(str(candidate)) in _GBP_NETWORK_ALIASES:
+                return candidate
+        raise MetricoolMCPError(
+            "Схема Metricool не содержит допустимого значения сети Google Business Profile."
+        )
+    description = str(schema.get("description") or "").casefold()
+    if any(term in description for term in ("google business profile", "google my business", "gmb")):
+        return "google_business"
+    raise MetricoolMCPError(
+        "Metricool не объявил допустимый идентификатор Google Business Profile "
+        "в схеме инструмента планирования. Отправка остановлена без создания поста."
+    )
+
+
+def _local_datetime(scheduled_at_utc: str, timezone_name: str) -> str:
+    try:
+        zone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Неизвестный часовой пояс: {timezone_name}") from exc
+    value = datetime.fromisoformat(str(scheduled_at_utc).replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        raise ValueError("Время публикации должно быть сохранено в UTC с часовым поясом.")
+    return value.astimezone(zone).isoformat(timespec="seconds")
+
+
+def build_gbp_schedule_arguments(
+    tool: MCPTool,
+    brand: Mapping[str, Any],
+    *,
+    scheduled_at_utc: str,
+    timezone_name: str,
+    text: str,
+) -> dict[str, Any]:
+    """Build only arguments explicitly supported by the discovered MCP input schema."""
+    schema = tool.input_schema or {}
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        raise MetricoolMCPError("Metricool не вернул схему аргументов инструмента планирования.")
+
+    args: dict[str, Any] = {}
+    required = set(schema.get("required") or [])
+    local_date = _local_datetime(scheduled_at_utc, timezone_name)
+    brand_id = _brand_id(brand)
+
+    aliases = {
+        "blogid": brand_id,
+        "blog_id": brand_id,
+        "brandid": brand_id,
+        "brand_id": brand_id,
+        "date": local_date,
+        "publicationdate": local_date,
+        "publication_date": local_date,
+        "datetime": local_date,
+        "date_time": local_date,
+        "timezone": timezone_name,
+        "timezone_name": timezone_name,
+        "text": str(text).strip(),
+        "caption": str(text).strip(),
+        "content": str(text).strip(),
+    }
+
+    network_key = None
+    for key, prop in properties.items():
+        normalized = _normal(key)
+        if normalized in {"networks", "providers", "socialnetworks", "social_networks", "network"}:
+            network_key = key
+            args[key] = _network_value(prop if isinstance(prop, Mapping) else {})
+            continue
+        if normalized in aliases:
+            args[key] = aliases[normalized]
+            continue
+        if normalized in {"media", "mediafiles", "attachments"} and key in required:
+            args[key] = []
+            continue
+
+    missing = sorted(key for key in required if key not in args)
+    if not network_key:
+        raise MetricoolMCPError("Схема Metricool не содержит поля выбора социальных сетей.")
+    if missing:
+        raise MetricoolMCPError(
+            "Инструмент Metricool требует неподдерживаемые Publisher поля: "
+            + ", ".join(missing)
+            + ". Отправка остановлена."
+        )
+    if not args.get(next((k for k in args if _normal(k) in {"text", "caption", "content"}), ""), "").strip():
+        raise ValueError("Нельзя запланировать пустую публикацию Google Business Profile.")
+    return args
+
+
+def find_scheduling_tool(tools: list[MCPTool]) -> MCPTool:
+    candidates = ("create_scheduled_post", "createScheduledPost", "schedule_post", "schedulePost")
+    for name in candidates:
+        match = next((tool for tool in tools if tool.name == name), None)
+        if match:
+            return match
+    raise MetricoolMCPError(
+        "Metricool не предоставил инструмент create_scheduled_post. "
+        "Проверьте доступность планировщика в подключении MCP."
+    )
+
+
+def parse_schedule_result(result: Mapping[str, Any]) -> dict[str, str]:
+    """Extract Metricool's planner URL and remote ID without assuming one response wrapper."""
+    found: dict[str, str] = {}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                normalized = _normal(str(key))
+                if normalized in {"plannerurl", "posturl", "url"} and isinstance(item, str):
+                    if item.startswith("https://") and not found.get("planner_url"):
+                        found["planner_url"] = item
+                elif normalized in {"postid", "id", "uuid"} and item is not None:
+                    if not found.get("post_id"):
+                        found["post_id"] = str(item)
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+        elif isinstance(value, str):
+            try:
+                decoded = json.loads(value)
+            except (TypeError, json.JSONDecodeError):
+                return
+            visit(decoded)
+
+    visit(result)
+    return found
+
+
+def request_fingerprint(job_id: str, brand_id: str, scheduled_at_utc: str, text: str) -> str:
+    payload = "\\0".join((job_id, brand_id, scheduled_at_utc, text.strip()))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
