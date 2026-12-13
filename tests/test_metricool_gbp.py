@@ -251,26 +251,64 @@ class MetricoolGbpTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "10 КБ"):
             validate_gbp_image_bytes(b"x" * 100, "image/jpeg")
 
-    def test_video_uses_post_type_and_requires_text(self):
+    def test_video_uses_photo_gallery_type_without_caption(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-video"
         args = build_gbp_schedule_arguments(
             self._image_tool(), self.brand,
             scheduled_at_utc="2026-12-13T00:35:00+00:00",
             timezone_name="Europe/Moscow",
-            text="Короткое видео о ремонте",
+            text="",
             media_urls=[url],
             media_kind="video",
         )
-        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
-        with self.assertRaisesRegex(ValueError, "требуется текст"):
+        self.assertEqual(args["text"], "")
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+
+    def test_video_with_caption_is_blocked_instead_of_silently_losing_text(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-video"
+        with self.assertRaisesRegex(MetricoolMCPError, "Текст не будет отброшен молча"):
             build_gbp_schedule_arguments(
                 self._image_tool(), self.brand,
                 scheduled_at_utc="2026-12-13T00:35:00+00:00",
                 timezone_name="Europe/Moscow",
-                text="",
+                text="Короткое видео о ремонте",
                 media_urls=[url],
                 media_kind="video",
             )
+
+    def test_builds_current_metricool_mcp_info_payload(self):
+        tool = MCPTool(
+            name="createScheduledPost",
+            description="Schedule a post using a JSON info payload",
+            input_schema={
+                "type": "object",
+                "required": ["blogId", "date", "info"],
+                "properties": {
+                    "blogId": {"type": "integer"},
+                    "date": {"type": "string"},
+                    "info": {"type": "string"},
+                },
+            },
+        )
+        url = "https://downloader.disk.yandex.ru/disk/signed-example"
+        args = build_gbp_schedule_arguments(
+            tool, self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Пост с фото",
+            media_urls=[url],
+        )
+        import json
+        info = json.loads(args["info"])
+        self.assertEqual(args["blogId"], 12345)
+        self.assertEqual(args["date"], "2026-12-13T03:35:00+03:00")
+        self.assertEqual(info["media"], [url])
+        self.assertEqual(info["text"], "Пост с фото")
+        self.assertEqual(info["providers"], [{"network": "gmb", "gmbData": {"type": "publication"}}])
+        self.assertEqual(info["publicationDate"], {
+            "dateTime": "2026-12-13T03:35:00",
+            "timezone": "Europe/Moscow",
+        })
 
     def test_validates_gbp_mp4_container_and_size(self):
         mp4 = b"\x00\x00\x00\x18ftypisom" + b"0" * 2048
