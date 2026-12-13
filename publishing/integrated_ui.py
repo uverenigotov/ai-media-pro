@@ -55,6 +55,7 @@ from social_connector.vk import (
     vk_id_user_info,
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
+from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from social_connector.vk_media import (
     check_vk_wall_photo_upload_permission,
     upload_vk_wall_photo,
@@ -473,6 +474,51 @@ def publish_telegram_draft_job(
         raise TelegramAdapterError(safe_message) from exc
 
 
+def render_metricool_connection_panel() -> None:
+    """Read-only Metricool diagnostics inside the existing Publisher."""
+    with st.expander("Metricool — подключение бренда и площадок", expanded=False):
+        client = MetricoolMCPClient()
+        if not client.configured:
+            st.info(
+                "Metricool OAuth ещё не подключён к Publisher. "
+                "Не вставляйте пароль или токен в поля публикации. "
+                "Сначала будет завершён безопасный OAuth 2.1 hand-off."
+            )
+            st.caption(
+                "Пока доступна только диагностика при наличии runtime-секрета "
+                "METRICOOL_MCP_ACCESS_TOKEN. Публикации из этого блока не отправляются."
+            )
+            return
+
+        st.caption("Проверка только чтение: получение брендов и подключённых площадок.")
+        if st.button("Проверить Metricool", key="publishing_metricool_readonly_check"):
+            try:
+                result = client.get_brands()
+                brands = client.parse_brands(result)
+                if not brands:
+                    st.warning(
+                        "Metricool ответил, но список брендов не удалось распознать. "
+                        "Публикации не выполнялись."
+                    )
+                    return
+                for brand in brands:
+                    brand_name = str(brand.get("label") or brand.get("name") or "Бренд")
+                    brand_id = str(brand.get("id") or "—")
+                    networks = sorted(client.connected_networks(brand))
+                    st.markdown(f"**{brand_name}** · ID {brand_id}")
+                    st.caption(
+                        "Подключённые сети: "
+                        + (", ".join(networks) if networks else "не обнаружены")
+                    )
+                    if client.is_provider_connected(brand, "gmb"):
+                        st.success("Google Business Profile подключён к этому бренду (provider: gmb).")
+                st.success(
+                    "Проверка Metricool завершена. Ни одна публикация не создавалась и не отправлялась."
+                )
+            except MetricoolMCPError as exc:
+                st.error(f"Metricool: {exc}")
+
+
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
     root = Path(app_dir).resolve()
     db_path = Path(os.getenv("PUBLISHING_DB_PATH", root / "data" / "publishing.sqlite3"))
@@ -492,6 +538,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         return
 
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
+    render_metricool_connection_panel()
     st.caption(
         "VK: ручная отправка текстовых черновиков · остальные площадки: подготовка и очередь"
     )
