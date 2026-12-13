@@ -330,6 +330,26 @@ class YandexDiskBridge:
             "modified": result.get("modified"),
         }
 
+    def get_temporary_download_url(self, path: str) -> str:
+        """Return a short-lived, signed Yandex download URL without publishing the file."""
+        if not path or Path(path).name != path:
+            raise StorageAdapterError("Некорректный путь удалённого медиа.")
+        result = _bridge_request({"action": "get", "path": path})
+        download_url = str(result.get("download_url") or "")
+        parsed = urlsplit(download_url)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or not host
+            or not host.endswith((".yandex.ru", ".yandex.net"))
+            or parsed.username
+            or parsed.password
+        ):
+            raise StorageAdapterError(
+                "Yandex Disk Bridge не вернул безопасную временную HTTPS-ссылку на файл."
+            )
+        return download_url
+
     def upload_stream(
         self,
         upload: BinaryIO,
@@ -506,6 +526,22 @@ class StorageAdapter:
             "content_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
             "size": path.stat().st_size,
         }
+
+
+def get_temporary_download_url(stored_name: str) -> str:
+    """Get an expiring direct-download URL for a remote Yandex Disk media item.
+
+    Local filesystem media is deliberately not exposed through a public endpoint.
+    The returned signed URL must be used immediately and must never be persisted
+    or displayed to the user.
+    """
+    if not stored_name.startswith(REMOTE_PREFIX):
+        raise StorageAdapterError(
+            "Для передачи изображения в Metricool требуется хранилище Yandex Disk. "
+            "Локальные файлы Publisher не открываются в интернет."
+        )
+    remote_path = stored_name[len(REMOTE_PREFIX):]
+    return YandexDiskBridge().get_temporary_download_url(remote_path)
 
 
 def save_upload(
