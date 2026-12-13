@@ -63,7 +63,7 @@ class ZmeelovBusinessRegistryTests(unittest.TestCase):
         self.assertEqual(business["name"], "Обновлённый проект")
         self.assertEqual(business["is_active"], 0)
         self.assertEqual(business["campaign_count"], 1)
-        self.assertEqual(list_businesses(self.db_path, include_inactive=False)[0]["name"], "Армавиртелеремонт")
+        self.assertEqual({item["name"] for item in list_businesses(self.db_path, include_inactive=False)}, {"Армавиртелеремонт", "Vibe Coding"})
         self.assertEqual(list_campaign_assignments(self.db_path)[0]["business_name"], "Обновлённый проект")
 
     def test_campaign_id_must_be_numeric_and_business_must_exist(self):
