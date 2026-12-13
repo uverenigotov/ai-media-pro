@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime
+from io import BytesIO
+from urllib.parse import urlsplit
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -80,7 +82,33 @@ def _typed_value(schema: Mapping[str, Any], value: Any) -> Any:
     return value
 
 
-def _network_value(schema: Mapping[str, Any]) -> Any:
+def _gmb_data_value(schema: Mapping[str, Any], post_type: str) -> dict[str, Any]:
+    """Build the provider-specific GBP payload only from fields in Metricool's schema."""
+    if schema.get("type") != "object":
+        raise MetricoolMCPError("Схема Metricool для gmbData имеет неподдерживаемый формат.")
+    properties = schema.get("properties") or {}
+    if not isinstance(properties, Mapping):
+        raise MetricoolMCPError("Metricool вернул некорректную схему gmbData.")
+    result: dict[str, Any] = {}
+    type_key = next((key for key in properties if _normal(key) in {"type", "posttype"}), None)
+    if type_key:
+        type_schema = properties[type_key]
+        enum = type_schema.get("enum") if isinstance(type_schema, Mapping) else None
+        if isinstance(enum, list) and post_type not in enum:
+            raise MetricoolMCPError(
+                f"Схема Metricool не разрешает тип GBP-публикации «{post_type}»."
+            )
+        result[type_key] = post_type
+    required = set(schema.get("required") or [])
+    missing = sorted(required - set(result))
+    if missing:
+        raise MetricoolMCPError(
+            "Metricool требует неподдерживаемые поля gmbData: " + ", ".join(missing)
+        )
+    return result
+
+
+def _network_value(schema: Mapping[str, Any], gmb_post_type: str = "publication") -> Any:
     """Choose GBP only when the MCP schema declares a compatible network value."""
     item_schema = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
     if item_schema.get("type") == "object":
@@ -91,7 +119,7 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
         )
         network_prop = properties.get(network_key) if network_key else None
         if isinstance(network_prop, Mapping):
-            value = _network_value(network_prop)
+            value = _network_value(network_prop, gmb_post_type)
             item_args = {network_key: value}
             item_required = set(item_schema.get("required") or [])
             gmb_data_key = next(
@@ -100,11 +128,11 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
             )
             if gmb_data_key:
                 gmb_schema = properties[gmb_data_key]
-                if isinstance(gmb_schema, Mapping) and gmb_schema.get("type") == "object" and not gmb_schema.get("required"):
-                    item_args[gmb_data_key] = {}
+                if isinstance(gmb_schema, Mapping) and gmb_schema.get("type") == "object":
+                    item_args[gmb_data_key] = _gmb_data_value(gmb_schema, gmb_post_type)
                 elif gmb_data_key in item_required:
                     raise MetricoolMCPError(
-                        "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
+                        "Metricool требует gmbData в неподдерживаемом формате."
                     )
             missing_item = sorted(item_required - set(item_args))
             if missing_item:
@@ -115,9 +143,7 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
             return [item_args]
     if item_schema.get("type") == "string":
         if isinstance(item_schema.get("enum"), list):
-            return [_network_value(item_schema)]
-        # The existing Publisher network registry maps GBP's gbpData to "gmb".
-        # Use that established provider only when Metricool leaves the schema open.
+            return [_network_value(item_schema, gmb_post_type)]
         return ["gmb"]
     enum = schema.get("enum")
     if isinstance(enum, list):
@@ -136,8 +162,29 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
         return ["gmb"]
     raise MetricoolMCPError(
         "Metricool не объявил допустимый идентификатор Google Business Profile "
-        "в схеме инструмента планирования. Отправка остановлена без создания поста."
+        "в схеме инструмента планирования. Отправка остановлена."
     )
+
+
+def _media_values(schema: Mapping[str, Any], media_urls: list[str]) -> list[Any]:
+    if schema.get("type") not in {"array", None}:
+        raise MetricoolMCPError("Поле media в схеме Metricool не является массивом.")
+    item_schema = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
+    if item_schema.get("type") == "object":
+        properties = item_schema.get("properties") or {}
+        url_key = next((key for key in properties if _normal(key) in {"url", "mediaurl"}), None)
+        if not url_key:
+            raise MetricoolMCPError("Схема Metricool не указывает поле URL для media.")
+        required = set(item_schema.get("required") or [])
+        missing = sorted(required - {url_key})
+        if missing:
+            raise MetricoolMCPError(
+                "Схема Metricool требует неподдерживаемые поля media: " + ", ".join(missing)
+            )
+        return [{url_key: url} for url in media_urls]
+    if item_schema.get("type") in {"string", None}:
+        return list(media_urls)
+    raise MetricoolMCPError("Схема Metricool содержит неподдерживаемый формат media.")
 
 
 def _local_datetime(scheduled_at_utc: str, timezone_name: str) -> str:
@@ -158,6 +205,7 @@ def build_gbp_schedule_arguments(
     scheduled_at_utc: str,
     timezone_name: str,
     text: str,
+    media_urls: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build only arguments explicitly supported by the discovered MCP input schema."""
     schema = tool.input_schema or {}
@@ -165,6 +213,16 @@ def build_gbp_schedule_arguments(
     if not isinstance(properties, Mapping):
         raise MetricoolMCPError("Metricool не вернул схему аргументов инструмента планирования.")
 
+    clean_text = str(text or "").strip()
+    urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
+    for url in urls:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
+    if not clean_text and not urls:
+        raise ValueError("Для GBP нужна публикация с текстом или изображением.")
+
+    gmb_post_type = "publication" if clean_text else "photo"
     args: dict[str, Any] = {}
     required = set(schema.get("required") or [])
     local_date = _local_datetime(scheduled_at_utc, timezone_name)
@@ -183,48 +241,77 @@ def build_gbp_schedule_arguments(
         "timezone": timezone_name,
         "timezonename": timezone_name,
         "timezone_name": timezone_name,
-        "text": str(text).strip(),
-        "caption": str(text).strip(),
-        "content": str(text).strip(),
+        "text": clean_text,
+        "caption": clean_text,
+        "content": clean_text,
     }
 
     network_key = None
+    media_key = None
     for key, prop in properties.items():
         normalized = _normal(key)
+        prop_schema = prop if isinstance(prop, Mapping) else {}
         if normalized in {"networks", "providers", "socialnetworks", "social_networks", "network"}:
             network_key = key
-            args[key] = _network_value(prop if isinstance(prop, Mapping) else {})
+            args[key] = _network_value(prop_schema, gmb_post_type)
             continue
         if normalized in aliases:
-            args[key] = _typed_value(
-                prop if isinstance(prop, Mapping) else {},
-                aliases[normalized],
-            )
+            args[key] = _typed_value(prop_schema, aliases[normalized])
             continue
-        if normalized in {"media", "mediafiles", "attachments"} and key in required:
-            args[key] = []
+        if normalized in {"media", "attachments", "mediaurls"}:
+            media_key = key
+            if urls:
+                args[key] = _media_values(prop_schema, urls)
+            elif key in required:
+                args[key] = []
             continue
         if normalized in {"gmbdata", "googlebusinessdata"}:
-            if isinstance(prop, Mapping) and prop.get("type") == "object" and not prop.get("required"):
-                args[key] = {}
-                continue
-            if key in required:
-                raise MetricoolMCPError(
-                    "Metricool требует дополнительные поля gmbData, которые Publisher пока не заполняет."
-                )
+            if prop_schema.get("type") == "object":
+                args[key] = _gmb_data_value(prop_schema, gmb_post_type)
+            elif key in required:
+                raise MetricoolMCPError("Metricool требует gmbData в неподдерживаемом формате.")
 
     missing = sorted(key for key in required if key not in args)
     if not network_key:
         raise MetricoolMCPError("Схема Metricool не содержит поля выбора социальных сетей.")
+    if urls and not media_key:
+        raise MetricoolMCPError(
+            "Инструмент Metricool не объявил поле media. Изображение не будет отправлено."
+        )
     if missing:
         raise MetricoolMCPError(
             "Инструмент Metricool требует неподдерживаемые Publisher поля: "
             + ", ".join(missing)
             + ". Отправка остановлена."
         )
-    if not args.get(next((k for k in args if _normal(k) in {"text", "caption", "content"}), ""), "").strip():
-        raise ValueError("Нельзя запланировать пустую публикацию Google Business Profile.")
+    text_keys = [key for key in args if _normal(key) in {"text", "caption", "content"}]
+    if clean_text and not text_keys:
+        raise MetricoolMCPError("Схема Metricool не содержит поля текста публикации.")
     return args
+
+
+def validate_gbp_image_bytes(data: bytes, mime_type: str) -> dict[str, int]:
+    """Validate an image against Google's published Business Profile photo limits."""
+    normalized_mime = str(mime_type or "").lower()
+    if normalized_mime not in {"image/jpeg", "image/png"}:
+        raise ValueError("Для Google Business Profile подходят только изображения JPG или PNG.")
+    if not isinstance(data, bytes) or not 10 * 1024 <= len(data) <= 5 * 1024 * 1024:
+        raise ValueError("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
+    try:
+        from PIL import Image
+        with Image.open(BytesIO(data)) as image:
+            expected_format = "JPEG" if normalized_mime == "image/jpeg" else "PNG"
+            if image.format != expected_format:
+                raise ValueError("Формат изображения не совпадает с проверенным MIME-типом.")
+            width, height = image.size
+            image.verify()
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("Не удалось проверить изображение. Выберите исправный JPG или PNG.") from None
+    if width < 250 or height < 250:
+        raise ValueError("Минимальный размер фото для Google Business Profile — 250 × 250 пикселей.")
+    return {"width": int(width), "height": int(height), "size_bytes": len(data)}
 
 
 def find_scheduling_tool(tools: list[MCPTool]) -> MCPTool:
@@ -268,6 +355,12 @@ def parse_schedule_result(result: Mapping[str, Any]) -> dict[str, str]:
     return found
 
 
-def request_fingerprint(job_id: str, brand_id: str, scheduled_at_utc: str, text: str) -> str:
-    payload = "\\0".join((job_id, brand_id, scheduled_at_utc, text.strip()))
+def request_fingerprint(
+    job_id: str,
+    brand_id: str,
+    scheduled_at_utc: str,
+    text: str,
+    media_sha256: str = "",
+) -> str:
+    payload = "\\0".join((job_id, brand_id, scheduled_at_utc, text.strip(), media_sha256.strip()))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
