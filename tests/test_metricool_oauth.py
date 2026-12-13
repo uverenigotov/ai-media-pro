@@ -70,7 +70,7 @@ class MetricoolOAuthTests(unittest.TestCase):
         request.return_value = {"access_token": "access", "refresh_token": "refresh", "expires_in": 3600}
         pending = {
             "state": "state-123",
-            "created_at": str(__import__("time").time()),
+            "created_at": str(int(__import__("time").time())),
             "client_id": "public-client",
             "redirect_uri": "http://localhost:8501/?oauth_provider=metricool",
             "code_verifier": "pkce-verifier",
