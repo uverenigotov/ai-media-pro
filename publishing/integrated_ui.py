@@ -56,6 +56,14 @@ from social_connector.vk import (
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
+from publishing.metricool_gbp import (
+    brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
+    find_scheduling_tool, parse_schedule_result, request_fingerprint,
+)
+from publishing.metricool_store import (
+    complete_gbp_schedule, get_gbp_schedule, is_persistent_token_storage_configured,
+    mark_gbp_schedule_unknown, reserve_gbp_schedule,
+)
 from publishing.metricool_oauth import (
     MetricoolOAuthError, begin_authorization, finish_authorization,
     get_valid_access_token, load_tokens, save_tokens, clear_tokens,
@@ -76,6 +84,7 @@ from publishing.store import (
     register_media,
     test_database_connection,
     ensure_publishing_hashtags,
+    get_database_provider,
     DatabaseConnectionError,
 )
 
@@ -479,7 +488,7 @@ def publish_telegram_draft_job(
 
 
 def render_metricool_connection_panel() -> None:
-    """OAuth connection and read-only diagnostics inside the existing Publisher."""
+    """Metricool OAuth connection and read-only brand diagnostics inside the Publisher."""
     with st.expander("Metricool — подключение бренда и площадок", expanded=False):
         token_key = "publishing_metricool_oauth_tokens"
         pending_key = "publishing_metricool_oauth_pending"
@@ -507,14 +516,14 @@ def render_metricool_connection_panel() -> None:
                     persisted = save_tokens(tokens)
                 except MetricoolOAuthError as persist_error:
                     persisted = False
-                    st.warning(f"Авторизация прошла, но локальное шифрованное сохранение не удалось: {persist_error}")
+                    st.warning(f"Авторизация прошла, но постоянное шифрованное сохранение не удалось: {persist_error}")
                 st.session_state[status_key] = "saved" if persisted else "session_only"
                 st.success("Metricool успешно авторизован для Publisher.")
                 if not persisted:
                     st.warning(
-                        "Токен хранится только до закрытия/перезапуска Streamlit. "
-                        "Для постоянного хранения добавьте отдельный ключ "
-                        "METRICOOL_TOKEN_ENCRYPTION_KEY в локальные секреты."
+                        "Токен доступен только в текущей сессии. Для постоянного хранения "
+                        "нужны подключённая Neon PostgreSQL и отдельный ключ "
+                        "METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
                     )
             except MetricoolOAuthError as exc:
                 st.session_state.pop(token_key, None)
@@ -532,50 +541,54 @@ def render_metricool_connection_panel() -> None:
             except MetricoolOAuthError as exc:
                 st.warning(str(exc))
 
+        client = None
         if not tokens:
-            st.info(
-                "Metricool ещё не подключён к Publisher. Нажмите кнопку ниже, "
-                "войдите на официальной странице Metricool и подтвердите доступ."
-            )
-            if st.button("Подключить Metricool через OAuth", key="publishing_metricool_oauth_start"):
-                try:
-                    auth_url, pending = begin_authorization()
-                    st.session_state[pending_key] = pending
-                    st.link_button(
-                        "Открыть безопасную авторизацию Metricool",
-                        auth_url,
-                        type="primary",
-                    )
-                    st.caption(
-                        "После подтверждения Metricool вернёт вас в локальный Publisher "
-                        "на этом компьютере."
-                    )
-                except MetricoolOAuthError as exc:
-                    st.error(str(exc))
-            return
-
-        try:
-            access_token, refreshed = get_valid_access_token(tokens)
-            st.session_state[token_key] = refreshed
-            if refreshed != tokens:
-                try:
-                    save_tokens(refreshed)
-                except MetricoolOAuthError as persist_error:
-                    st.warning(f"Токен обновлён в текущей сессии, но локальное сохранение не удалось: {persist_error}")
-            client = MetricoolMCPClient(access_token=access_token)
-        except (MetricoolOAuthError, MetricoolMCPError) as exc:
-            st.error(str(exc))
-            if st.button("Отключить и подключить заново", key="publishing_metricool_reconnect"):
-                st.session_state.pop(token_key, None)
-                clear_tokens()
-                st.rerun()
-            return
-
-        persistence = st.session_state.get(status_key, "saved")
+            client = MetricoolMCPClient()
+            if not client.configured:
+                st.info(
+                    "Для подключения Publisher к Metricool требуется OAuth. "
+                    "Само подключение Google Business Profile в аккаунте Metricool повторять не нужно."
+                )
+                if st.button("Подключить Metricool через OAuth", key="publishing_metricool_oauth_start"):
+                    try:
+                        auth_url, pending = begin_authorization()
+                        st.session_state[pending_key] = pending
+                        st.link_button(
+                            "Открыть безопасную авторизацию Metricool",
+                            auth_url,
+                            type="primary",
+                        )
+                        st.caption(
+                            "После подтверждения Metricool вернёт вас в этот Publisher. "
+                            "Для размещённой версии используется HTTPS callback приложения."
+                        )
+                    except MetricoolOAuthError as exc:
+                        st.error(str(exc))
+                return
+            persistence = "secret"
+        else:
+            try:
+                access_token, refreshed = get_valid_access_token(tokens)
+                st.session_state[token_key] = refreshed
+                if refreshed != tokens:
+                    try:
+                        save_tokens(refreshed)
+                    except MetricoolOAuthError as persist_error:
+                        st.warning(f"Токен обновлён в текущей сессии, но постоянное сохранение не удалось: {persist_error}")
+                client = MetricoolMCPClient(access_token=access_token)
+            except (MetricoolOAuthError, MetricoolMCPError) as exc:
+                st.error(str(exc))
+                if st.button("Отключить и подключить заново", key="publishing_metricool_reconnect"):
+                    st.session_state.pop(token_key, None)
+                    clear_tokens()
+                    st.rerun()
+                return
+            persistence = st.session_state.get(status_key, "saved")
         st.success(
             "Metricool авторизован"
-            + (" · зашифрованная локальная копия сохранена" if persistence == "saved"
-               else " · только текущая сессия")
+            + (" · токен получен из Streamlit Secrets" if persistence == "secret"
+               else " · токены сохранены в зашифрованном хранилище" if persistence == "saved"
+               else " · токены доступны только в текущей сессии")
         )
         left, right = st.columns(2)
         with left:
@@ -583,6 +596,7 @@ def render_metricool_connection_panel() -> None:
                 try:
                     result = client.get_brands()
                     brands = client.parse_brands(result)
+                    st.session_state["publishing_metricool_brands"] = brands
                     if not brands:
                         st.warning("Metricool ответил, но список брендов не удалось распознать.")
                     for brand in brands:
@@ -600,13 +614,224 @@ def render_metricool_connection_panel() -> None:
                 except MetricoolMCPError as exc:
                     st.error(f"Metricool: {exc}")
         with right:
-            if st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
+            if persistence == "secret":
+                st.caption("Токен управляется в Streamlit Secrets; приложение его не изменяет.")
+            elif st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
                 st.session_state.pop(token_key, None)
                 st.session_state.pop(pending_key, None)
                 st.session_state.pop(status_key, None)
                 clear_tokens()
-                st.success("Локальная авторизация Metricool удалена.")
+                st.success("Авторизация Metricool отключена в AI MEDIA PRO Publisher.")
                 st.rerun()
+
+
+
+def _metricool_client_for_publishing() -> MetricoolMCPClient:
+    token_key = "publishing_metricool_oauth_tokens"
+    tokens = st.session_state.get(token_key)
+    if not tokens:
+        secret_client = MetricoolMCPClient()
+        if secret_client.configured:
+            return secret_client
+        tokens = load_tokens()
+    if not tokens:
+        raise MetricoolOAuthError("Metricool не авторизован в AI MEDIA PRO Publisher.")
+    access_token, refreshed = get_valid_access_token(tokens)
+    st.session_state[token_key] = refreshed
+    if refreshed != tokens:
+        persisted = save_tokens(refreshed)
+        st.session_state["publishing_metricool_oauth_status"] = (
+            "saved" if persisted else "session_only"
+        )
+    return MetricoolMCPClient(access_token=access_token)
+
+
+def render_metricool_gbp_job_controls(
+    db_path: str | Path,
+    job: dict[str, Any],
+    default_timezone: str,
+) -> None:
+    """Offer one-confirmation Metricool scheduling for text-only GBP jobs."""
+    if str(job.get("platform") or "") != "google_business_profile":
+        return
+
+    job_id = str(job.get("job_id") or "")
+    if not job_id:
+        return
+    record = get_gbp_schedule(str(db_path), job_id)
+    if record:
+        status = str(record.get("status") or "unknown")
+        if status == "scheduled":
+            st.success("Запланировано в Metricool · Google Business Profile.")
+            if record.get("planner_url"):
+                st.link_button("Открыть публикацию в Metricool", str(record["planner_url"]))
+            elif record.get("metricool_post_id"):
+                st.caption(f"ID публикации Metricool: {record['metricool_post_id']}")
+            return
+        if status == "submitting":
+            st.warning(
+                "Metricool начал обработку этого задания, но подтверждение ещё не сохранено. "
+                "Повторная отправка заблокирована во избежание дубля. Проверьте календарь Metricool."
+            )
+            return
+        st.warning(
+            "Результат обращения к Metricool не подтверждён. Повторная отправка заблокирована, "
+            "пока вы не проверите календарь Metricool вручную."
+        )
+        if record.get("safe_error_message"):
+            st.caption(str(record["safe_error_message"]))
+        return
+
+    if str(job.get("status") or "") != "planned":
+        st.caption("Для отправки в Google Business сначала сохраните задание как запланированное.")
+        return
+    if job.get("media_key"):
+        st.caption(
+            "Пока подключена отправка текстовых публикаций GBP. "
+            "Изображения из приватной медиатеки не передаются в Metricool автоматически."
+        )
+        return
+    post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
+    if not post_text:
+        st.caption("Нельзя запланировать пустую публикацию Google Business Profile.")
+        return
+    scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
+    if not scheduled_at_utc:
+        st.caption("У задания не указаны дата и время публикации.")
+        return
+
+    try:
+        tokens = st.session_state.get("publishing_metricool_oauth_tokens") or load_tokens()
+    except MetricoolOAuthError as exc:
+        st.caption(f"Metricool: {exc}")
+        return
+    direct_secret_client = MetricoolMCPClient()
+    using_secret_token = not tokens and direct_secret_client.configured
+    if not tokens and not using_secret_token:
+        st.caption(
+            "Для отправки из Publisher требуется авторизация Metricool. "
+            "Подключение бренда Google Business в самом Metricool уже сохранено."
+        )
+        return
+    if get_database_provider() != "neon_postgresql":
+        st.warning(
+            "Отправка GBP из размещённого Publisher пока заблокирована: "
+            "для защиты от повторов требуется постоянная база Neon PostgreSQL. "
+            "Существующие черновики и остальные функции не затрагиваются."
+        )
+        return
+    if tokens and not is_persistent_token_storage_configured():
+        st.warning(
+            "OAuth Metricool доступен в текущей сессии, но постоянное зашифрованное "
+            "хранение не подтверждено. Добавьте METRICOOL_TOKEN_ENCRYPTION_KEY в Secrets; "
+            "до этого создание публикаций заблокировано."
+        )
+        return
+
+    armed_key = f"metricool_gbp_armed_{job_id}"
+    confirmed_key = f"metricool_gbp_confirm_{job_id}"
+    if not st.session_state.get(armed_key):
+        if st.button(
+            "📅 Подготовить отправку в Google Business",
+            key=f"metricool_gbp_arm_button_{job_id}",
+        ):
+            st.session_state[armed_key] = True
+            st.rerun()
+        return
+
+    st.warning(
+        "Проверьте текст и время. После подтверждения Publisher создаст "
+        "запланированную публикацию в календаре Metricool. Это не мгновенная публикация."
+    )
+    with st.expander("Предпросмотр Google Business Profile", expanded=True):
+        st.text(post_text)
+        st.caption(
+            f"Время UTC: {scheduled_at_utc} · часовой пояс: "
+            f"{job.get('timezone_name') or default_timezone}"
+        )
+        st.caption("Бренд Metricool: Армавиртелеремонт · только текст, без вложений.")
+    st.checkbox(
+        "Подтверждаю создание этой запланированной публикации в Metricool",
+        key=confirmed_key,
+    )
+    if st.button(
+        "✅ Подтвердить и запланировать в Metricool",
+        key=f"metricool_gbp_confirm_button_{job_id}",
+        type="primary",
+        disabled=not st.session_state.get(confirmed_key, False),
+    ):
+        reserved = False
+        try:
+            client = _metricool_client_for_publishing()
+            brands = client.parse_brands(client.get_brands())
+            brand = find_gbp_brand(brands)
+            tools = client.list_tools()
+            schedule_tool = find_scheduling_tool(tools)
+            timezone_name = str(job.get("timezone_name") or default_timezone)
+            arguments = build_gbp_schedule_arguments(
+                schedule_tool,
+                brand,
+                scheduled_at_utc=scheduled_at_utc,
+                timezone_name=timezone_name,
+                text=post_text,
+            )
+            fingerprint = request_fingerprint(
+                job_id,
+                brand_identifier(brand),
+                scheduled_at_utc,
+                post_text,
+            )
+            reserved, existing = reserve_gbp_schedule(
+                str(db_path), job_id, fingerprint, scheduled_at_utc
+            )
+            if not reserved:
+                st.warning(
+                    "Для этого задания уже существует запись отправки. "
+                    "Новая публикация не создавалась."
+                )
+                if existing and existing.get("planner_url"):
+                    st.link_button("Открыть запись Metricool", str(existing["planner_url"]))
+            else:
+                result = client.schedule_post(schedule_tool.name, arguments)
+                details = parse_schedule_result(result)
+                complete_gbp_schedule(
+                    str(db_path),
+                    job_id,
+                    metricool_post_id=details.get("post_id", ""),
+                    planner_url=details.get("planner_url", ""),
+                )
+                st.success(
+                    "Публикация создана в календаре Metricool для Google Business Profile. "
+                    "Она будет опубликована по установленному расписанию."
+                )
+                if details.get("planner_url"):
+                    st.link_button(
+                        "Открыть запланированную публикацию в Metricool",
+                        details["planner_url"],
+                    )
+                elif details.get("post_id"):
+                    st.caption(f"ID публикации Metricool: {details['post_id']}")
+        except (MetricoolMCPError, MetricoolOAuthError, ValueError, OSError, RuntimeError) as exc:
+            if reserved:
+                try:
+                    mark_gbp_schedule_unknown(
+                        str(db_path),
+                        job_id,
+                        "Metricool не подтвердил результат. Проверьте календарь Metricool перед повтором.",
+                    )
+                except Exception:
+                    pass
+            st.error(
+                f"Не удалось подтвердить создание публикации в Metricool: {exc}. "
+                "Перед повторными действиями проверьте календарь Metricool."
+            )
+        finally:
+            st.session_state.pop(armed_key, None)
+            st.session_state.pop(confirmed_key, None)
+    if st.button("Отмена подготовки", key=f"metricool_gbp_cancel_button_{job_id}"):
+        st.session_state.pop(armed_key, None)
+        st.session_state.pop(confirmed_key, None)
+        st.rerun()
 
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
@@ -630,7 +855,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
     render_metricool_connection_panel()
     st.caption(
-        "VK: ручная отправка текстовых черновиков · остальные площадки: подготовка и очередь"
+        "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool после подтверждения · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     if get_storage_provider() == "yandex_disk":
         with st.expander("Проверка хранилища файлов"):
@@ -1544,7 +1769,19 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(confirmed_key, None)
                                 st.rerun()
 
+                render_metricool_gbp_job_controls(db_path, job, default_zone)
+
                 if job.get("status") == "planned":
+                    external_gbp = (
+                        get_gbp_schedule(db_path, str(job["job_id"]))
+                        if job.get("platform") == "google_business_profile"
+                        else None
+                    )
+                    if external_gbp and external_gbp.get("status") == "scheduled":
+                        st.warning(
+                            "Отмена здесь снимет только внутреннее задание Publisher. "
+                            "Уже созданную публикацию нужно отдельно отменить в календаре Metricool."
+                        )
                     with st.expander("Управление запланированной публикацией"):
                         if st.button(
                             "Отменить запланированную отправку",
