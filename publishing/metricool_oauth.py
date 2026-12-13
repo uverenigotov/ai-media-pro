@@ -16,7 +16,7 @@ from typing import Any, Mapping
 RESOURCE = "https://ai.metricool.com/mcp"
 OAUTH_METADATA = "https://ai.metricool.com/.well-known/oauth-authorization-server"
 PROTECTED_RESOURCE_METADATA = "https://ai.metricool.com/.well-known/oauth-protected-resource"
-DEFAULT_REDIRECT_URI = "http://localhost:8501/?oauth_provider=metricool"
+DEFAULT_REDIRECT_URI = "https://ai-media-pro-integrated-publishing.streamlit.app/?oauth_provider=metricool"
 SCOPE = "mcp:read mcp:write"
 
 
@@ -91,8 +91,16 @@ def begin_authorization(redirect_uri: str | None = None) -> tuple[str, dict[str,
         raise MetricoolOAuthError("Metricool не объявил endpoint регистрации OAuth-клиента.")
     redirect = (redirect_uri or _secret("METRICOOL_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT_URI).strip()
     parsed = urllib.parse.urlparse(redirect)
-    if parsed.scheme != "http" or parsed.hostname not in ("localhost", "127.0.0.1"):
-        raise MetricoolOAuthError("Для локального Publisher разрешён только HTTP callback на localhost.")
+    configured_redirect = bool(_secret("METRICOOL_OAUTH_REDIRECT_URI"))
+    local_callback = parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
+    hosted_callback = parsed.scheme == "https" and bool(parsed.hostname) and (
+        configured_redirect or parsed.hostname == "ai-media-pro-integrated-publishing.streamlit.app"
+    )
+    if not (local_callback or hosted_callback):
+        raise MetricoolOAuthError(
+            "Callback Metricool должен быть localhost для локального запуска "
+            "или HTTPS-адресом Publisher, явно заданным в METRICOOL_OAUTH_REDIRECT_URI."
+        )
     if not str(registration_endpoint).startswith("https://app.metricool.com/"):
         raise MetricoolOAuthError("OAuth registration endpoint Metricool не прошёл проверку.")
     registration = _request_json(
@@ -222,7 +230,16 @@ def _fernet():
 
 
 def save_tokens(tokens: Mapping[str, Any], path: str | Path | None = None) -> bool:
-    """Persist tokens only when a separate Fernet key is configured; never write plaintext."""
+    """Persist tokens encrypted in Neon when configured, otherwise in the local encrypted file."""
+    try:
+        from publishing.store import get_database_provider
+        if get_database_provider() == "neon_postgresql":
+            from publishing.metricool_store import save_oauth_tokens
+            return save_oauth_tokens(dict(tokens))
+    except MetricoolOAuthError:
+        raise
+    except Exception:
+        raise MetricoolOAuthError("Не удалось сохранить авторизацию Metricool в постоянном хранилище.") from None
     cipher = _fernet()
     if cipher is None:
         return False
@@ -240,6 +257,17 @@ def save_tokens(tokens: Mapping[str, Any], path: str | Path | None = None) -> bo
 
 
 def load_tokens(path: str | Path | None = None) -> dict[str, Any] | None:
+    try:
+        from publishing.store import get_database_provider
+        if get_database_provider() == "neon_postgresql":
+            from publishing.metricool_store import load_oauth_tokens
+            persisted = load_oauth_tokens()
+            if persisted:
+                return persisted
+    except MetricoolOAuthError:
+        raise
+    except Exception:
+        raise MetricoolOAuthError("Не удалось загрузить авторизацию Metricool из постоянного хранилища.") from None
     target = Path(path or os.getenv("METRICOOL_TOKEN_FILE", "data/metricool_oauth.enc"))
     if not target.is_file():
         return None
@@ -254,6 +282,13 @@ def load_tokens(path: str | Path | None = None) -> dict[str, Any] | None:
 
 
 def clear_tokens(path: str | Path | None = None) -> None:
+    try:
+        from publishing.store import get_database_provider
+        if get_database_provider() == "neon_postgresql":
+            from publishing.metricool_store import delete_oauth_tokens
+            delete_oauth_tokens()
+    except Exception:
+        raise MetricoolOAuthError("Не удалось удалить сохранённую авторизацию Metricool.") from None
     target = Path(path or os.getenv("METRICOOL_TOKEN_FILE", "data/metricool_oauth.enc"))
     try:
         target.unlink(missing_ok=True)
