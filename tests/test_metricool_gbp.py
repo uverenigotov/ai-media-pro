@@ -273,7 +273,7 @@ class MetricoolGbpTests(unittest.TestCase):
             )
 
     def test_validates_gbp_mp4_container_and_size(self):
-        mp4 = b"\\x00\\x00\\x00\\x18ftypisom" + b"0" * 2048
+        mp4 = b"\x00\x00\x00\x18ftypisom" + b"0" * 2048
         result = validate_gbp_video_bytes(mp4, "video/mp4")
         self.assertEqual(result["size_bytes"], len(mp4))
         with self.assertRaisesRegex(ValueError, "контейнера"):
