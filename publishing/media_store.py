@@ -320,6 +320,7 @@ class YandexDiskBridge:
         return _bridge_request({"action": "list", "path": path, "limit": limit, "offset": offset})
 
     def get_file_info(self, path: str) -> dict[str, Any]:
+        path = self._safe_remote_path(path)
         result = _bridge_request({"action": "get", "path": path})
         return {
             "provider": "yandex_disk",
@@ -443,6 +444,7 @@ class YandexDiskBridge:
         destination: str | Path,
         expected_sha256: str | None = None,
     ) -> Path:
+        path = self._safe_remote_path(path)
         result = _bridge_request({"action": "get", "path": path})
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -563,6 +565,13 @@ def get_temporary_download_url(stored_name: str) -> str:
     return YandexDiskBridge().get_temporary_download_url(remote_path)
 
 
+def list_yandex_disk_media_files(path: str = "", *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+    """List existing media in the configured private Yandex Disk Bridge folder."""
+    result = YandexDiskBridge().list_files(path, limit=limit, offset=offset)
+    files = result.get("files") or []
+    return [item for item in files if isinstance(item, dict)]
+
+
 def import_remote_media(path: str) -> dict[str, object]:
     """Create a Publishing media record for an existing Yandex Disk file.
 
@@ -574,7 +583,7 @@ def import_remote_media(path: str) -> dict[str, object]:
     safe_path = bridge._safe_remote_path(path)
     info = bridge.get_file_info(safe_path)
     mime_type = str(info.get("content_type") or "").split(";", 1)[0].lower()
-    if mime_type not in ALLOWED.values():
+    if mime_type not in {allowed for values in ALLOWED.values() for allowed in values}:
         raise StorageAdapterError("Тип файла из Яндекс.Диска не поддерживается Publisher.")
     size = int(info.get("size") or 0)
     limit = min(int(_secret_value("PUBLISHING_MAX_UPLOAD_BYTES", str(DEFAULT_MAX_BYTES))), DEFAULT_MAX_BYTES)
@@ -591,7 +600,11 @@ def import_remote_media(path: str) -> dict[str, object]:
             prefix = stream.read(64)
         if _sniff(prefix, extension) != mime_type:
             raise StorageAdapterError("Содержимое файла из Яндекс.Диска не прошло проверку формата.")
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        digest_builder = hashlib.sha256()
+        with target.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
+                digest_builder.update(chunk)
+        digest = digest_builder.hexdigest()
     return {
         "media_key": uuid.uuid4().hex,
         "original_name": filename[:255],
