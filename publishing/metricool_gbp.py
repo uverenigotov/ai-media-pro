@@ -66,6 +66,20 @@ def _connected_networks(brand: Mapping[str, Any]) -> set[str]:
     return {"gmb"} if networks.get("gbpData") else set()
 
 
+def _typed_value(schema: Mapping[str, Any], value: Any) -> Any:
+    value_type = str(schema.get("type") or "")
+    try:
+        if value_type == "integer":
+            return int(value)
+        if value_type == "number":
+            return float(value)
+        if value_type == "boolean":
+            return bool(value)
+    except (TypeError, ValueError):
+        raise MetricoolMCPError("Идентификатор бренда Metricool не соответствует типу поля API.") from None
+    return value
+
+
 def _network_value(schema: Mapping[str, Any]) -> Any:
     """Choose GBP only when the MCP schema declares a compatible network value."""
     item_schema = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
@@ -150,7 +164,10 @@ def build_gbp_schedule_arguments(
             args[key] = _network_value(prop if isinstance(prop, Mapping) else {})
             continue
         if normalized in aliases:
-            args[key] = aliases[normalized]
+            args[key] = _typed_value(
+                prop if isinstance(prop, Mapping) else {},
+                aliases[normalized],
+            )
             continue
         if normalized in {"media", "mediafiles", "attachments"} and key in required:
             args[key] = []
