@@ -372,6 +372,28 @@ class PublishingIntegrationTests(unittest.TestCase):
         media_record = next(item for item in list_media(self.db) if item["media_key"] == job["media_key"])
         self.assertEqual(media_record["original_name"], "planner-cover.png")
 
+    def test_manual_delivery_can_take_over_a_planned_pending_job_after_confirmation(self):
+        create_jobs(
+            self.db,
+            platforms=["telegram"],
+            title="Запланированное сообщение",
+            status="planned",
+            scheduled_at_utc="2026-12-20T10:00:00+00:00",
+        )
+        initialize_queue(self.db)
+        job = list_jobs(self.db)[0]
+        self.assertEqual(get_delivery(self.db, job["job_id"])["status"], "pending")
+
+        claimed = claim_draft_job_for_manual_delivery(
+            self.db, job["job_id"], worker_id="manual-confirmed-send"
+        )
+        self.assertEqual(claimed["delivery_status"], "processing")
+        self.assertEqual(get_delivery(self.db, job["job_id"])["status"], "processing")
+        with self.assertRaisesRegex(ValueError, "Повтор недоступен"):
+            claim_draft_job_for_manual_delivery(
+                self.db, job["job_id"], worker_id="manual-duplicate"
+            )
+
     def test_manual_delivery_claim_rejects_platforms_without_manual_adapter(self):
         create_jobs(self.db, platforms=["youtube"], title="Не поддерживается вручную", status="draft")
         job = list_jobs(self.db)[0]
