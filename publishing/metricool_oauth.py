@@ -251,7 +251,13 @@ def save_tokens(tokens: Mapping[str, Any], path: str | Path | None = None) -> bo
             return save_oauth_tokens(dict(tokens))
     except MetricoolOAuthError:
         raise
-    except Exception:
+    except Exception as exc:
+        # Persistence modules expose only safe, user-facing diagnostics. Preserve
+        # those messages instead of hiding them behind a generic OAuth error.
+        from publishing.metricool_store import MetricoolStoreError
+        from publishing.store import DatabaseConnectionError
+        if isinstance(exc, (MetricoolStoreError, DatabaseConnectionError)):
+            raise MetricoolOAuthError(str(exc)) from None
         raise MetricoolOAuthError("Не удалось сохранить авторизацию Metricool в постоянном хранилище.") from None
     cipher = _fernet()
     if cipher is None:
@@ -279,7 +285,13 @@ def load_tokens(path: str | Path | None = None) -> dict[str, Any] | None:
                 return persisted
     except MetricoolOAuthError:
         raise
-    except Exception:
+    except Exception as exc:
+        # Keep safe storage diagnostics visible (invalid Fernet key, decryption
+        # failure, or Neon connection failure) without exposing raw DB details.
+        from publishing.metricool_store import MetricoolStoreError
+        from publishing.store import DatabaseConnectionError
+        if isinstance(exc, (MetricoolStoreError, DatabaseConnectionError)):
+            raise MetricoolOAuthError(str(exc)) from None
         raise MetricoolOAuthError("Не удалось загрузить авторизацию Metricool из постоянного хранилища.") from None
     target = Path(path or os.getenv("METRICOOL_TOKEN_FILE", "data/metricool_oauth.enc"))
     if not target.is_file():
