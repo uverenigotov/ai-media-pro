@@ -7,10 +7,9 @@ from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 
 
 class _Response:
-    def __init__(self, payload, headers=None, content_type="application/json"):
+    def __init__(self, payload, headers=None):
         self._payload = payload
-        self.headers = headers or {"Content-Type": content_type}
-        self.status = 200
+        self.headers = headers or {"Content-Type": "application/json"}
 
     def read(self):
         return json.dumps(self._payload).encode("utf-8")
@@ -45,8 +44,19 @@ class MetricoolMCPClientTests(unittest.TestCase):
         tools = client.list_tools()
         self.assertEqual([tool.name for tool in tools], ["get_brand_settings"])
         self.assertEqual(mocked.call_count, 3)
-        sent = json.loads(mocked.call_args_list[0].args[0].data.decode("utf-8"))
-        self.assertEqual(sent["method"], "tools/list") if False else None
+
+        first_request = mocked.call_args_list[0].args[0]
+        self.assertEqual(
+            json.loads(first_request.data.decode("utf-8"))["method"],
+            "initialize",
+        )
+        self.assertEqual(first_request.get_header("Authorization"), "Bearer test-token")
+
+        third_request = mocked.call_args_list[2].args[0]
+        self.assertEqual(
+            json.loads(third_request.data.decode("utf-8"))["method"],
+            "tools/list",
+        )
 
     @patch("publishing.metricool_mcp.urllib.request.urlopen")
     def test_server_error_body_is_not_exposed(self, mocked):
