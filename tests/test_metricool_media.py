@@ -63,7 +63,7 @@ class TemporaryYandexLinkTests(unittest.TestCase):
         bridge.assert_called_once_with({"action": "download_link", "path": "publishing_abcd.jpg"})
 
     def test_local_computer_upload_is_mirrored_to_private_yandex_before_metricool(self):
-        mp4 = b"\\x00\\x00\\x00\\x18ftypisom" + b"video-data"
+        mp4 = b"\x00\x00\x00\x18ftypisom" + b"video-data"
         with tempfile.TemporaryDirectory() as temp_dir:
             media_path = Path(temp_dir) / "clip.mp4"
             media_path.write_bytes(mp4)
@@ -108,7 +108,7 @@ class TemporaryYandexLinkTests(unittest.TestCase):
             self.assertEqual(list_yandex_disk_media_files(), files)
 
     def test_remote_media_import_register_payload_keeps_original_disk_path(self):
-        mp4 = b"\\x00\\x00\\x00\\x18ftypisom" + b"video-data"
+        mp4 = b"\x00\x00\x00\x18ftypisom" + b"video-data"
         bridge = Mock()
         bridge.get_file_info.return_value = {
             "content_type": "video/mp4",
