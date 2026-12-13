@@ -335,6 +335,12 @@ class YandexDiskBridge:
         if not path or Path(path).name != path:
             raise StorageAdapterError("Некорректный путь удалённого медиа.")
         result = _bridge_request({"action": "get", "path": path})
+        if result.get("inline") is True or result.get("content_base64"):
+            raise StorageAdapterError(
+                "Этот файл меньше или равен 3 МиБ: текущий Yandex Disk Bridge возвращает его "
+                "в Base64, а Metricool требует HTTPS-ссылку. Для таких фото нужно расширить "
+                "Bridge, чтобы он возвращал временную ссылку без публикации файла."
+            )
         download_url = str(result.get("download_url") or "")
         parsed = urlsplit(download_url)
         host = (parsed.hostname or "").lower()
