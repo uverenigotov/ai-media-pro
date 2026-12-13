@@ -226,13 +226,61 @@ def build_gbp_schedule_arguments(
     normalized_media_kind = str(media_kind or "image").lower()
     if normalized_media_kind not in {"image", "video"}:
         raise ValueError("Для Google Business Profile неизвестный тип медиа.")
-    if normalized_media_kind == "video" and not clean_text:
-        raise ValueError("Для видео в Google Business Profile требуется текст публикации.")
-    gmb_post_type = "publication" if clean_text or normalized_media_kind == "video" else "photo"
+    if normalized_media_kind == "video" and clean_text:
+        raise MetricoolMCPError(
+            "Текущий Metricool MCP разрешает видео Google Business только как медиа в галерее "
+            "без подписи. Текст не будет отброшен молча: очистите подпись или используйте "
+            "интерфейс Metricool для публикации видео с текстом."
+        )
+    gmb_post_type = (
+        "photo" if normalized_media_kind == "video" or (urls and not clean_text)
+        else "publication"
+    )
     args: dict[str, Any] = {}
     required = set(schema.get("required") or [])
     local_date = _local_datetime(scheduled_at_utc, timezone_name)
     brand_id = _brand_id(brand)
+
+    # The current Metricool MCP contract wraps the post payload as JSON in the info field.
+    # Support that exact contract as well as compatible direct-argument schemas.
+    info_key = next((key for key in properties if _normal(key) == "info"), None)
+    if info_key:
+        info_schema = properties[info_key]
+        local_publication_time = datetime.fromisoformat(local_date).replace(tzinfo=None)
+        info_payload = {
+            "autoPublish": True,
+            "descendants": [],
+            "draft": False,
+            "hasNotReadNotes": False,
+            "media": urls,
+            "providers": [{"network": "gmb", "gmbData": {"type": gmb_post_type}}],
+            "publicationDate": {
+                "dateTime": local_publication_time.isoformat(timespec="seconds"),
+                "timezone": timezone_name,
+            },
+            "shortener": False,
+            "text": clean_text,
+        }
+        for key, prop in properties.items():
+            normalized = _normal(key)
+            prop_schema = prop if isinstance(prop, Mapping) else {}
+            if normalized in {"blogid", "blog_id", "brandid", "brand_id"}:
+                args[key] = _typed_value(prop_schema, brand_id)
+            elif normalized in {"date", "datetime"}:
+                args[key] = _typed_value(prop_schema, local_date)
+            elif normalized == "info":
+                args[key] = (
+                    json.dumps(info_payload, ensure_ascii=False)
+                    if prop_schema.get("type") == "string"
+                    else info_payload
+                )
+        missing = sorted(key for key in required if key not in args)
+        if missing:
+            raise MetricoolMCPError(
+                "Metricool требует неподдерживаемые поля инструмента планирования: "
+                + ", ".join(missing)
+            )
+        return args
 
     aliases = {
         "blogid": brand_id,
