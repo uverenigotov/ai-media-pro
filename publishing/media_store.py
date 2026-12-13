@@ -579,8 +579,8 @@ def import_remote_media(path: str) -> dict[str, object]:
     checksum are registered locally. The bytes are downloaded temporarily to
     validate the actual file before it can be attached to a publication.
     """
+    safe_path = YandexDiskBridge._safe_remote_path(path)
     bridge = YandexDiskBridge()
-    safe_path = bridge._safe_remote_path(path)
     info = bridge.get_file_info(safe_path)
     mime_type = str(info.get("content_type") or "").split(";", 1)[0].lower()
     if mime_type not in {allowed for values in ALLOWED.values() for allowed in values}:
