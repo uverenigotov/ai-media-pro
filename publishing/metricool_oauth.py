@@ -16,7 +16,7 @@ from typing import Any, Mapping
 RESOURCE = "https://ai.metricool.com/mcp"
 OAUTH_METADATA = "https://ai.metricool.com/.well-known/oauth-authorization-server"
 PROTECTED_RESOURCE_METADATA = "https://ai.metricool.com/.well-known/oauth-protected-resource"
-DEFAULT_REDIRECT_URI = "https://ai-media-pro-integrated-publishing.streamlit.app/?oauth_provider=metricool"
+DEFAULT_REDIRECT_URI = "https://ai-media-pro-integrated-publishing.streamlit.app/"
 SCOPE = "mcp:read mcp:write"
 
 
@@ -85,12 +85,25 @@ def _metadata() -> tuple[dict[str, Any], dict[str, Any]]:
 
 def begin_authorization(redirect_uri: str | None = None) -> tuple[str, dict[str, str]]:
     """Register a public local client and return its authorization URL + one-time PKCE state."""
+    redirect = (redirect_uri or _secret("METRICOOL_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT_URI).strip()
+    parsed = urllib.parse.urlparse(redirect)
+    # Older builds registered the callback with a fixed query marker. Remove
+    # only that known marker; OAuth providers append their own code/state query.
+    if parsed.query:
+        legacy_query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if legacy_query == [("oauth_provider", "metricool")]:
+            redirect = parsed._replace(query="").geturl()
+            parsed = urllib.parse.urlparse(redirect)
+        else:
+            raise MetricoolOAuthError(
+                "Callback Metricool должен быть чистым URL без query-параметров."
+            )
+    if parsed.fragment:
+        raise MetricoolOAuthError("Callback Metricool не должен содержать fragment.")
     protected, metadata = _metadata()
     registration_endpoint = metadata.get("registration_endpoint")
     if not registration_endpoint:
         raise MetricoolOAuthError("Metricool не объявил endpoint регистрации OAuth-клиента.")
-    redirect = (redirect_uri or _secret("METRICOOL_OAUTH_REDIRECT_URI") or DEFAULT_REDIRECT_URI).strip()
-    parsed = urllib.parse.urlparse(redirect)
     configured_redirect = bool(_secret("METRICOOL_OAUTH_REDIRECT_URI"))
     local_callback = parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
     hosted_callback = parsed.scheme == "https" and bool(parsed.hostname) and (
@@ -305,3 +318,67 @@ def clear_tokens(path: str | Path | None = None) -> None:
         target.unlink(missing_ok=True)
     except OSError:
         raise MetricoolOAuthError("Не удалось удалить локальную копию токена Metricool.") from None
+
+
+def process_streamlit_callback(st_module: Any | None = None) -> bool:
+    """Process a Metricool OAuth return before the app renders its navigation."""
+    if st_module is None:
+        import streamlit as st_module
+
+    query = st_module.query_params
+    session_state = st_module.session_state
+    pending_key = "publishing_metricool_oauth_pending"
+    token_key = "publishing_metricool_oauth_tokens"
+    status_key = "publishing_metricool_oauth_status"
+    notice_key = "publishing_metricool_oauth_notice"
+
+    pending = session_state.get(pending_key)
+    returned_state = str(query.get("state") or "")
+    expected_state = str(pending.get("state") or "") if isinstance(pending, dict) else ""
+    callback_code = str(query.get("code") or "")
+    callback_error = str(query.get("error") or "")
+
+    # State matching identifies this callback without a query-string marker and
+    # prevents Metricool from consuming VK ID's authorization response.
+    if not (callback_code or callback_error) or not returned_state or not expected_state:
+        return False
+    if not secrets.compare_digest(returned_state, expected_state):
+        return False
+
+    session_state.pop(pending_key, None)
+    session_state["main_navigation"] = "📣 Публикации и Рассылка"
+    try:
+        if callback_error:
+            raise MetricoolOAuthError(
+                "Вход в Metricool отменён или отклонён. Можно начать заново."
+            )
+        if not callback_code:
+            raise MetricoolOAuthError(
+                "Metricool не вернул код авторизации. Запустите подключение заново."
+            )
+
+        tokens = finish_authorization(callback_code, returned_state, pending)
+        session_state[token_key] = tokens
+        try:
+            persisted = save_tokens(tokens)
+        except MetricoolOAuthError:
+            persisted = False
+
+        session_state[status_key] = "saved" if persisted else "session_only"
+        notice = {
+            "level": "success",
+            "message": "Metricool успешно авторизован для Publisher.",
+        }
+        if not persisted:
+            notice["warning"] = (
+                "Токен доступен только в текущей сессии. Для постоянного хранения "
+                "нужны подключённая Neon PostgreSQL и отдельный ключ "
+                "METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
+            )
+        session_state[notice_key] = notice
+    except MetricoolOAuthError as exc:
+        session_state.pop(token_key, None)
+        session_state[notice_key] = {"level": "error", "message": str(exc)}
+    finally:
+        query.clear()
+    return True

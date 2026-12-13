@@ -69,7 +69,7 @@ from publishing.metricool_store import (
     mark_gbp_schedule_unknown, reserve_gbp_schedule,
 )
 from publishing.metricool_oauth import (
-    MetricoolOAuthError, begin_authorization, finish_authorization,
+    MetricoolOAuthError, begin_authorization,
     get_valid_access_token, load_tokens, save_tokens, clear_tokens,
 )
 from social_connector.vk_media import (
@@ -511,42 +511,7 @@ def render_metricool_connection_panel() -> None:
         pending_key = "publishing_metricool_oauth_pending"
         status_key = "publishing_metricool_oauth_status"
 
-        # Handle only Metricool's explicitly tagged callback. VK's own OAuth
-        # callback remains unchanged and cannot consume this authorization code.
-        if str(st.query_params.get("oauth_provider") or "") == "metricool":
-            callback_code = str(st.query_params.get("code") or "")
-            callback_error = str(st.query_params.get("error") or "")
-            returned_state = str(st.query_params.get("state") or "")
-            pending = st.session_state.pop(pending_key, None)
-            try:
-                if callback_error:
-                    raise MetricoolOAuthError(
-                        "Вход в Metricool отменён или отклонён. Можно начать заново."
-                    )
-                if not isinstance(pending, dict):
-                    raise MetricoolOAuthError(
-                        "Запрос OAuth Metricool не найден в этой сессии. Запустите подключение заново."
-                    )
-                tokens = finish_authorization(callback_code, returned_state, pending)
-                st.session_state[token_key] = tokens
-                try:
-                    persisted = save_tokens(tokens)
-                except MetricoolOAuthError as persist_error:
-                    persisted = False
-                    st.warning(f"Авторизация прошла, но постоянное шифрованное сохранение не удалось: {persist_error}")
-                st.session_state[status_key] = "saved" if persisted else "session_only"
-                st.success("Metricool успешно авторизован для Publisher.")
-                if not persisted:
-                    st.warning(
-                        "Токен доступен только в текущей сессии. Для постоянного хранения "
-                        "нужны подключённая Neon PostgreSQL и отдельный ключ "
-                        "METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
-                    )
-            except MetricoolOAuthError as exc:
-                st.session_state.pop(token_key, None)
-                st.error(str(exc))
-            finally:
-                st.query_params.clear()
+        # OAuth return is processed globally before navigation is rendered.
 
         tokens = st.session_state.get(token_key)
         if not tokens:
@@ -943,6 +908,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         return
 
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
+    oauth_notice = st.session_state.pop("publishing_metricool_oauth_notice", None)
+    if isinstance(oauth_notice, dict):
+        notice_message = str(oauth_notice.get("message") or "")
+        if notice_message and oauth_notice.get("level") == "success":
+            st.success(notice_message)
+        elif notice_message:
+            st.error(notice_message)
+        notice_warning = str(oauth_notice.get("warning") or "")
+        if notice_warning:
+            st.warning(notice_warning)
     render_metricool_connection_panel()
     st.caption(
         "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool после подтверждения · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
