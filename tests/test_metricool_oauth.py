@@ -166,6 +166,32 @@ class MetricoolOAuthTests(unittest.TestCase):
         self.assertEqual(fake.session_state["publishing_metricool_oauth_notice"]["level"], "error")
         self.assertEqual(fake.query_params, {})
 
+    def test_load_tokens_preserves_safe_metricool_store_error(self):
+        from publishing.metricool_store import MetricoolStoreError
+
+        with patch("publishing.store.get_database_provider", return_value="neon_postgresql"):
+            with patch(
+                "publishing.metricool_store.load_oauth_tokens",
+                side_effect=MetricoolStoreError("Не удалось расшифровать сохранённую авторизацию Metricool."),
+            ):
+                with self.assertRaisesRegex(
+                    oauth.MetricoolOAuthError, "Не удалось расшифровать сохранённую авторизацию"
+                ):
+                    oauth.load_tokens()
+
+    def test_load_tokens_preserves_safe_neon_connection_error(self):
+        from publishing.store import DatabaseConnectionError
+
+        with patch("publishing.store.get_database_provider", return_value="neon_postgresql"):
+            with patch(
+                "publishing.metricool_store.load_oauth_tokens",
+                side_effect=DatabaseConnectionError("Не удалось подключиться к Neon PostgreSQL."),
+            ):
+                with self.assertRaisesRegex(
+                    oauth.MetricoolOAuthError, "Не удалось подключиться к Neon PostgreSQL"
+                ):
+                    oauth.load_tokens()
+
     def test_tokens_are_not_persisted_without_separate_encryption_key(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "tokens.enc"
