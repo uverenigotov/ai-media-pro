@@ -18,3 +18,7 @@ data/publishing_media/
 data/metricool_oauth.enc
 data/metricool_oauth.enc.tmp
 .streamlit/secrets.toml
+
+# Local Zmeelov business registry and campaign mapping
+data/serp_monitor.sqlite3
+data/serp_monitor.sqlite3-*
