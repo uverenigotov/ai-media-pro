@@ -389,7 +389,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(claimed["delivery_status"], "processing")
         self.assertEqual(get_delivery(self.db, job["job_id"])["status"], "processing")
-        with self.assertRaisesRegex(ValueError, "Повтор недоступен"):
+        with self.assertRaisesRegex(ValueError, "Вручную отправлять"):
             claim_draft_job_for_manual_delivery(
                 self.db, job["job_id"], worker_id="manual-duplicate"
             )
