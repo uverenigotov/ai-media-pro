@@ -6,6 +6,8 @@ on:
       - "publishing/metricool_mcp.py"
       - "publishing/integrated_ui.py"
       - "tests/test_metricool_mcp.py"
+      - "publishing/metricool_oauth.py"
+      - "tests/test_metricool_oauth.py"
       - ".github/workflows/test-metricool-mcp.yml"
   push:
     branches:
@@ -30,6 +32,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Metricool client and integrated Publisher
-        run: python -m py_compile publishing/metricool_mcp.py publishing/integrated_ui.py tests/test_metricool_mcp.py
+        run: python -m py_compile publishing/metricool_mcp.py publishing/metricool_oauth.py publishing/integrated_ui.py tests/test_metricool_mcp.py tests/test_metricool_oauth.py
       - name: Run isolated unit tests
-        run: python -m unittest discover -s tests -p "test_metricool_mcp.py" -v
+        run: python -m unittest discover -s tests -p "test_metricool_*.py" -v
