@@ -511,7 +511,9 @@ def render_metricool_connection_panel() -> None:
         pending_key = "publishing_metricool_oauth_pending"
         status_key = "publishing_metricool_oauth_status"
 
-        # OAuth return is processed globally before navigation is rendered.\n\n        tokens = st.session_state.get(token_key)
+        # OAuth return is processed globally before navigation is rendered.
+
+        tokens = st.session_state.get(token_key)
         if not tokens:
             try:
                 tokens = load_tokens()
