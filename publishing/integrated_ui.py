@@ -61,8 +61,8 @@ from publishing.metricool_gbp import (
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
 )
 from publishing.metricool_store import (
-    complete_gbp_schedule, get_gbp_schedule, mark_gbp_schedule_unknown,
-    reserve_gbp_schedule,
+    complete_gbp_schedule, get_gbp_schedule, is_persistent_token_storage_configured,
+    mark_gbp_schedule_unknown, reserve_gbp_schedule,
 )
 from publishing.metricool_oauth import (
     MetricoolOAuthError, begin_authorization, finish_authorization,
@@ -84,6 +84,7 @@ from publishing.store import (
     register_media,
     test_database_connection,
     ensure_publishing_hashtags,
+    get_database_provider,
     DatabaseConnectionError,
 )
 
@@ -623,6 +624,9 @@ def _metricool_client_for_publishing() -> MetricoolMCPClient:
     token_key = "publishing_metricool_oauth_tokens"
     tokens = st.session_state.get(token_key)
     if not tokens:
+        secret_client = MetricoolMCPClient()
+        if secret_client.configured:
+            return secret_client
         tokens = load_tokens()
     if not tokens:
         raise MetricoolOAuthError("Metricool не авторизован в AI MEDIA PRO Publisher.")
@@ -695,10 +699,26 @@ def render_metricool_gbp_job_controls(
     except MetricoolOAuthError as exc:
         st.caption(f"Metricool: {exc}")
         return
-    if not tokens:
+    direct_secret_client = MetricoolMCPClient()
+    using_secret_token = not tokens and direct_secret_client.configured
+    if not tokens and not using_secret_token:
         st.caption(
             "Для отправки из Publisher требуется авторизация Metricool. "
             "Подключение бренда Google Business в самом Metricool уже сохранено."
+        )
+        return
+    if get_database_provider() != "neon_postgresql":
+        st.warning(
+            "Отправка GBP из размещённого Publisher пока заблокирована: "
+            "для защиты от повторов требуется постоянная база Neon PostgreSQL. "
+            "Существующие черновики и остальные функции не затрагиваются."
+        )
+        return
+    if tokens and not is_persistent_token_storage_configured():
+        st.warning(
+            "OAuth Metricool доступен в текущей сессии, но постоянное зашифрованное "
+            "хранение не подтверждено. Добавьте METRICOOL_TOKEN_ENCRYPTION_KEY в Secrets; "
+            "до этого создание публикаций заблокировано."
         )
         return
 
