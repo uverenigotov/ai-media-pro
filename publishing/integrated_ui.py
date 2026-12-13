@@ -707,14 +707,6 @@ def render_metricool_gbp_job_controls(
             if media_size <= 0 or media_size > 75 * 1024 * 1024:
                 st.warning("Размер видео для Google Business Profile не должен превышать 75 МБ.")
                 return
-            if _clean_text(job.get("caption")) or _clean_text(job.get("title")):
-                st.warning(
-                    "Текущее подключение Metricool MCP разрешает видео Google Business только "
-                    "как добавление в галерею без подписи. Чтобы не потерять текст, Publisher "
-                    "не отправит это задание. Очистите заголовок и подпись для видео без текста "
-                    "или опубликуйте видео с текстом непосредственно в интерфейсе Metricool."
-                )
-                return
         else:
             if media_mime not in {"image/jpeg", "image/png"}:
                 st.warning("Для Google Business Profile подходят JPG, PNG, MP4, MOV или GIF.")
@@ -725,7 +717,7 @@ def render_metricool_gbp_job_controls(
 
     post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
     if not post_text and not media_record:
-        st.caption("Для Google Business нужен текст или фото; для видео обязательно добавьте текст.")
+        st.caption("Для Google Business нужен текст или медиафайл.")
         return
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
@@ -787,7 +779,10 @@ def render_metricool_gbp_job_controls(
                 "Яндекс Бридж. Файл и папка не публикуются, ссылка не сохраняется."
             )
             if media_kind == "video":
-                st.caption("Видео будет добавлено в галерею Google Business без подписи (ограничение текущего Metricool MCP).")
+                st.caption(
+                    "Для Google Business видео автоматически отправляется в галерею без подписи. "
+                    "Исходный текст сохранён в AI MEDIA PRO и будет использован для остальных выбранных площадок."
+                )
             else:
                 st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
         else:

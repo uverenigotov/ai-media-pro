@@ -214,24 +214,21 @@ def build_gbp_schedule_arguments(
     if not isinstance(properties, Mapping):
         raise MetricoolMCPError("Metricool не вернул схему аргументов инструмента планирования.")
 
-    clean_text = str(text or "").strip()
+    normalized_media_kind = str(media_kind or "image").lower()
+    if normalized_media_kind not in {"image", "video"}:
+        raise ValueError("Для Google Business Profile неизвестный тип медиа.")
+
+    # GBP video is delivered as gallery media through the current Metricool MCP route.
+    # Preserve the source text in the Publisher job, but never send a caption for this
+    # provider-specific video variant. Other platforms continue using the untouched job.
+    clean_text = "" if normalized_media_kind == "video" else str(text or "").strip()
     urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
     for url in urls:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
     if not clean_text and not urls:
-        raise ValueError("Для GBP нужна публикация с текстом или изображением.")
-
-    normalized_media_kind = str(media_kind or "image").lower()
-    if normalized_media_kind not in {"image", "video"}:
-        raise ValueError("Для Google Business Profile неизвестный тип медиа.")
-    if normalized_media_kind == "video" and clean_text:
-        raise MetricoolMCPError(
-            "Текущий Metricool MCP разрешает видео Google Business только как медиа в галерее "
-            "без подписи. Текст не будет отброшен молча: очистите подпись или используйте "
-            "интерфейс Metricool для публикации видео с текстом."
-        )
+        raise ValueError("Для GBP нужна публикация с текстом или медиафайлом.")
     gmb_post_type = (
         "photo" if normalized_media_kind == "video" or (urls and not clean_text)
         else "publication"
