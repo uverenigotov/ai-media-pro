@@ -27,6 +27,10 @@ def _brand_id(brand: Mapping[str, Any]) -> str:
     raise MetricoolMCPError("Metricool не вернул идентификатор бренда для планирования.")
 
 
+def brand_identifier(brand: Mapping[str, Any]) -> str:
+    return _brand_id(brand)
+
+
 def find_gbp_brand(brands: list[dict[str, Any]], preferred_name: str = "Армавиртелеремонт") -> dict[str, Any]:
     connected = [
         brand for brand in brands
