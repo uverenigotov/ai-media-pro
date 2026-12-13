@@ -69,8 +69,11 @@ def _metadata() -> tuple[dict[str, Any], dict[str, Any]]:
     protected = _request_json(PROTECTED_RESOURCE_METADATA)
     authorization = _request_json(OAUTH_METADATA)
     servers = protected.get("authorization_servers") or []
+    scopes = set(protected.get("scopes_supported") or [])
     if RESOURCE != protected.get("resource") or "https://ai.metricool.com" not in servers:
         raise MetricoolOAuthError("OAuth metadata Metricool не прошли проверку resource/issuer.")
+    if not {"mcp:read", "mcp:write"}.issubset(scopes):
+        raise MetricoolOAuthError("Metricool не объявил необходимые mcp:read и mcp:write scopes.")
     if authorization.get("issuer") != "https://ai.metricool.com":
         raise MetricoolOAuthError("Неожиданный OAuth issuer Metricool.")
     if "S256" not in (authorization.get("code_challenge_methods_supported") or []):
@@ -90,6 +93,8 @@ def begin_authorization(redirect_uri: str | None = None) -> tuple[str, dict[str,
     parsed = urllib.parse.urlparse(redirect)
     if parsed.scheme != "http" or parsed.hostname not in ("localhost", "127.0.0.1"):
         raise MetricoolOAuthError("Для локального Publisher разрешён только HTTP callback на localhost.")
+    if not str(registration_endpoint).startswith("https://app.metricool.com/"):
+        raise MetricoolOAuthError("OAuth registration endpoint Metricool не прошёл проверку.")
     registration = _request_json(
         registration_endpoint,
         method="POST",
@@ -172,8 +177,11 @@ def refresh_tokens(tokens: Mapping[str, Any]) -> dict[str, Any]:
     if not refresh_token or not client_id:
         raise MetricoolOAuthError("Нет refresh token. Подключите Metricool заново.")
     _, metadata = _metadata()
+    token_endpoint = str(metadata.get("token_endpoint") or "")
+    if not token_endpoint.startswith("https://app.metricool.com/"):
+        raise MetricoolOAuthError("OAuth token endpoint Metricool не прошёл проверку.")
     refreshed = _request_json(
-        str(metadata.get("token_endpoint") or ""),
+        token_endpoint,
         method="POST",
         form={
             "grant_type": "refresh_token",
