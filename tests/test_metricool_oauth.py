@@ -101,7 +101,7 @@ class MetricoolOAuthTests(unittest.TestCase):
         with patch.object(oauth, "_metadata") as metadata:
             with self.assertRaisesRegex(oauth.MetricoolOAuthError, "query-параметров"):
                 oauth.begin_authorization("http://localhost:8501/?custom=value")
-            metadata.assert_called_once()
+            metadata.assert_not_called()
 
     def test_metricool_callback_is_processed_by_matching_state(self):
         class FakeQueryParams(dict):
