@@ -709,13 +709,6 @@ def render_metricool_gbp_job_controls(
         if not 10 * 1024 <= media_size <= 5 * 1024 * 1024:
             st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
             return
-        if media_size <= 3 * 1024 * 1024:
-            st.warning(
-                "Текущий Yandex Disk Bridge отдаёт файлы до 3 МиБ включительно как Base64. "
-                "Metricool нужен прямой HTTPS-адрес. Для небольших фото сначала требуется "
-                "расширить Bridge; Publisher не делает файл публичным и не отправляет Base64."
-            )
-            return
         try:
             if get_storage_provider() != "yandex_disk":
                 st.warning(
@@ -789,9 +782,9 @@ def render_metricool_gbp_job_controls(
                 f"{int(media_record.get('size_bytes') or 0) / (1024 * 1024):.2f} МБ"
             )
             st.caption(
-                "Файл останется в приватной папке. Для файлов больше 3 МиБ Publisher получает "
-                "краткоживущую подписанную ссылку Yandex Disk; ссылка не сохраняется. "
-                "Файлы меньшего размера пока требуют расширения Bridge."
+                "Файл останется в приватной папке. Publisher запросит краткоживущую ссылку "
+                "Yandex Disk и передаст её Metricool; ссылка не сохраняется. Для файлов до "
+                "3 МиБ требуется поддержка действия download_link в Bridge."
             )
             st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
         else:
