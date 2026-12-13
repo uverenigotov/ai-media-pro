@@ -654,9 +654,7 @@ def materialize_media(root: str | Path, media: dict[str, Any]) -> Iterator[Path]
     """Yield a local path for the worker; remote copies exist only during this context."""
     stored_name = str(media.get("stored_name") or "")
     if stored_name.startswith(REMOTE_PREFIX):
-        remote_path = stored_name[len(REMOTE_PREFIX):]
-        if not remote_path or Path(remote_path).name != remote_path:
-            raise StorageAdapterError("Некорректный путь удалённого медиа.")
+        remote_path = YandexDiskBridge._safe_remote_path(stored_name[len(REMOTE_PREFIX):])
         with tempfile.TemporaryDirectory(prefix="aimp-publishing-") as temp_dir:
             safe_original_name = Path(str(media.get("original_name") or "media")).name
             target = Path(temp_dir) / safe_original_name
