@@ -541,49 +541,53 @@ def render_metricool_connection_panel() -> None:
             except MetricoolOAuthError as exc:
                 st.warning(str(exc))
 
+        client = None
         if not tokens:
-            st.info(
-                "Metricool ещё не подключён к Publisher. Нажмите кнопку ниже, "
-                "войдите на официальной странице Metricool и подтвердите доступ."
-            )
-            if st.button("Подключить Metricool через OAuth", key="publishing_metricool_oauth_start"):
-                try:
-                    auth_url, pending = begin_authorization()
-                    st.session_state[pending_key] = pending
-                    st.link_button(
-                        "Открыть безопасную авторизацию Metricool",
-                        auth_url,
-                        type="primary",
-                    )
-                    st.caption(
-                        "После подтверждения Metricool вернёт вас в этот Publisher. "
-                        "Для размещённой версии используется HTTPS callback приложения."
-                    )
-                except MetricoolOAuthError as exc:
-                    st.error(str(exc))
-            return
-
-        try:
-            access_token, refreshed = get_valid_access_token(tokens)
-            st.session_state[token_key] = refreshed
-            if refreshed != tokens:
-                try:
-                    save_tokens(refreshed)
-                except MetricoolOAuthError as persist_error:
-                    st.warning(f"Токен обновлён в текущей сессии, но постоянное сохранение не удалось: {persist_error}")
-            client = MetricoolMCPClient(access_token=access_token)
-        except (MetricoolOAuthError, MetricoolMCPError) as exc:
-            st.error(str(exc))
-            if st.button("Отключить и подключить заново", key="publishing_metricool_reconnect"):
-                st.session_state.pop(token_key, None)
-                clear_tokens()
-                st.rerun()
-            return
-
-        persistence = st.session_state.get(status_key, "saved")
+            client = MetricoolMCPClient()
+            if not client.configured:
+                st.info(
+                    "Для подключения Publisher к Metricool требуется OAuth. "
+                    "Само подключение Google Business Profile в аккаунте Metricool повторять не нужно."
+                )
+                if st.button("Подключить Metricool через OAuth", key="publishing_metricool_oauth_start"):
+                    try:
+                        auth_url, pending = begin_authorization()
+                        st.session_state[pending_key] = pending
+                        st.link_button(
+                            "Открыть безопасную авторизацию Metricool",
+                            auth_url,
+                            type="primary",
+                        )
+                        st.caption(
+                            "После подтверждения Metricool вернёт вас в этот Publisher. "
+                            "Для размещённой версии используется HTTPS callback приложения."
+                        )
+                    except MetricoolOAuthError as exc:
+                        st.error(str(exc))
+                return
+            persistence = "secret"
+        else:
+            try:
+                access_token, refreshed = get_valid_access_token(tokens)
+                st.session_state[token_key] = refreshed
+                if refreshed != tokens:
+                    try:
+                        save_tokens(refreshed)
+                    except MetricoolOAuthError as persist_error:
+                        st.warning(f"Токен обновлён в текущей сессии, но постоянное сохранение не удалось: {persist_error}")
+                client = MetricoolMCPClient(access_token=access_token)
+            except (MetricoolOAuthError, MetricoolMCPError) as exc:
+                st.error(str(exc))
+                if st.button("Отключить и подключить заново", key="publishing_metricool_reconnect"):
+                    st.session_state.pop(token_key, None)
+                    clear_tokens()
+                    st.rerun()
+                return
+            persistence = st.session_state.get(status_key, "saved")
         st.success(
             "Metricool авторизован"
-            + (" · токены сохранены в зашифрованном хранилище" if persistence == "saved"
+            + (" · токен получен из Streamlit Secrets" if persistence == "secret"
+               else " · токены сохранены в зашифрованном хранилище" if persistence == "saved"
                else " · токены доступны только в текущей сессии")
         )
         left, right = st.columns(2)
@@ -610,7 +614,9 @@ def render_metricool_connection_panel() -> None:
                 except MetricoolMCPError as exc:
                     st.error(f"Metricool: {exc}")
         with right:
-            if st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
+            if persistence == "secret":
+                st.caption("Токен управляется в Streamlit Secrets; приложение его не изменяет.")
+            elif st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
                 st.session_state.pop(token_key, None)
                 st.session_state.pop(pending_key, None)
                 st.session_state.pop(status_key, None)
