@@ -306,7 +306,7 @@ class PublishingIntegrationTests(unittest.TestCase):
             [event["event_type"] for event in get_events(self.db, job["job_id"])],
         )
         with patch("publishing.integrated_ui.publish_vk_community_post") as send_again:
-            with self.assertRaisesRegex(ValueError, "уже начиналась отправка"):
+            with self.assertRaisesRegex(ValueError, "Повтор недоступен"):
                 publish_vk_draft_job(self.db, job)
             send_again.assert_not_called()
 
@@ -372,10 +372,10 @@ class PublishingIntegrationTests(unittest.TestCase):
         media_record = next(item for item in list_media(self.db) if item["media_key"] == job["media_key"])
         self.assertEqual(media_record["original_name"], "planner-cover.png")
 
-    def test_manual_delivery_claim_is_limited_to_vk_drafts(self):
-        create_jobs(self.db, platforms=["telegram"], title="Не VK", status="draft")
+    def test_manual_delivery_claim_rejects_platforms_without_manual_adapter(self):
+        create_jobs(self.db, platforms=["youtube"], title="Не поддерживается вручную", status="draft")
         job = list_jobs(self.db)[0]
-        with self.assertRaisesRegex(ValueError, "только для VK"):
+        with self.assertRaisesRegex(ValueError, "только для VK и Telegram"):
             claim_draft_job_for_manual_delivery(
                 self.db, job["job_id"], worker_id="manual-test"
             )
