@@ -13,3 +13,8 @@ __pycache__/
 data/publishing.sqlite3
 data/publishing.sqlite3-*
 data/publishing_media/
+
+# Local encrypted Metricool OAuth tokens and local Streamlit secrets
+data/metricool_oauth.enc
+data/metricool_oauth.enc.tmp
+.streamlit/secrets.toml
