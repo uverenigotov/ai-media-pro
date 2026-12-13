@@ -18,7 +18,9 @@ from publishing.media_store import (
     check_connection,
     discard_media,
     get_storage_provider,
-    get_temporary_download_url,
+    get_metricool_media_url,
+    import_remote_media,
+    list_yandex_disk_media_files,
     materialize_media,
     save_upload,
 )
@@ -60,7 +62,7 @@ from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
-    validate_gbp_image_bytes,
+    validate_gbp_image_bytes, validate_gbp_video_bytes,
 )
 from publishing.metricool_store import (
     complete_gbp_schedule, get_gbp_schedule, is_persistent_token_storage_configured,
@@ -121,6 +123,8 @@ MEDIA_SUFFIX_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
     ".gif": "image/gif",
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
 }
 
 
@@ -139,6 +143,17 @@ def _asset_media_type(asset: dict[str, Any]) -> str:
     stored_name = _clean_text(asset.get("stored_name"))
     suffix = Path(original_name or stored_name).suffix.lower()
     return MEDIA_SUFFIX_TYPES.get(suffix, "")
+
+
+def _yandex_media_type(item: dict[str, Any]) -> str:
+    """Resolve Yandex Disk media MIME type from Bridge metadata or extension."""
+    mime_type = _clean_text(item.get("type") or item.get("mime_type")).lower()
+    aliases = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}
+    mime_type = aliases.get(mime_type, mime_type)
+    if mime_type in {"image/jpeg", "image/png", "image/gif", "video/mp4", "video/quicktime"}:
+        return mime_type
+    name = _clean_text(item.get("name") or item.get("filename"))
+    return MEDIA_SUFFIX_TYPES.get(Path(name).suffix.lower(), "")
 
 
 def _asset_upload_name(asset: dict[str, Any]) -> str:
@@ -1312,6 +1327,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     hashtags_default = _clean_text(source_post.get("hashtags"))
     caption_default = "\n\n".join(x for x in (content_default, hashtags_default) if x.strip())
 
+    yandex_media_files: list[dict[str, Any]] = []
+    yandex_media_error = ""
+    try:
+        yandex_media_files = [
+            item for item in list_yandex_disk_media_files()
+            if _yandex_media_type(item)
+        ]
+    except StorageAdapterError as exc:
+        yandex_media_error = str(exc)
+
     with st.form("integrated_publishing_prepare"):
         title = st.text_input("Заголовок", value=title_default, key=f"pub_title_{post_key}")
         caption = st.text_area(
@@ -1368,6 +1393,29 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             key=f"pub_upload_{post_key}",
             help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео MP4, MOV и AVI можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
         )
+
+        yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
+        for item in yandex_media_files:
+            name = _clean_text(item.get("name") or item.get("filename")) or "Файл"
+            path = _clean_text(item.get("path")) or name
+            size = int(item.get("size") or 0)
+            media_type = _yandex_media_type(item)
+            label = f"{name} · {media_type} · {size / (1024 * 1024):.2f} МБ"
+            yandex_options[label] = {**item, "path": path, "resolved_mime_type": media_type}
+        selected_yandex_label = st.selectbox(
+            "Или выбрать существующий файл из Яндекс.Диска · папка «Скрины»",
+            list(yandex_options),
+            key=f"pub_yandex_media_{post_key}",
+            help="Доступны поддерживаемые изображения и видео, уже сохранённые в папке Яндекс.Диска.",
+        )
+        selected_yandex_item = yandex_options.get(selected_yandex_label)
+        if yandex_media_error:
+            st.caption("Яндекс.Диск пока не показан: " + yandex_media_error)
+        if selected_yandex_item:
+            st.caption(
+                f"Выбрано с Яндекс.Диска: {selected_yandex_item.get('name')} · "
+                f"{selected_yandex_item.get('resolved_mime_type')}"
+            )
 
         video_format_label = st.selectbox(
             "Формат выходного видео",
@@ -1437,6 +1485,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 preview_media_bytes = uploaded_media.getvalue()
                 preview_media_name = uploaded_media.name
                 preview_media_type = uploaded_media.type or ""
+            elif selected_yandex_item:
+                preview_record = import_remote_media(str(selected_yandex_item["path"]))
+                with materialize_media(media_dir, preview_record) as preview_path:
+                    preview_media_bytes = preview_path.read_bytes()
+                preview_media_name = str(selected_yandex_item.get("name") or "")
+                preview_media_type = str(selected_yandex_item.get("resolved_mime_type") or "")
             else:
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if selected_asset_id:
@@ -1482,6 +1536,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if uploaded_media is not None:
                     source_media = save_upload(uploaded_media, uploaded_media.name, media_dir)
+                elif selected_yandex_item:
+                    source_media = import_remote_media(str(selected_yandex_item["path"]))
                 elif selected_asset_id:
                     asset_id = selected_asset_id
                     asset = get_media_asset(main_db_file, asset_id)
@@ -1499,7 +1555,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     source_media_key = register_media(db_path, source_media)
 
                     source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
-                    if source_is_video:
+                    if source_is_video and not selected_yandex_item:
                         import tempfile
 
                         preset = VIDEO_FORMATS[video_format_label]
@@ -1551,7 +1607,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             "source_media_type": source_media["mime_type"] if source_media else None,
                             "published_media_sha256": media["sha256"] if media_key and media else None,
                             "published_media_type": media["mime_type"] if media_key and media else None,
-                            "media_source": "media_library" if asset_id else "direct_upload",
+                            "media_source": (
+                                "yandex_disk" if selected_yandex_item
+                                else "media_library" if asset_id
+                                else "direct_upload"
+                            ),
                             "output_format": output_format,
                         }
                         for name in selected_platforms
