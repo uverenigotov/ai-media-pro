@@ -736,7 +736,7 @@ def render_metricool_gbp_job_controls(
 
     post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
     if not post_text and not media_record:
-        st.caption("Для Google Business нужен текст или изображение.")
+        st.caption("Для Google Business нужен текст или фото; для видео обязательно добавьте текст.")
         return
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
@@ -783,7 +783,7 @@ def render_metricool_gbp_job_controls(
         return
 
     st.warning(
-        "Проверьте текст, изображение и время. После подтверждения Publisher создаст "
+        "Проверьте текст, фото/видео и время. После подтверждения Publisher создаст "
         "запланированную публикацию в календаре Metricool. Это не мгновенная публикация."
     )
     with st.expander("Предпросмотр Google Business Profile", expanded=True):
@@ -1401,7 +1401,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
             type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
             key=f"pub_upload_{post_key}",
-            help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео MP4, MOV и AVI можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
+            help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
         )
 
         yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
