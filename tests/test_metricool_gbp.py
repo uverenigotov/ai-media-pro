@@ -60,6 +60,40 @@ class MetricoolGbpTests(unittest.TestCase):
         self.assertNotIn("media", args)
 
 
+
+    def test_builds_gmb_provider_with_empty_optional_data_object(self):
+        tool = MCPTool(
+            name="create_scheduled_post",
+            description="Create post",
+            input_schema={
+                "required": ["blog_id", "date", "timezone", "providers", "text"],
+                "properties": {
+                    "blog_id": {"type": "integer"},
+                    "date": {"type": "string"},
+                    "timezone": {"type": "string"},
+                    "providers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["provider", "gmbData"],
+                            "properties": {
+                                "provider": {"type": "string", "enum": ["facebook", "gmb"]},
+                                "gmbData": {"type": "object", "properties": {}},
+                            },
+                        },
+                    },
+                    "text": {"type": "string"},
+                },
+            },
+        )
+        args = build_gbp_schedule_arguments(
+            tool, self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Тест",
+        )
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {}}])
+
     def test_uses_existing_gmb_registry_when_mcp_network_schema_is_open(self):
         tool = MCPTool(
             name="create_scheduled_post",
