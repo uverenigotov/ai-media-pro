@@ -59,6 +59,30 @@ class MetricoolGbpTests(unittest.TestCase):
         self.assertEqual(args["date"], "2026-12-13T03:35:00+03:00")
         self.assertNotIn("media", args)
 
+
+    def test_uses_existing_gmb_registry_when_mcp_network_schema_is_open(self):
+        tool = MCPTool(
+            name="create_scheduled_post",
+            description="Create post",
+            input_schema={
+                "required": ["blog_id", "date", "timezone", "networks", "text"],
+                "properties": {
+                    "blog_id": {"type": "integer"},
+                    "date": {"type": "string"},
+                    "timezone": {"type": "string"},
+                    "networks": {"type": "array", "items": {"type": "string"}},
+                    "text": {"type": "string"},
+                },
+            },
+        )
+        args = build_gbp_schedule_arguments(
+            tool, self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Тест",
+        )
+        self.assertEqual(args["networks"], ["gmb"])
+
     def test_refuses_to_guess_network_when_schema_does_not_allow_gbp(self):
         tool = MCPTool(
             name="create_scheduled_post",
