@@ -181,6 +181,7 @@ def build_gbp_schedule_arguments(
         "datetime": local_date,
         "date_time": local_date,
         "timezone": timezone_name,
+        "timezonename": timezone_name,
         "timezone_name": timezone_name,
         "text": str(text).strip(),
         "caption": str(text).strip(),
