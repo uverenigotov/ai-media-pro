@@ -503,7 +503,11 @@ def render_metricool_connection_panel() -> None:
                     )
                 tokens = finish_authorization(callback_code, returned_state, pending)
                 st.session_state[token_key] = tokens
-                persisted = save_tokens(tokens)
+                try:
+                    persisted = save_tokens(tokens)
+                except MetricoolOAuthError as persist_error:
+                    persisted = False
+                    st.warning(f"Авторизация прошла, но локальное шифрованное сохранение не удалось: {persist_error}")
                 st.session_state[status_key] = "saved" if persisted else "session_only"
                 st.success("Metricool успешно авторизован для Publisher.")
                 if not persisted:
@@ -554,7 +558,10 @@ def render_metricool_connection_panel() -> None:
             access_token, refreshed = get_valid_access_token(tokens)
             st.session_state[token_key] = refreshed
             if refreshed != tokens:
-                save_tokens(refreshed)
+                try:
+                    save_tokens(refreshed)
+                except MetricoolOAuthError as persist_error:
+                    st.warning(f"Токен обновлён в текущей сессии, но локальное сохранение не удалось: {persist_error}")
             client = MetricoolMCPClient(access_token=access_token)
         except (MetricoolOAuthError, MetricoolMCPError) as exc:
             st.error(str(exc))
