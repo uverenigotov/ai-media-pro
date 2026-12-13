@@ -103,42 +103,68 @@ class MetricoolOAuthTests(unittest.TestCase):
                 oauth.begin_authorization("http://localhost:8501/?custom=value")
             metadata.assert_not_called()
 
-    def test_metricool_callback_is_processed_by_matching_state(self):
+    def test_metricool_callback_is_processed_from_persisted_state(self):
         class FakeQueryParams(dict):
             pass
 
         class FakeStreamlit:
             def __init__(self):
                 self.query_params = FakeQueryParams({"code": "one-time-code", "state": "expected-state"})
-                self.session_state = {
-                    "publishing_metricool_oauth_pending": {"state": "expected-state"}
-                }
+                self.session_state = {}
 
+        pending = {
+            "state": "expected-state",
+            "created_at": str(int(__import__("time").time())),
+            "client_id": "public-client",
+            "redirect_uri": "https://ai-media-pro-integrated-publishing.streamlit.app/",
+            "code_verifier": "persisted-pkce-verifier",
+        }
         fake = FakeStreamlit()
-        with patch.object(oauth, "finish_authorization", return_value={"access_token": "test-token"}) as finish:
-            with patch.object(oauth, "save_tokens", return_value=True):
-                self.assertTrue(oauth.process_streamlit_callback(fake))
+        with patch("publishing.metricool_store.consume_oauth_pending", return_value=pending):
+            with patch.object(oauth, "finish_authorization", return_value={"access_token": "test-token"}) as finish:
+                with patch.object(oauth, "save_tokens", return_value=True):
+                    self.assertTrue(oauth.process_streamlit_callback(fake))
 
-        finish.assert_called_once()
+        finish.assert_called_once_with("one-time-code", "expected-state", pending)
         self.assertEqual(fake.session_state["publishing_metricool_oauth_tokens"]["access_token"], "test-token")
         self.assertEqual(fake.session_state["publishing_metricool_oauth_status"], "saved")
         self.assertEqual(fake.session_state["main_navigation"], "📣 Публикации и Рассылка")
         self.assertEqual(fake.session_state["publishing_metricool_oauth_notice"]["level"], "success")
-        self.assertNotIn("publishing_metricool_oauth_pending", fake.session_state)
         self.assertEqual(fake.query_params, {})
 
-    def test_metricool_callback_does_not_consume_a_different_state(self):
+    def test_metricool_callback_ignores_state_not_found_in_persistent_store(self):
         class FakeStreamlit:
             def __init__(self):
                 self.query_params = {"code": "not-for-metricool", "state": "other-state"}
-                self.session_state = {
-                    "publishing_metricool_oauth_pending": {"state": "expected-state"}
-                }
+                self.session_state = {}
 
         fake = FakeStreamlit()
-        self.assertFalse(oauth.process_streamlit_callback(fake))
-        self.assertIn("publishing_metricool_oauth_pending", fake.session_state)
+        with patch("publishing.metricool_store.consume_oauth_pending", return_value=None):
+            self.assertFalse(oauth.process_streamlit_callback(fake))
         self.assertEqual(fake.query_params["code"], "not-for-metricool")
+        self.assertNotIn("publishing_metricool_oauth_tokens", fake.session_state)
+
+    def test_metricool_callback_does_not_claim_success_when_token_save_fails(self):
+        class FakeStreamlit:
+            def __init__(self):
+                self.query_params = {"code": "one-time-code", "state": "expected-state"}
+                self.session_state = {}
+
+        pending = {
+            "state": "expected-state",
+            "created_at": str(int(__import__("time").time())),
+            "client_id": "public-client",
+            "redirect_uri": "https://ai-media-pro-integrated-publishing.streamlit.app/",
+            "code_verifier": "persisted-pkce-verifier",
+        }
+        fake = FakeStreamlit()
+        with patch("publishing.metricool_store.consume_oauth_pending", return_value=pending):
+            with patch.object(oauth, "finish_authorization", return_value={"access_token": "test-token"}):
+                with patch.object(oauth, "save_tokens", return_value=False):
+                    self.assertTrue(oauth.process_streamlit_callback(fake))
+        self.assertNotIn("publishing_metricool_oauth_tokens", fake.session_state)
+        self.assertEqual(fake.session_state["publishing_metricool_oauth_notice"]["level"], "error")
+        self.assertEqual(fake.query_params, {})
 
     def test_tokens_are_not_persisted_without_separate_encryption_key(self):
         with tempfile.TemporaryDirectory() as directory:
