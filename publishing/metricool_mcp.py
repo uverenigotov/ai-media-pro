@@ -15,6 +15,22 @@ from typing import Any, Mapping
 
 DEFAULT_ENDPOINT = "https://ai.metricool.com/mcp"
 DEFAULT_TIMEOUT_SECONDS = 25
+SUPPORTED_NETWORKS = frozenset({
+    "twitter", "facebook", "instagram", "linkedin", "pinterest",
+    "youtube", "tiktok", "bluesky", "threads", "gmb",
+})
+
+
+def _secret_value(name: str) -> str:
+    """Read a runtime secret without exposing it to UI or logs."""
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    try:
+        import streamlit as st
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
 
 
 class MetricoolMCPError(RuntimeError):
@@ -39,7 +55,7 @@ class MetricoolMCPClient:
         timeout: int = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         self.endpoint = endpoint.strip()
-        self.access_token = (access_token or os.getenv("METRICOOL_MCP_ACCESS_TOKEN", "")).strip()
+        self.access_token = (access_token or _secret_value("METRICOOL_MCP_ACCESS_TOKEN")).strip()
         self.timeout = max(3, min(int(timeout), 90))
         self._session_id: str | None = None
         self._request_id = 0
@@ -175,12 +191,60 @@ class MetricoolMCPClient:
         return result
 
     def get_brands(self) -> dict[str, Any]:
+        """Read Metricool brands through the discovered brand-settings tool."""
         tools = {tool.name for tool in self.list_tools()}
-        candidates = ("get_brand_settings", "get_brands", "getBrandSettings")
+        candidates = ("getBrandSettings", "get_brand_settings", "get_brands")
         tool_name = next((name for name in candidates if name in tools), None)
         if not tool_name:
             raise MetricoolMCPError("This Metricool MCP server does not expose a brand-listing tool.")
         return self.call_tool(tool_name, {})
+
+    @staticmethod
+    def parse_brands(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Normalize Metricool MCP text content into brand records."""
+        content = result.get("content", [])
+        for item in content if isinstance(content, list) else []:
+            if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                continue
+            try:
+                payload = json.loads(item["text"])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, dict):
+                records = payload.get("data", payload.get("brands", []))
+                if isinstance(records, list):
+                    return [record for record in records if isinstance(record, dict)]
+            if isinstance(payload, list):
+                return [record for record in payload if isinstance(record, dict)]
+        direct = result.get("data", result.get("brands", []))
+        if isinstance(direct, list):
+            return [record for record in direct if isinstance(record, dict)]
+        return []
+
+    @staticmethod
+    def connected_networks(brand: Mapping[str, Any]) -> set[str]:
+        """Map connected brand fields to Metricool provider names."""
+        networks = brand.get("networksData")
+        if not isinstance(networks, Mapping):
+            return set()
+        field_map = {
+            "twitterData": "twitter",
+            "facebookData": "facebook",
+            "instagramData": "instagram",
+            "linkedinData": "linkedin",
+            "pinterestData": "pinterest",
+            "youtubeData": "youtube",
+            "tiktokData": "tiktok",
+            "blueskyData": "bluesky",
+            "threadsData": "threads",
+            "gbpData": "gmb",
+        }
+        return {provider for field, provider in field_map.items() if networks.get(field)}
+
+    @classmethod
+    def is_provider_connected(cls, brand: Mapping[str, Any], provider: str) -> bool:
+        """Return whether a provider is present in the selected brand."""
+        return provider in cls.connected_networks(brand)
 
     def schedule_post(self, tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Schedule only through an explicitly named, discovered write tool.
