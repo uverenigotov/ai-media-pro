@@ -12,6 +12,7 @@ from publishing.metricool_gbp import (
     parse_schedule_result,
     request_fingerprint,
     validate_gbp_image_bytes,
+    validate_gbp_video_bytes,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -249,6 +250,36 @@ class MetricoolGbpTests(unittest.TestCase):
             validate_gbp_image_bytes(b"x" * (20 * 1024), "image/webp")
         with self.assertRaisesRegex(ValueError, "10 КБ"):
             validate_gbp_image_bytes(b"x" * 100, "image/jpeg")
+
+    def test_video_uses_post_type_and_requires_text(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-video"
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Короткое видео о ремонте",
+            media_urls=[url],
+            media_kind="video",
+        )
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
+        with self.assertRaisesRegex(ValueError, "требуется текст"):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="",
+                media_urls=[url],
+                media_kind="video",
+            )
+
+    def test_validates_gbp_mp4_container_and_size(self):
+        mp4 = b"\\x00\\x00\\x00\\x18ftypisom" + b"0" * 2048
+        result = validate_gbp_video_bytes(mp4, "video/mp4")
+        self.assertEqual(result["size_bytes"], len(mp4))
+        with self.assertRaisesRegex(ValueError, "контейнера"):
+            validate_gbp_video_bytes(b"not-a-video" * 200, "video/mp4")
+        with self.assertRaisesRegex(ValueError, "75 МБ"):
+            validate_gbp_video_bytes(b"0" * (75 * 1024 * 1024 + 1), "video/mp4")
 
     def test_media_checksum_is_part_of_delivery_fingerprint(self):
         common = ("job-1", "brand-1", "2026-12-13T00:35:00+00:00", "Текст")
