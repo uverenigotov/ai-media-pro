@@ -56,6 +56,10 @@ from social_connector.vk import (
 )
 from publishing.video_transform import VIDEO_FORMATS, transform_video
 from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
+from publishing.metricool_oauth import (
+    MetricoolOAuthError, begin_authorization, finish_authorization,
+    get_valid_access_token, load_tokens, save_tokens, clear_tokens,
+)
 from social_connector.vk_media import (
     check_vk_wall_photo_upload_permission,
     upload_vk_wall_photo,
@@ -475,48 +479,127 @@ def publish_telegram_draft_job(
 
 
 def render_metricool_connection_panel() -> None:
-    """Read-only Metricool diagnostics inside the existing Publisher."""
+    """OAuth connection and read-only diagnostics inside the existing Publisher."""
     with st.expander("Metricool — подключение бренда и площадок", expanded=False):
-        client = MetricoolMCPClient()
-        if not client.configured:
+        token_key = "publishing_metricool_oauth_tokens"
+        pending_key = "publishing_metricool_oauth_pending"
+        status_key = "publishing_metricool_oauth_status"
+
+        # Handle only Metricool's explicitly tagged callback. VK's own OAuth
+        # callback remains unchanged and cannot consume this authorization code.
+        if str(st.query_params.get("oauth_provider") or "") == "metricool":
+            callback_code = str(st.query_params.get("code") or "")
+            callback_error = str(st.query_params.get("error") or "")
+            returned_state = str(st.query_params.get("state") or "")
+            pending = st.session_state.pop(pending_key, None)
+            try:
+                if callback_error:
+                    raise MetricoolOAuthError(
+                        "Вход в Metricool отменён или отклонён. Можно начать заново."
+                    )
+                if not isinstance(pending, dict):
+                    raise MetricoolOAuthError(
+                        "Запрос OAuth Metricool не найден в этой сессии. Запустите подключение заново."
+                    )
+                tokens = finish_authorization(callback_code, returned_state, pending)
+                st.session_state[token_key] = tokens
+                persisted = save_tokens(tokens)
+                st.session_state[status_key] = "saved" if persisted else "session_only"
+                st.success("Metricool успешно авторизован для Publisher.")
+                if not persisted:
+                    st.warning(
+                        "Токен хранится только до закрытия/перезапуска Streamlit. "
+                        "Для постоянного хранения добавьте отдельный ключ "
+                        "METRICOOL_TOKEN_ENCRYPTION_KEY в локальные секреты."
+                    )
+            except MetricoolOAuthError as exc:
+                st.session_state.pop(token_key, None)
+                st.error(str(exc))
+            finally:
+                st.query_params.clear()
+
+        tokens = st.session_state.get(token_key)
+        if not tokens:
+            try:
+                tokens = load_tokens()
+                if tokens:
+                    st.session_state[token_key] = tokens
+                    st.session_state[status_key] = "saved"
+            except MetricoolOAuthError as exc:
+                st.warning(str(exc))
+
+        if not tokens:
             st.info(
-                "Metricool OAuth ещё не подключён к Publisher. "
-                "Не вставляйте пароль или токен в поля публикации. "
-                "Сначала будет завершён безопасный OAuth 2.1 hand-off."
+                "Metricool ещё не подключён к Publisher. Нажмите кнопку ниже, "
+                "войдите на официальной странице Metricool и подтвердите доступ."
             )
-            st.caption(
-                "Пока доступна только диагностика при наличии runtime-секрета "
-                "METRICOOL_MCP_ACCESS_TOKEN. Публикации из этого блока не отправляются."
-            )
+            if st.button("Подключить Metricool через OAuth", key="publishing_metricool_oauth_start"):
+                try:
+                    auth_url, pending = begin_authorization()
+                    st.session_state[pending_key] = pending
+                    st.link_button(
+                        "Открыть безопасную авторизацию Metricool",
+                        auth_url,
+                        type="primary",
+                    )
+                    st.caption(
+                        "После подтверждения Metricool вернёт вас в локальный Publisher "
+                        "на этом компьютере."
+                    )
+                except MetricoolOAuthError as exc:
+                    st.error(str(exc))
             return
 
-        st.caption("Проверка только чтение: получение брендов и подключённых площадок.")
-        if st.button("Проверить Metricool", key="publishing_metricool_readonly_check"):
-            try:
-                result = client.get_brands()
-                brands = client.parse_brands(result)
-                if not brands:
-                    st.warning(
-                        "Metricool ответил, но список брендов не удалось распознать. "
-                        "Публикации не выполнялись."
-                    )
-                    return
-                for brand in brands:
-                    brand_name = str(brand.get("label") or brand.get("name") or "Бренд")
-                    brand_id = str(brand.get("id") or "—")
-                    networks = sorted(client.connected_networks(brand))
-                    st.markdown(f"**{brand_name}** · ID {brand_id}")
-                    st.caption(
-                        "Подключённые сети: "
-                        + (", ".join(networks) if networks else "не обнаружены")
-                    )
-                    if client.is_provider_connected(brand, "gmb"):
-                        st.success("Google Business Profile подключён к этому бренду (provider: gmb).")
-                st.success(
-                    "Проверка Metricool завершена. Ни одна публикация не создавалась и не отправлялась."
-                )
-            except MetricoolMCPError as exc:
-                st.error(f"Metricool: {exc}")
+        try:
+            access_token, refreshed = get_valid_access_token(tokens)
+            st.session_state[token_key] = refreshed
+            if refreshed != tokens:
+                save_tokens(refreshed)
+            client = MetricoolMCPClient(access_token=access_token)
+        except (MetricoolOAuthError, MetricoolMCPError) as exc:
+            st.error(str(exc))
+            if st.button("Отключить и подключить заново", key="publishing_metricool_reconnect"):
+                st.session_state.pop(token_key, None)
+                clear_tokens()
+                st.rerun()
+            return
+
+        persistence = st.session_state.get(status_key, "saved")
+        st.success(
+            "Metricool авторизован"
+            + (" · зашифрованная локальная копия сохранена" if persistence == "saved"
+               else " · только текущая сессия")
+        )
+        left, right = st.columns(2)
+        with left:
+            if st.button("Проверить бренд и Google Business Profile", key="publishing_metricool_readonly_check"):
+                try:
+                    result = client.get_brands()
+                    brands = client.parse_brands(result)
+                    if not brands:
+                        st.warning("Metricool ответил, но список брендов не удалось распознать.")
+                    for brand in brands:
+                        brand_name = str(brand.get("label") or brand.get("name") or "Бренд")
+                        networks = sorted(client.connected_networks(brand))
+                        st.markdown(f"**{brand_name}**")
+                        st.caption(
+                            "Подключённые сети: "
+                            + (", ".join(networks) if networks else "не обнаружены")
+                        )
+                        if client.is_provider_connected(brand, "gmb"):
+                            st.success("Google Business Profile подключён (provider: gmb).")
+                    if brands:
+                        st.success("Проверка завершена. Публикации не создавались и не отправлялись.")
+                except MetricoolMCPError as exc:
+                    st.error(f"Metricool: {exc}")
+        with right:
+            if st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
+                st.session_state.pop(token_key, None)
+                st.session_state.pop(pending_key, None)
+                st.session_state.pop(status_key, None)
+                clear_tokens()
+                st.success("Локальная авторизация Metricool удалена.")
+                st.rerun()
 
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
