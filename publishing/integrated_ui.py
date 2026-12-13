@@ -69,7 +69,7 @@ from publishing.metricool_store import (
     mark_gbp_schedule_unknown, reserve_gbp_schedule,
 )
 from publishing.metricool_oauth import (
-    MetricoolOAuthError, begin_authorization, finish_authorization,
+    MetricoolOAuthError, begin_authorization,
     get_valid_access_token, load_tokens, save_tokens, clear_tokens,
 )
 from social_connector.vk_media import (
