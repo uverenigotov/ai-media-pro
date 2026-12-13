@@ -1,6 +1,6 @@
 # Metricool MCP integration for AI MEDIA PRO
 
-Status: MCP transport foundation is present in the integrated publishing branch; OAuth hand-off and Publisher UI wiring remain in progress.
+Status: OAuth 2.1 + PKCE hand-off is implemented inside the existing local Streamlit Publisher; account authorization by the user and write/scheduling integration remain pending.
 
 Working branch: `feature/ai-media-pro-integrated-publishing`.
 Remote MCP endpoint: `https://ai.metricool.com/mcp`.
@@ -32,20 +32,21 @@ Do not request or store the user's Metricool password. Do not put access tokens 
 ## Current implementation
 
 - `publishing/metricool_mcp.py`: dependency-free Streamable HTTP MCP transport, dynamic tool discovery, brand-list helper and explicit scheduling-call wrapper.
-- `tests/test_metricool_mcp.py`: isolated transport tests using mocked HTTP responses.
+- `publishing/metricool_oauth.py`: OAuth metadata discovery, dynamic public-client registration, authorization-code + PKCE S256, state validation, token exchange/refresh, and optional Fernet-encrypted local token persistence.
+- `publishing/integrated_ui.py`: OAuth connect/disconnect and read-only brand/network diagnostics inside the existing Publisher. Local callback: `http://localhost:8501/?oauth_provider=metricool` (override with `METRICOOL_OAUTH_REDIRECT_URI` if Streamlit uses another port).
+- `tests/test_metricool_mcp.py` and `tests/test_metricool_oauth.py`: isolated transport/OAuth tests using mocked HTTP responses.
 - `.github/workflows/test-metricool-mcp.yml`: isolated compilation and unit-test workflow.
 
-The client currently accepts an OAuth bearer token supplied by a hosting MCP client/runtime secret store. It does not yet initiate OAuth itself, persist refresh tokens, or connect to the Streamlit Publisher UI.
+OAuth tokens are kept in Streamlit session state after login. Persistent storage is enabled only when the user configures a separate `METRICOOL_TOKEN_ENCRYPTION_KEY`; without it, no plaintext token file is written and a restart requires signing in again. The Publisher currently performs read-only brand/network checks; it does not yet schedule or publish posts through Metricool.
 
 ## Required next implementation steps
 
-1. Implement the Metricool MCP OAuth 2.1 authorization-code + PKCE hand-off using the server's published discovery metadata. Validate issuer, redirect URI, state, PKCE and resource audience. Do not guess authorization/token endpoints.
-2. Store tokens encrypted using the existing secure storage pattern and a dedicated Metricool token table/secret; never mix them with VK credentials.
-3. Add a Metricool connection/status panel inside `publishing/integrated_ui.py`, not a new app.
-4. Read brands and connected networks, select the existing `Армавиртелеремонт` brand, and expose supported networks including Google Business Profile (`gmb`) only when returned by the connected account/tool schema.
-5. Map confirmed user-approved Publisher jobs to Metricool scheduling calls. Preserve platform-specific fields, media constraints, timezone and returned planner URL/status.
-6. Make write calls idempotent from the Publisher side and never auto-retry an uncertain schedule request; check Metricool before retrying to avoid duplicate posts.
-7. Keep the existing queue authoritative. Mark a job published/scheduled only after Metricool returns a successful provider response.
+1. Complete the user's browser authorization from the local Publisher and verify the actual connected brand list.
+2. Configure `METRICOOL_TOKEN_ENCRYPTION_KEY` in the local Streamlit secrets file if token persistence across restarts is desired; never commit this key.
+3. Select the existing `Армавиртелеремонт` brand and verify Google Business Profile (`gmb`) is present in its live connected-network data.
+4. Map confirmed user-approved Publisher jobs to Metricool scheduling calls. Preserve platform-specific fields, media constraints, timezone and returned planner URL/status.
+5. Make write calls idempotent from the Publisher side and never auto-retry an uncertain schedule request; check Metricool before retrying to avoid duplicate posts.
+6. Keep the existing queue authoritative. Mark a job published/scheduled only after Metricool returns a successful provider response.
 
 ## Google Business Profile payload rules
 
