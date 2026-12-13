@@ -38,7 +38,12 @@ def _cipher():
 
 
 def is_persistent_token_storage_configured() -> bool:
-    return get_database_provider() == "neon_postgresql" and _cipher() is not None
+    if get_database_provider() != "neon_postgresql":
+        return False
+    try:
+        return _cipher() is not None
+    except MetricoolStoreError:
+        return False
 
 
 def save_oauth_tokens(tokens: dict[str, Any]) -> bool:
