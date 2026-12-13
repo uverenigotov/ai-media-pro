@@ -6,6 +6,7 @@ from publishing.metricool_gbp import (
     find_gbp_brand,
     find_scheduling_tool,
     parse_schedule_result,
+    request_fingerprint,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -139,6 +140,91 @@ class MetricoolGbpTests(unittest.TestCase):
                 timezone_name="Europe/Moscow",
                 text="Тест",
             )
+
+    def _image_tool(self):
+        return MCPTool(
+            name="create_scheduled_post",
+            description="Create a scheduled post with media",
+            input_schema={
+                "type": "object",
+                "required": ["blog_id", "date", "timezone", "providers", "text"],
+                "properties": {
+                    "blog_id": {"type": "integer"},
+                    "date": {"type": "string"},
+                    "timezone": {"type": "string"},
+                    "text": {"type": "string"},
+                    "media": {"type": "array", "items": {"type": "string"}},
+                    "providers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["provider", "gmbData"],
+                            "properties": {
+                                "provider": {"type": "string", "enum": ["gmb", "facebook"]},
+                                "gmbData": {
+                                    "type": "object",
+                                    "required": ["type"],
+                                    "properties": {
+                                        "type": {"type": "string", "enum": ["publication", "photo"]}
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        )
+
+    def test_includes_image_url_and_publication_type_for_text_plus_photo(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-example"
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Пост с фотографией",
+            media_urls=[url],
+        )
+        self.assertEqual(args["media"], [url])
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
+
+    def test_photo_only_uses_photo_type_and_empty_text(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-example"
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="",
+            media_urls=[url],
+        )
+        self.assertEqual(args["text"], "")
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+
+    def test_refuses_to_drop_media_when_tool_schema_has_no_media_field(self):
+        with self.assertRaises(MetricoolMCPError):
+            build_gbp_schedule_arguments(
+                self.tool, self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Текст",
+                media_urls=["https://downloader.disk.yandex.ru/disk/signed-example"],
+            )
+
+    def test_rejects_non_https_media_urls(self):
+        with self.assertRaises(ValueError):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Текст",
+                media_urls=["http://example.com/image.jpg"],
+            )
+
+    def test_media_checksum_is_part_of_delivery_fingerprint(self):
+        common = ("job-1", "brand-1", "2026-12-13T00:35:00+00:00", "Текст")
+        self.assertNotEqual(
+            request_fingerprint(*common, media_sha256="a" * 64),
+            request_fingerprint(*common, media_sha256="b" * 64),
+        )
 
     def test_finds_documented_scheduling_tool_name(self):
         self.assertIs(find_scheduling_tool([self.tool]), self.tool)
