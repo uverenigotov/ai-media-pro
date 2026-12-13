@@ -16,6 +16,8 @@ on:
       - "publishing/metricool_mcp.py"
       - "publishing/integrated_ui.py"
       - "tests/test_metricool_mcp.py"
+      - "publishing/metricool_oauth.py"
+      - "tests/test_metricool_oauth.py"
       - ".github/workflows/test-metricool-mcp.yml"
 
 permissions:
