@@ -265,14 +265,28 @@ class PublishingIntegrationTests(unittest.TestCase):
             video.assert_called_once_with(b"video-bytes", format="video/mp4")
             image.assert_not_called()
 
-    def test_vk_media_authorization_requires_both_explicit_scopes(self):
+    def test_vk_media_scope_uses_only_scopes_returned_by_vk(self):
         self.assertTrue(_vk_media_scope_available({
+            "access_token": "hidden", "scope": "vkid.personal_info photos videos",
+            "requested_scope": "vkid.personal_info",
+        }))
+        self.assertFalse(_vk_media_scope_available({
             "access_token": "hidden", "requested_scope": "vkid.personal_info photos videos",
         }))
         self.assertFalse(_vk_media_scope_available({
-            "access_token": "hidden", "requested_scope": "vkid.personal_info",
+            "access_token": "hidden", "scope": "vkid.personal_info photos",
+            "requested_scope": "vkid.personal_info photos videos",
         }))
         self.assertFalse(_vk_media_scope_available(None))
+
+    def test_vk_media_token_can_be_checked_even_when_scope_metadata_is_absent(self):
+        from publishing.integrated_ui import _vk_media_token_available, _vk_media_scope_status
+
+        tokens = {"access_token": "hidden", "requested_scope": "photos videos"}
+        self.assertTrue(_vk_media_token_available(tokens))
+        self.assertFalse(_vk_media_scope_available(tokens))
+        self.assertIn("не передал фактический список", _vk_media_scope_status(tokens))
+        self.assertFalse(_vk_media_token_available({"requested_scope": "photos videos"}))
 
     def test_manual_vk_publish_records_remote_post_and_blocks_duplicate(self):
         create_jobs(
