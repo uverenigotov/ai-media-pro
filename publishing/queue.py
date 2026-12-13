@@ -217,11 +217,18 @@ def claim_draft_job_for_manual_delivery(
         ).fetchone()
         existing_status = str(existing["status"]) if existing is not None else None
         is_explicit_retry = existing_status == "failed"
+        is_planned_manual_send = (
+            str(job["status"]) == "planned"
+            and existing_status in {None, "pending"}
+        )
         if str(job["status"]) != "draft" and not (
             is_explicit_retry and str(job["status"]) == "planned"
-        ):
-            raise ValueError("Вручную отправлять можно только черновик или задание с подтверждённой ошибкой.")
-        if existing_status not in {None, "failed"}:
+        ) and not is_planned_manual_send:
+            raise ValueError("Вручную отправлять можно только черновик или запланированное задание, ожидающее отправки.")
+        allowed_existing_statuses = {None, "failed"}
+        if is_planned_manual_send:
+            allowed_existing_statuses.add("pending")
+        if existing_status not in allowed_existing_statuses:
             raise ValueError("Повтор недоступен: задание уже выполняется, ожидает отправки или опубликовано.")
         if existing is None:
             conn.execute(

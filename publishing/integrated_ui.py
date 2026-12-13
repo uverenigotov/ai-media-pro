@@ -677,6 +677,17 @@ def render_metricool_gbp_job_controls(
         st.caption("Для отправки в Google Business сначала сохраните задание как запланированное.")
         return
 
+    armed_key = f"metricool_gbp_armed_{job_id}"
+    confirmed_key = f"metricool_gbp_confirm_{job_id}"
+    if not st.session_state.get(armed_key):
+        if st.button(
+            "📅 Подготовить отправку в Google Business",
+            key=f"metricool_gbp_arm_button_{job_id}",
+        ):
+            st.session_state[armed_key] = True
+            st.rerun()
+        return
+
     media_record = None
     if job.get("media_key"):
         media_record = next(
@@ -747,17 +758,6 @@ def render_metricool_gbp_job_controls(
             "хранение не подтверждено. Добавьте METRICOOL_TOKEN_ENCRYPTION_KEY в Secrets; "
             "до этого создание публикаций заблокировано."
         )
-        return
-
-    armed_key = f"metricool_gbp_armed_{job_id}"
-    confirmed_key = f"metricool_gbp_confirm_{job_id}"
-    if not st.session_state.get(armed_key):
-        if st.button(
-            "📅 Подготовить отправку в Google Business",
-            key=f"metricool_gbp_arm_button_{job_id}",
-        ):
-            st.session_state[armed_key] = True
-            st.rerun()
         return
 
     st.warning(
@@ -1742,6 +1742,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     job.get("platform") == "vk"
                     and (
                         (job.get("status") == "draft" and delivery is None)
+                        or (job.get("status") == "planned" and (delivery is None or delivery.get("status") == "pending"))
                         or (delivery and delivery.get("status") == "failed")
                     )
                 ):
@@ -1828,6 +1829,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     job.get("platform") == "telegram"
                     and (
                         (job.get("status") == "draft" and delivery is None)
+                        or (job.get("status") == "planned" and (delivery is None or delivery.get("status") == "pending"))
                         or (delivery and delivery.get("status") == "failed")
                     )
                 ):
