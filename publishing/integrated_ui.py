@@ -855,7 +855,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
     render_metricool_connection_panel()
     st.caption(
-        "Google Business Profile: планирование через Metricool после подтверждения · VK/Telegram: ручная отправка · остальные площадки: подготовка и очередь"
+        "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool после подтверждения · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     if get_storage_provider() == "yandex_disk":
         with st.expander("Проверка хранилища файлов"):
