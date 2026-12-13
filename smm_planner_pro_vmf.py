@@ -8,6 +8,7 @@ import calendar as calendar_module
 import urllib.parse
 import urllib.request
 import streamlit as st
+from publishing.metricool_oauth import process_streamlit_callback
 
 
 from branding import apply_brand_watermark
@@ -259,6 +260,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# OAuth callbacks must be processed before the sidebar chooses the active page.
+process_streamlit_callback(st)
 
 st.markdown("""
 <style>
