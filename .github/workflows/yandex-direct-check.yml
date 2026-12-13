@@ -1,3 +1,4 @@
+# Manual/read-only API connectivity check for the owner's Yandex Direct account.
 name: Yandex Direct read-only access check
 
 on:
