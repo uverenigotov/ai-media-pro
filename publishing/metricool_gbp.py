@@ -85,13 +85,16 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
     item_schema = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
     if item_schema.get("type") == "object":
         properties = item_schema.get("properties") or {}
-        network_prop = next(
-            (v for k, v in properties.items() if _normal(k) in {"network", "provider"}),
+        network_key = next(
+            (k for k in properties if _normal(k) in {"network", "provider"}),
             None,
         )
+        network_prop = properties.get(network_key) if network_key else None
         if isinstance(network_prop, Mapping):
             value = _network_value(network_prop)
-            return [{next(k for k in properties if _normal(k) in {"network", "provider"}): value}]
+            return [{network_key: value}]
+    if item_schema.get("type") == "string" and isinstance(item_schema.get("enum"), list):
+        return [_network_value(item_schema)]
     enum = schema.get("enum")
     if isinstance(enum, list):
         for candidate in enum:
