@@ -23,8 +23,12 @@ on:
       - "publishing/integrated_ui.py"
       - "tests/test_metricool_mcp.py"
       - "publishing/metricool_oauth.py"
+      - "publishing/metricool_gbp.py"
+      - "publishing/metricool_store.py"
       - "publishing/media_store.py"
       - "tests/test_metricool_oauth.py"
+      - "tests/test_metricool_gbp.py"
+      - "tests/test_metricool_store.py"
       - "tests/test_metricool_media.py"
       - ".github/workflows/test-metricool-mcp.yml"
 
