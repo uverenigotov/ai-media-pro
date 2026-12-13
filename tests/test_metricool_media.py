@@ -21,7 +21,7 @@ class TemporaryYandexLinkTests(unittest.TestCase):
             "publishing.media_store._bridge_request",
             return_value={"inline": True, "content_base64": "aGVsbG8="},
         ):
-            with self.assertRaisesRegex(StorageAdapterError, "до 3 МиБ"):
+            with self.assertRaisesRegex(StorageAdapterError, "равен 3 МиБ"):
                 YandexDiskBridge().get_temporary_download_url("small.jpg")
 
     def test_rejects_non_yandex_download_host(self):
