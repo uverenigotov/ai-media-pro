@@ -42,6 +42,20 @@ class MetricoolOAuthTests(unittest.TestCase):
         self.assertEqual(registration["token_endpoint_auth_method"], "none")
         self.assertEqual(registration["redirect_uris"], ["http://localhost:8501/?oauth_provider=metricool"])
 
+
+    @patch.object(oauth, "_request_json")
+    @patch.object(oauth, "_metadata")
+    def test_default_authorization_uses_hosted_streamlit_callback(self, metadata, request):
+        metadata.return_value = self.metadata()
+        request.return_value = {"client_id": "hosted-public-client"}
+        url, pending = oauth.begin_authorization()
+        query = parse_qs(urlparse(url).query)
+        self.assertEqual(
+            query["redirect_uri"],
+            ["https://ai-media-pro-integrated-publishing.streamlit.app/?oauth_provider=metricool"],
+        )
+        self.assertTrue(pending["state"])
+
     @patch.object(oauth, "_request_json")
     @patch.object(oauth, "_metadata")
     def test_rejects_non_local_redirect_uri(self, metadata, request):
