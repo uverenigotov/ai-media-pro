@@ -65,8 +65,9 @@ from publishing.metricool_gbp import (
     validate_gbp_image_bytes, validate_gbp_video_bytes,
 )
 from publishing.metricool_store import (
-    complete_gbp_schedule, get_gbp_schedule, is_persistent_token_storage_configured,
-    mark_gbp_schedule_unknown, reserve_gbp_schedule,
+    MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
+    is_persistent_token_storage_configured, mark_gbp_schedule_unknown,
+    reserve_gbp_schedule, save_oauth_pending,
 )
 from publishing.metricool_oauth import (
     MetricoolOAuthError, begin_authorization,
@@ -508,7 +509,6 @@ def render_metricool_connection_panel() -> None:
     """Metricool OAuth connection and read-only brand diagnostics inside the Publisher."""
     with st.expander("Metricool — подключение бренда и площадок", expanded=False):
         token_key = "publishing_metricool_oauth_tokens"
-        pending_key = "publishing_metricool_oauth_pending"
         status_key = "publishing_metricool_oauth_status"
 
         # OAuth return is processed globally before navigation is rendered.
@@ -527,6 +527,14 @@ def render_metricool_connection_panel() -> None:
         if not tokens:
             client = MetricoolMCPClient()
             if not client.configured:
+                if not is_persistent_token_storage_configured():
+                    st.warning(
+                        "OAuth пока не запускается: для безопасного возврата из Metricool "
+                        "нужны Neon PostgreSQL и METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets. "
+                        "Сначала настройте постоянное зашифрованное хранилище; токены и PKCE "
+                        "не будут оставляться только в памяти браузерной сессии."
+                    )
+                    return
                 st.info(
                     "Для подключения Publisher к Metricool требуется OAuth. "
                     "Само подключение Google Business Profile в аккаунте Metricool повторять не нужно."
@@ -534,7 +542,7 @@ def render_metricool_connection_panel() -> None:
                 if st.button("Подключить Metricool через OAuth", key="publishing_metricool_oauth_start"):
                     try:
                         auth_url, pending = begin_authorization()
-                        st.session_state[pending_key] = pending
+                        save_oauth_pending(pending)
                         st.link_button(
                             "Открыть безопасную авторизацию Metricool",
                             auth_url,
@@ -542,9 +550,9 @@ def render_metricool_connection_panel() -> None:
                         )
                         st.caption(
                             "После подтверждения Metricool вернёт вас в этот Publisher. "
-                            "Для размещённой версии используется HTTPS callback приложения."
+                            "Одноразовый PKCE-запрос сохранён в зашифрованном Neon-хранилище."
                         )
-                    except MetricoolOAuthError as exc:
+                    except (MetricoolOAuthError, MetricoolStoreError) as exc:
                         st.error(str(exc))
                 return
             persistence = "secret"
