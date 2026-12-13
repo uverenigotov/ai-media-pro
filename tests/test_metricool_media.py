@@ -109,18 +109,17 @@ class TemporaryYandexLinkTests(unittest.TestCase):
 
     def test_remote_media_import_register_payload_keeps_original_disk_path(self):
         mp4 = b"\x00\x00\x00\x18ftypisom" + b"video-data"
-        bridge = Mock()
-        bridge.get_file_info.return_value = {
-            "content_type": "video/mp4",
-            "size": len(mp4),
-        }
-        def write_download(_path, destination, expected_sha256=None):
+        def write_download(_self, _path, destination, expected_sha256=None):
             Path(destination).write_bytes(mp4)
             return Path(destination)
-        bridge.download_file.side_effect = write_download
-        with patch("publishing.media_store.YandexDiskBridge", return_value=bridge):
-            with patch("publishing.media_store._secret_value", return_value=str(1024 * 1024)):
-                media = import_remote_media("clips/clip.mp4")
+        with patch.object(
+            YandexDiskBridge,
+            "get_file_info",
+            return_value={"content_type": "video/mp4", "size": len(mp4)},
+        ):
+            with patch.object(YandexDiskBridge, "download_file", new=write_download):
+                with patch("publishing.media_store._secret_value", return_value=str(1024 * 1024)):
+                    media = import_remote_media("clips/clip.mp4")
         self.assertEqual(media["stored_name"], REMOTE_PREFIX + "clips/clip.mp4")
         self.assertEqual(media["mime_type"], "video/mp4")
         self.assertEqual(media["sha256"], hashlib.sha256(mp4).hexdigest())
