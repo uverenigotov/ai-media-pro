@@ -121,6 +121,112 @@ def delete_oauth_tokens() -> None:
         )
 
 
+
+def save_oauth_pending(pending: dict[str, Any]) -> None:
+    """Persist short-lived PKCE state outside Streamlit's browser session."""
+    import hashlib
+    import time
+
+    if get_database_provider() != "neon_postgresql":
+        raise MetricoolStoreError(
+            "Для OAuth через внешний переход требуется постоянное хранилище Neon PostgreSQL."
+        )
+    cipher = _cipher()
+    if cipher is None:
+        raise MetricoolStoreError(
+            "Для безопасного хранения PKCE требуется METRICOOL_TOKEN_ENCRYPTION_KEY."
+        )
+    state = str(pending.get("state") or "")
+    required = ("client_id", "redirect_uri", "code_verifier", "created_at")
+    if not state or any(not str(pending.get(key) or "") for key in required):
+        raise MetricoolStoreError("Не удалось подготовить безопасный запрос OAuth Metricool.")
+    try:
+        created_at = int(pending["created_at"])
+    except (TypeError, ValueError):
+        raise MetricoolStoreError("Время запроса OAuth Metricool имеет неверный формат.") from None
+    now = int(time.time())
+    if created_at > now or now - created_at > 60:
+        raise MetricoolStoreError("Запрос OAuth Metricool устарел. Начните подключение заново.")
+    encrypted = cipher.encrypt(
+        json.dumps(pending, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+    with connect("unused") as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS publishing_metricool_oauth_pending (
+                state_hash TEXT PRIMARY KEY,
+                encrypted_payload TEXT NOT NULL,
+                expires_at BIGINT NOT NULL,
+                created_at BIGINT NOT NULL
+            )"""
+        )
+        conn.execute(
+            "DELETE FROM publishing_metricool_oauth_pending WHERE expires_at <= ?",
+            (now,),
+        )
+        conn.execute(
+            """INSERT INTO publishing_metricool_oauth_pending
+               (state_hash, encrypted_payload, expires_at, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(state_hash) DO UPDATE SET
+                 encrypted_payload=excluded.encrypted_payload,
+                 expires_at=excluded.expires_at,
+                 created_at=excluded.created_at""",
+            (state_hash, encrypted, created_at + 600, created_at),
+        )
+
+
+def consume_oauth_pending(state: str) -> dict[str, Any] | None:
+    """Atomically consume one unexpired PKCE request; a callback cannot be replayed."""
+    import hashlib
+    import time
+
+    if not state or get_database_provider() != "neon_postgresql":
+        return None
+    cipher = _cipher()
+    if cipher is None:
+        raise MetricoolStoreError(
+            "Для безопасного завершения OAuth требуется METRICOOL_TOKEN_ENCRYPTION_KEY."
+        )
+    state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+    now = int(time.time())
+    with connect("unused") as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS publishing_metricool_oauth_pending (
+                state_hash TEXT PRIMARY KEY,
+                encrypted_payload TEXT NOT NULL,
+                expires_at BIGINT NOT NULL,
+                created_at BIGINT NOT NULL
+            )"""
+        )
+        row = conn.execute(
+            """DELETE FROM publishing_metricool_oauth_pending
+               WHERE state_hash=? AND expires_at > ?
+               RETURNING encrypted_payload""",
+            (state_hash, now),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        payload = json.loads(
+            cipher.decrypt(str(row["encrypted_payload"]).encode("ascii")).decode("utf-8")
+        )
+    except Exception:
+        raise MetricoolStoreError("Не удалось проверить сохранённый запрос OAuth Metricool.") from None
+    if not isinstance(payload, dict) or not payload.get("state"):
+        raise MetricoolStoreError("Сохранённый запрос OAuth Metricool имеет неверный формат.")
+    import secrets
+    if not secrets.compare_digest(str(payload.get("state") or ""), state):
+        raise MetricoolStoreError("Проверка state сохранённого запроса OAuth не пройдена.")
+    try:
+        created_at = int(payload.get("created_at") or 0)
+    except (TypeError, ValueError):
+        created_at = 0
+    if not created_at or now - created_at > 600:
+        return None
+    return payload
+
+
 def reserve_gbp_schedule(
     db_path: str,
     job_id: str,

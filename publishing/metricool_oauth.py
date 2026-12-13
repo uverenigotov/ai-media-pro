@@ -321,31 +321,39 @@ def clear_tokens(path: str | Path | None = None) -> None:
 
 
 def process_streamlit_callback(st_module: Any | None = None) -> bool:
-    """Process a Metricool OAuth return before the app renders its navigation."""
+    """Process a Metricool callback using one-time PKCE state stored outside Streamlit."""
     if st_module is None:
         import streamlit as st_module
 
     query = st_module.query_params
     session_state = st_module.session_state
-    pending_key = "publishing_metricool_oauth_pending"
     token_key = "publishing_metricool_oauth_tokens"
     status_key = "publishing_metricool_oauth_status"
     notice_key = "publishing_metricool_oauth_notice"
 
-    pending = session_state.get(pending_key)
     returned_state = str(query.get("state") or "")
-    expected_state = str(pending.get("state") or "") if isinstance(pending, dict) else ""
     callback_code = str(query.get("code") or "")
     callback_error = str(query.get("error") or "")
-
-    # State matching identifies this callback without a query-string marker and
-    # prevents Metricool from consuming VK ID's authorization response.
-    if not (callback_code or callback_error) or not returned_state or not expected_state:
-        return False
-    if not secrets.compare_digest(returned_state, expected_state):
+    if not (callback_code or callback_error) or not returned_state:
         return False
 
-    session_state.pop(pending_key, None)
+    # Consume only a matching, unexpired state from Neon. Unknown OAuth callbacks
+    # are left untouched so other providers (for example VK ID) can process them.
+    try:
+        from publishing.metricool_store import consume_oauth_pending
+        pending = consume_oauth_pending(returned_state)
+    except Exception:
+        session_state[notice_key] = {
+            "level": "error",
+            "message": "Не удалось проверить сохранённый запрос OAuth Metricool. Проверьте подключение постоянного хранилища и начните авторизацию заново.",
+        }
+        return False
+    if not isinstance(pending, dict):
+        return False
+    expected_state = str(pending.get("state") or "")
+    if not expected_state or not secrets.compare_digest(returned_state, expected_state):
+        return False
+
     session_state["main_navigation"] = "📣 Публикации и Рассылка"
     try:
         if callback_error:
@@ -358,24 +366,19 @@ def process_streamlit_callback(st_module: Any | None = None) -> bool:
             )
 
         tokens = finish_authorization(callback_code, returned_state, pending)
-        session_state[token_key] = tokens
-        try:
-            persisted = save_tokens(tokens)
-        except MetricoolOAuthError:
-            persisted = False
-
-        session_state[status_key] = "saved" if persisted else "session_only"
-        notice = {
-            "level": "success",
-            "message": "Metricool успешно авторизован для Publisher.",
-        }
+        # A hosted OAuth callback must persist tokens before reporting success.
+        # Session-only tokens disappear on the next Streamlit session restart.
+        persisted = save_tokens(tokens)
         if not persisted:
-            notice["warning"] = (
-                "Токен доступен только в текущей сессии. Для постоянного хранения "
-                "нужны подключённая Neon PostgreSQL и отдельный ключ "
-                "METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
+            raise MetricoolOAuthError(
+                "Metricool подтвердил авторизацию, но постоянное сохранение токена не выполнено. Проверьте Neon PostgreSQL и ключ шифрования."
             )
-        session_state[notice_key] = notice
+        session_state[token_key] = tokens
+        session_state[status_key] = "saved"
+        session_state[notice_key] = {
+            "level": "success",
+            "message": "Metricool успешно авторизован для Publisher. Токен сохранён в постоянном зашифрованном хранилище.",
+        }
     except MetricoolOAuthError as exc:
         session_state.pop(token_key, None)
         session_state[notice_key] = {"level": "error", "message": str(exc)}
