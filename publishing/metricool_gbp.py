@@ -206,6 +206,7 @@ def build_gbp_schedule_arguments(
     timezone_name: str,
     text: str,
     media_urls: list[str] | None = None,
+    media_kind: str = "image",
 ) -> dict[str, Any]:
     """Build only arguments explicitly supported by the discovered MCP input schema."""
     schema = tool.input_schema or {}
@@ -222,7 +223,12 @@ def build_gbp_schedule_arguments(
     if not clean_text and not urls:
         raise ValueError("Для GBP нужна публикация с текстом или изображением.")
 
-    gmb_post_type = "publication" if clean_text else "photo"
+    normalized_media_kind = str(media_kind or "image").lower()
+    if normalized_media_kind not in {"image", "video"}:
+        raise ValueError("Для Google Business Profile неизвестный тип медиа.")
+    if normalized_media_kind == "video" and not clean_text:
+        raise ValueError("Для видео в Google Business Profile требуется текст публикации.")
+    gmb_post_type = "publication" if clean_text or normalized_media_kind == "video" else "photo"
     args: dict[str, Any] = {}
     required = set(schema.get("required") or [])
     local_date = _local_datetime(scheduled_at_utc, timezone_name)
@@ -312,6 +318,25 @@ def validate_gbp_image_bytes(data: bytes, mime_type: str) -> dict[str, int]:
     if width < 250 or height < 250:
         raise ValueError("Минимальный размер фото для Google Business Profile — 250 × 250 пикселей.")
     return {"width": int(width), "height": int(height), "size_bytes": len(data)}
+
+
+def validate_gbp_video_bytes(data: bytes, mime_type: str) -> dict[str, int]:
+    """Validate the supported GBP video container and Metricool's 75 MB size limit.
+
+    Duration and encoded resolution are left to Metricool's upstream validation;
+    the Publisher does not guess these values from filenames or MIME metadata.
+    """
+    normalized_mime = str(mime_type or "").lower()
+    if normalized_mime not in {"video/mp4", "video/quicktime", "image/gif"}:
+        raise ValueError("Для Google Business Profile подходят MP4, MOV или GIF.")
+    if not isinstance(data, bytes) or not data or len(data) > 75 * 1024 * 1024:
+        raise ValueError("Размер видео для Google Business Profile не должен превышать 75 МБ.")
+    if normalized_mime in {"video/mp4", "video/quicktime"}:
+        if len(data) < 12 or data[4:8] != b"ftyp":
+            raise ValueError("Файл не прошёл проверку контейнера MP4/MOV.")
+    elif not data.startswith((b"GIF87a", b"GIF89a")):
+        raise ValueError("Файл не прошёл проверку формата GIF.")
+    return {"size_bytes": len(data)}
 
 
 def find_scheduling_tool(tools: list[MCPTool]) -> MCPTool:
