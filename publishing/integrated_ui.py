@@ -669,7 +669,7 @@ def render_metricool_gbp_job_controls(
     default_timezone: str,
     media_dir: str | Path,
 ) -> None:
-    """Offer one-confirmation Metricool scheduling for GBP text and image jobs."""
+    """Offer one-confirmation Metricool scheduling for GBP text, image and gallery-only video jobs."""
     if str(job.get("platform") or "") != "google_business_profile":
         return
 
@@ -723,8 +723,13 @@ def render_metricool_gbp_job_controls(
             if media_size <= 0 or media_size > 75 * 1024 * 1024:
                 st.warning("Размер видео для Google Business Profile не должен превышать 75 МБ.")
                 return
-            if not (_clean_text(job.get("caption")) or _clean_text(job.get("title"))):
-                st.warning("Для видео в Google Business Profile требуется текст публикации.")
+            if _clean_text(job.get("caption")) or _clean_text(job.get("title")):
+                st.warning(
+                    "Текущее подключение Metricool MCP разрешает видео Google Business только "
+                    "как добавление в галерею без подписи. Чтобы не потерять текст, Publisher "
+                    "не отправит это задание. Очистите заголовок и подпись для видео без текста "
+                    "или опубликуйте видео с текстом непосредственно в интерфейсе Metricool."
+                )
                 return
         else:
             if media_mime not in {"image/jpeg", "image/png"}:
@@ -809,7 +814,7 @@ def render_metricool_gbp_job_controls(
                 "Яндекс Бридж. Файл и папка не публикуются, ссылка не сохраняется."
             )
             if media_kind == "video":
-                st.caption("Тип GBP: публикация с видео и текстом.")
+                st.caption("Видео будет добавлено в галерею Google Business без подписи (ограничение текущего Metricool MCP).")
             else:
                 st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
         else:
