@@ -52,7 +52,7 @@ class MetricoolGbpTests(unittest.TestCase):
             timezone_name="Europe/Moscow",
             text="Проверочная публикация",
         )
-        self.assertEqual(args["blog_id"], "12345")
+        self.assertEqual(args["blog_id"], 12345)
         self.assertEqual(args["timezone"], "Europe/Moscow")
         self.assertEqual(args["networks"], ["google_business"])
         self.assertEqual(args["text"], "Проверочная публикация")
