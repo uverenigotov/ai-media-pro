@@ -1,5 +1,9 @@
 """Offline tests for schema-validated Metricool Google Business scheduling."""
+import random
 import unittest
+from io import BytesIO
+
+from PIL import Image
 
 from publishing.metricool_gbp import (
     build_gbp_schedule_arguments,
@@ -7,6 +11,7 @@ from publishing.metricool_gbp import (
     find_scheduling_tool,
     parse_schedule_result,
     request_fingerprint,
+    validate_gbp_image_bytes,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -228,6 +233,22 @@ class MetricoolGbpTests(unittest.TestCase):
                 text="Текст",
                 media_urls=["http://example.com/image.jpg"],
             )
+
+    def test_validates_google_business_jpeg_dimensions_and_size(self):
+        pixels = random.Random(42).randbytes(256 * 256 * 3)
+        image = Image.frombytes("RGB", (256, 256), pixels)
+        stream = BytesIO()
+        image.save(stream, format="JPEG", quality=95)
+        result = validate_gbp_image_bytes(stream.getvalue(), "image/jpeg")
+        self.assertEqual(result["width"], 256)
+        self.assertEqual(result["height"], 256)
+        self.assertGreaterEqual(result["size_bytes"], 10 * 1024)
+
+    def test_rejects_small_or_unsupported_google_business_images(self):
+        with self.assertRaisesRegex(ValueError, "JPG или PNG"):
+            validate_gbp_image_bytes(b"x" * (20 * 1024), "image/webp")
+        with self.assertRaisesRegex(ValueError, "10 КБ"):
+            validate_gbp_image_bytes(b"x" * 100, "image/jpeg")
 
     def test_media_checksum_is_part_of_delivery_fingerprint(self):
         common = ("job-1", "brand-1", "2026-12-13T00:35:00+00:00", "Текст")
