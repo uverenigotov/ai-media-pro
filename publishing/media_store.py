@@ -14,7 +14,7 @@ import os
 import tempfile
 import uuid
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -320,6 +320,7 @@ class YandexDiskBridge:
         return _bridge_request({"action": "list", "path": path, "limit": limit, "offset": offset})
 
     def get_file_info(self, path: str) -> dict[str, Any]:
+        path = self._safe_remote_path(path)
         result = _bridge_request({"action": "get", "path": path})
         return {
             "provider": "yandex_disk",
@@ -329,6 +330,45 @@ class YandexDiskBridge:
             "size": int(result.get("size", 0)),
             "modified": result.get("modified"),
         }
+
+    @staticmethod
+    def _safe_remote_path(path: str) -> str:
+        clean = str(path or "").strip().strip("/")
+        parts = PurePosixPath(clean).parts
+        if not clean or not parts or any(part in {"", ".", ".."} or "\\" in part for part in parts):
+            raise StorageAdapterError("Некорректный путь удалённого медиа.")
+        return "/".join(parts)
+
+    def get_temporary_download_url(self, path: str) -> str:
+        """Return a short-lived, signed Yandex download URL without publishing the file."""
+        path = self._safe_remote_path(path)
+        try:
+            # New Bridge versions can return a signed URL directly for any file size.
+            result = _bridge_request({"action": "download_link", "path": path})
+        except BridgeRequestError:
+            # Backward compatibility: the current deployed Bridge only returns
+            # download_url for files larger than its inline threshold.
+            result = _bridge_request({"action": "get", "path": path})
+        if result.get("inline") is True or result.get("content_base64"):
+            raise StorageAdapterError(
+                "Этот файл меньше или равен 3 МиБ: текущий Yandex Disk Bridge возвращает его "
+                "в Base64, а Metricool требует HTTPS-ссылку. Для таких фото нужно расширить "
+                "Bridge, чтобы он возвращал временную ссылку без публикации файла."
+            )
+        download_url = str(result.get("download_url") or "")
+        parsed = urlsplit(download_url)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or not host
+            or not host.endswith((".yandex.ru", ".yandex.net"))
+            or parsed.username
+            or parsed.password
+        ):
+            raise StorageAdapterError(
+                "Yandex Disk Bridge не вернул безопасную временную HTTPS-ссылку на файл."
+            )
+        return download_url
 
     def upload_stream(
         self,
@@ -404,6 +444,7 @@ class YandexDiskBridge:
         destination: str | Path,
         expected_sha256: str | None = None,
     ) -> Path:
+        path = self._safe_remote_path(path)
         result = _bridge_request({"action": "get", "path": path})
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -508,6 +549,97 @@ class StorageAdapter:
         }
 
 
+def get_temporary_download_url(stored_name: str) -> str:
+    """Get an expiring direct-download URL for a remote Yandex Disk media item.
+
+    Local filesystem media is deliberately not exposed through a public endpoint.
+    The returned signed URL must be used immediately and must never be persisted
+    or displayed to the user.
+    """
+    if not stored_name.startswith(REMOTE_PREFIX):
+        raise StorageAdapterError(
+            "Для передачи изображения в Metricool требуется хранилище Yandex Disk. "
+            "Локальные файлы Publisher не открываются в интернет."
+        )
+    remote_path = stored_name[len(REMOTE_PREFIX):]
+    return YandexDiskBridge().get_temporary_download_url(remote_path)
+
+
+def list_yandex_disk_media_files(path: str = "", *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+    """List existing media in the configured private Yandex Disk Bridge folder."""
+    result = YandexDiskBridge().list_files(path, limit=limit, offset=offset)
+    files = result.get("files") or []
+    return [item for item in files if isinstance(item, dict)]
+
+
+def import_remote_media(path: str) -> dict[str, object]:
+    """Create a Publishing media record for an existing Yandex Disk file.
+
+    The file remains in its current private Disk folder; only metadata and its
+    checksum are registered locally. The bytes are downloaded temporarily to
+    validate the actual file before it can be attached to a publication.
+    """
+    safe_path = YandexDiskBridge._safe_remote_path(path)
+    bridge = YandexDiskBridge()
+    info = bridge.get_file_info(safe_path)
+    mime_type = str(info.get("content_type") or "").split(";", 1)[0].lower()
+    if mime_type not in {allowed for values in ALLOWED.values() for allowed in values}:
+        raise StorageAdapterError("Тип файла из Яндекс.Диска не поддерживается Publisher.")
+    size = int(info.get("size") or 0)
+    limit = min(int(_secret_value("PUBLISHING_MAX_UPLOAD_BYTES", str(DEFAULT_MAX_BYTES))), DEFAULT_MAX_BYTES)
+    if size < 1 or size > limit:
+        raise StorageAdapterError(f"Файл из Яндекс.Диска должен быть не больше {limit // (1024 * 1024)} МБ.")
+    filename = Path(safe_path).name
+    extension = Path(filename).suffix.lower()
+    if extension not in ALLOWED or mime_type not in ALLOWED[extension]:
+        raise StorageAdapterError("Расширение файла из Яндекс.Диска не соответствует его типу.")
+    with tempfile.TemporaryDirectory(prefix="aimp-import-") as temp_dir:
+        target = Path(temp_dir) / filename
+        bridge.download_file(safe_path, target)
+        with target.open("rb") as stream:
+            prefix = stream.read(64)
+        if _sniff(prefix, extension) != mime_type:
+            raise StorageAdapterError("Содержимое файла из Яндекс.Диска не прошло проверку формата.")
+        digest_builder = hashlib.sha256()
+        with target.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
+                digest_builder.update(chunk)
+        digest = digest_builder.hexdigest()
+    return {
+        "media_key": uuid.uuid4().hex,
+        "original_name": filename[:255],
+        "stored_name": REMOTE_PREFIX + safe_path,
+        "mime_type": mime_type,
+        "size_bytes": size,
+        "sha256": digest,
+        "path": None,
+        "storage_provider": "yandex_disk",
+    }
+
+
+def get_metricool_media_url(root: str | Path, media: dict[str, Any]) -> str:
+    """Get a short-lived Metricool-fetchable URL for remote or local Publisher media.
+
+    Local computer uploads are copied to the private Yandex Disk publishing folder
+    only when a GBP publication is confirmed. No local server path is exposed.
+    """
+    stored_name = str(media.get("stored_name") or "")
+    bridge = YandexDiskBridge()
+    if stored_name.startswith(REMOTE_PREFIX):
+        remote_path = stored_name[len(REMOTE_PREFIX):]
+    else:
+        with materialize_media(root, media) as local_path:
+            with local_path.open("rb") as stream:
+                mirrored = bridge.upload_stream(
+                    stream,
+                    str(media.get("original_name") or local_path.name),
+                )
+        remote_path = str(mirrored.get("stored_name") or "")[len(REMOTE_PREFIX):]
+    if not remote_path:
+        raise StorageAdapterError("Не удалось подготовить файл для безопасной передачи в Metricool.")
+    return bridge.get_temporary_download_url(remote_path)
+
+
 def save_upload(
     upload: BinaryIO,
     original_name: str,
@@ -522,9 +654,7 @@ def materialize_media(root: str | Path, media: dict[str, Any]) -> Iterator[Path]
     """Yield a local path for the worker; remote copies exist only during this context."""
     stored_name = str(media.get("stored_name") or "")
     if stored_name.startswith(REMOTE_PREFIX):
-        remote_path = stored_name[len(REMOTE_PREFIX):]
-        if not remote_path or Path(remote_path).name != remote_path:
-            raise StorageAdapterError("Некорректный путь удалённого медиа.")
+        remote_path = YandexDiskBridge._safe_remote_path(stored_name[len(REMOTE_PREFIX):])
         with tempfile.TemporaryDirectory(prefix="aimp-publishing-") as temp_dir:
             safe_original_name = Path(str(media.get("original_name") or "media")).name
             target = Path(temp_dir) / safe_original_name

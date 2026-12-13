@@ -1,11 +1,18 @@
 """Offline tests for schema-validated Metricool Google Business scheduling."""
+import random
 import unittest
+from io import BytesIO
+
+from PIL import Image
 
 from publishing.metricool_gbp import (
     build_gbp_schedule_arguments,
     find_gbp_brand,
     find_scheduling_tool,
     parse_schedule_result,
+    request_fingerprint,
+    validate_gbp_image_bytes,
+    validate_gbp_video_bytes,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -139,6 +146,185 @@ class MetricoolGbpTests(unittest.TestCase):
                 timezone_name="Europe/Moscow",
                 text="Тест",
             )
+
+    def _image_tool(self):
+        return MCPTool(
+            name="create_scheduled_post",
+            description="Create a scheduled post with media",
+            input_schema={
+                "type": "object",
+                "required": ["blog_id", "date", "timezone", "providers", "text"],
+                "properties": {
+                    "blog_id": {"type": "integer"},
+                    "date": {"type": "string"},
+                    "timezone": {"type": "string"},
+                    "text": {"type": "string"},
+                    "media": {"type": "array", "items": {"type": "string"}},
+                    "providers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["provider", "gmbData"],
+                            "properties": {
+                                "provider": {"type": "string", "enum": ["gmb", "facebook"]},
+                                "gmbData": {
+                                    "type": "object",
+                                    "required": ["type"],
+                                    "properties": {
+                                        "type": {"type": "string", "enum": ["publication", "photo"]}
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        )
+
+    def test_includes_image_url_and_publication_type_for_text_plus_photo(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-example"
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Пост с фотографией",
+            media_urls=[url],
+        )
+        self.assertEqual(args["media"], [url])
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
+
+    def test_photo_only_uses_photo_type_and_empty_text(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-example"
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="",
+            media_urls=[url],
+        )
+        self.assertEqual(args["text"], "")
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+
+    def test_refuses_to_drop_media_when_tool_schema_has_no_media_field(self):
+        properties = dict(self.tool.input_schema["properties"])
+        properties.pop("media", None)
+        tool_without_media = MCPTool(
+            name=self.tool.name,
+            description=self.tool.description,
+            input_schema={
+                **self.tool.input_schema,
+                "properties": properties,
+            },
+        )
+        with self.assertRaises(MetricoolMCPError):
+            build_gbp_schedule_arguments(
+                tool_without_media, self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Текст",
+                media_urls=["https://downloader.disk.yandex.ru/disk/signed-example"],
+            )
+
+    def test_rejects_non_https_media_urls(self):
+        with self.assertRaises(ValueError):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Текст",
+                media_urls=["http://example.com/image.jpg"],
+            )
+
+    def test_validates_google_business_jpeg_dimensions_and_size(self):
+        pixels = random.Random(42).randbytes(256 * 256 * 3)
+        image = Image.frombytes("RGB", (256, 256), pixels)
+        stream = BytesIO()
+        image.save(stream, format="JPEG", quality=95)
+        result = validate_gbp_image_bytes(stream.getvalue(), "image/jpeg")
+        self.assertEqual(result["width"], 256)
+        self.assertEqual(result["height"], 256)
+        self.assertGreaterEqual(result["size_bytes"], 10 * 1024)
+
+    def test_rejects_small_or_unsupported_google_business_images(self):
+        with self.assertRaisesRegex(ValueError, "JPG или PNG"):
+            validate_gbp_image_bytes(b"x" * (20 * 1024), "image/webp")
+        with self.assertRaisesRegex(ValueError, "10 КБ"):
+            validate_gbp_image_bytes(b"x" * 100, "image/jpeg")
+
+    def test_video_uses_photo_gallery_type_without_caption(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-video"
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="",
+            media_urls=[url],
+            media_kind="video",
+        )
+        self.assertEqual(args["text"], "")
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+
+    def test_video_with_caption_is_blocked_instead_of_silently_losing_text(self):
+        url = "https://downloader.disk.yandex.ru/disk/signed-video"
+        with self.assertRaisesRegex(MetricoolMCPError, "Текст не будет отброшен молча"):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Короткое видео о ремонте",
+                media_urls=[url],
+                media_kind="video",
+            )
+
+    def test_builds_current_metricool_mcp_info_payload(self):
+        tool = MCPTool(
+            name="createScheduledPost",
+            description="Schedule a post using a JSON info payload",
+            input_schema={
+                "type": "object",
+                "required": ["blogId", "date", "info"],
+                "properties": {
+                    "blogId": {"type": "integer"},
+                    "date": {"type": "string"},
+                    "info": {"type": "string"},
+                },
+            },
+        )
+        url = "https://downloader.disk.yandex.ru/disk/signed-example"
+        args = build_gbp_schedule_arguments(
+            tool, self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Пост с фото",
+            media_urls=[url],
+        )
+        import json
+        info = json.loads(args["info"])
+        self.assertEqual(args["blogId"], 12345)
+        self.assertEqual(args["date"], "2026-12-13T03:35:00+03:00")
+        self.assertEqual(info["media"], [url])
+        self.assertEqual(info["text"], "Пост с фото")
+        self.assertEqual(info["providers"], [{"network": "gmb", "gmbData": {"type": "publication"}}])
+        self.assertEqual(info["publicationDate"], {
+            "dateTime": "2026-12-13T03:35:00",
+            "timezone": "Europe/Moscow",
+        })
+
+    def test_validates_gbp_mp4_container_and_size(self):
+        mp4 = b"\x00\x00\x00\x18ftypisom" + b"0" * 2048
+        result = validate_gbp_video_bytes(mp4, "video/mp4")
+        self.assertEqual(result["size_bytes"], len(mp4))
+        with self.assertRaisesRegex(ValueError, "контейнера"):
+            validate_gbp_video_bytes(b"not-a-video" * 200, "video/mp4")
+        with self.assertRaisesRegex(ValueError, "75 МБ"):
+            validate_gbp_video_bytes(b"0" * (75 * 1024 * 1024 + 1), "video/mp4")
+
+    def test_media_checksum_is_part_of_delivery_fingerprint(self):
+        common = ("job-1", "brand-1", "2026-12-13T00:35:00+00:00", "Текст")
+        self.assertNotEqual(
+            request_fingerprint(*common, media_sha256="a" * 64),
+            request_fingerprint(*common, media_sha256="b" * 64),
+        )
 
     def test_finds_documented_scheduling_tool_name(self):
         self.assertIs(find_scheduling_tool([self.tool]), self.tool)

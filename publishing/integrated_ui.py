@@ -18,6 +18,9 @@ from publishing.media_store import (
     check_connection,
     discard_media,
     get_storage_provider,
+    get_metricool_media_url,
+    import_remote_media,
+    list_yandex_disk_media_files,
     materialize_media,
     save_upload,
 )
@@ -59,6 +62,7 @@ from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
+    validate_gbp_image_bytes, validate_gbp_video_bytes,
 )
 from publishing.metricool_store import (
     complete_gbp_schedule, get_gbp_schedule, is_persistent_token_storage_configured,
@@ -119,6 +123,8 @@ MEDIA_SUFFIX_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
     ".gif": "image/gif",
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
 }
 
 
@@ -137,6 +143,17 @@ def _asset_media_type(asset: dict[str, Any]) -> str:
     stored_name = _clean_text(asset.get("stored_name"))
     suffix = Path(original_name or stored_name).suffix.lower()
     return MEDIA_SUFFIX_TYPES.get(suffix, "")
+
+
+def _yandex_media_type(item: dict[str, Any]) -> str:
+    """Resolve Yandex Disk media MIME type from Bridge metadata or extension."""
+    mime_type = _clean_text(item.get("type") or item.get("mime_type")).lower()
+    aliases = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}
+    mime_type = aliases.get(mime_type, mime_type)
+    if mime_type in {"image/jpeg", "image/png", "image/gif", "video/mp4", "video/quicktime"}:
+        return mime_type
+    name = _clean_text(item.get("name") or item.get("filename"))
+    return MEDIA_SUFFIX_TYPES.get(Path(name).suffix.lower(), "")
 
 
 def _asset_upload_name(asset: dict[str, Any]) -> str:
@@ -650,8 +667,9 @@ def render_metricool_gbp_job_controls(
     db_path: str | Path,
     job: dict[str, Any],
     default_timezone: str,
+    media_dir: str | Path,
 ) -> None:
-    """Offer one-confirmation Metricool scheduling for text-only GBP jobs."""
+    """Offer one-confirmation Metricool scheduling for GBP text, image and gallery-only video jobs."""
     if str(job.get("platform") or "") != "google_business_profile":
         return
 
@@ -685,15 +703,45 @@ def render_metricool_gbp_job_controls(
     if str(job.get("status") or "") != "planned":
         st.caption("Для отправки в Google Business сначала сохраните задание как запланированное.")
         return
+
+    media_record = None
     if job.get("media_key"):
-        st.caption(
-            "Пока подключена отправка текстовых публикаций GBP. "
-            "Изображения из приватной медиатеки не передаются в Metricool автоматически."
+        media_record = next(
+            (
+                item for item in list_media(db_path)
+                if str(item.get("media_key")) == str(job.get("media_key"))
+            ),
+            None,
         )
-        return
+        if not media_record:
+            st.error("Вложение задания не найдено в приватной медиатеке Publishing.")
+            return
+        media_mime = str(media_record.get("mime_type") or "").lower()
+        media_size = int(media_record.get("size_bytes") or 0)
+        media_is_video = media_mime in {"video/mp4", "video/quicktime", "image/gif"}
+        if media_is_video:
+            if media_size <= 0 or media_size > 75 * 1024 * 1024:
+                st.warning("Размер видео для Google Business Profile не должен превышать 75 МБ.")
+                return
+            if _clean_text(job.get("caption")) or _clean_text(job.get("title")):
+                st.warning(
+                    "Текущее подключение Metricool MCP разрешает видео Google Business только "
+                    "как добавление в галерею без подписи. Чтобы не потерять текст, Publisher "
+                    "не отправит это задание. Очистите заголовок и подпись для видео без текста "
+                    "или опубликуйте видео с текстом непосредственно в интерфейсе Metricool."
+                )
+                return
+        else:
+            if media_mime not in {"image/jpeg", "image/png"}:
+                st.warning("Для Google Business Profile подходят JPG, PNG, MP4, MOV или GIF.")
+                return
+            if not 10 * 1024 <= media_size <= 5 * 1024 * 1024:
+                st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
+                return
+
     post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
-    if not post_text:
-        st.caption("Нельзя запланировать пустую публикацию Google Business Profile.")
+    if not post_text and not media_record:
+        st.caption("Для Google Business нужен текст или фото; для видео обязательно добавьте текст.")
         return
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
@@ -740,16 +788,41 @@ def render_metricool_gbp_job_controls(
         return
 
     st.warning(
-        "Проверьте текст и время. После подтверждения Publisher создаст "
+        "Проверьте текст, фото/видео и время. После подтверждения Publisher создаст "
         "запланированную публикацию в календаре Metricool. Это не мгновенная публикация."
     )
     with st.expander("Предпросмотр Google Business Profile", expanded=True):
-        st.text(post_text)
+        if post_text:
+            st.text(post_text)
+        if media_record:
+            media_kind = "video" if media_mime in {"video/mp4", "video/quicktime", "image/gif"} else "image"
+            st.caption(
+                f"{'Видео' if media_kind == 'video' else 'Изображение'}: "
+                f"{media_record.get('original_name') or 'медиа'} · {media_mime} · "
+                f"{media_size / (1024 * 1024):.2f} МБ"
+            )
+            try:
+                with materialize_media(media_dir, media_record) as preview_path:
+                    if media_kind == "video":
+                        st.video(str(preview_path))
+                    elif media_mime in {"image/jpeg", "image/png"}:
+                        st.image(str(preview_path), use_container_width=True)
+            except (OSError, StorageAdapterError):
+                st.caption("Предпросмотр файла сейчас недоступен.")
+            st.caption(
+                "При подтверждении Publisher подготовит краткоживущую HTTPS-ссылку через "
+                "Яндекс Бридж. Файл и папка не публикуются, ссылка не сохраняется."
+            )
+            if media_kind == "video":
+                st.caption("Видео будет добавлено в галерею Google Business без подписи (ограничение текущего Metricool MCP).")
+            else:
+                st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
+        else:
+            st.caption("Бренд Metricool: Армавиртелеремонт · текстовая публикация без вложений.")
         st.caption(
             f"Время UTC: {scheduled_at_utc} · часовой пояс: "
             f"{job.get('timezone_name') or default_timezone}"
         )
-        st.caption("Бренд Metricool: Армавиртелеремонт · только текст, без вложений.")
     st.checkbox(
         "Подтверждаю создание этой запланированной публикации в Metricool",
         key=confirmed_key,
@@ -768,18 +841,35 @@ def render_metricool_gbp_job_controls(
             tools = client.list_tools()
             schedule_tool = find_scheduling_tool(tools)
             timezone_name = str(job.get("timezone_name") or default_timezone)
+            media_urls: list[str] = []
+            media_sha256 = ""
+            if media_record:
+                with materialize_media(media_dir, media_record) as media_path:
+                    image_bytes = media_path.read_bytes()
+                media_mime = str(media_record.get("mime_type") or "").lower()
+                media_kind = "video" if media_mime in {"video/mp4", "video/quicktime", "image/gif"} else "image"
+                if media_kind == "video":
+                    validate_gbp_video_bytes(image_bytes, media_mime)
+                else:
+                    validate_gbp_image_bytes(image_bytes, media_mime)
+                # The signed URL is used only in the Metricool call; it is never stored or shown.
+                media_urls = [get_metricool_media_url(media_dir, media_record)]
+                media_sha256 = str(media_record.get("sha256") or "")
             arguments = build_gbp_schedule_arguments(
                 schedule_tool,
                 brand,
                 scheduled_at_utc=scheduled_at_utc,
                 timezone_name=timezone_name,
                 text=post_text,
+                media_urls=media_urls,
+                media_kind=media_kind if media_record else "image",
             )
             fingerprint = request_fingerprint(
                 job_id,
                 brand_identifier(brand),
                 scheduled_at_utc,
                 post_text,
+                media_sha256,
             )
             reserved, existing = reserve_gbp_schedule(
                 str(db_path), job_id, fingerprint, scheduled_at_utc
@@ -1252,6 +1342,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     hashtags_default = _clean_text(source_post.get("hashtags"))
     caption_default = "\n\n".join(x for x in (content_default, hashtags_default) if x.strip())
 
+    yandex_media_files: list[dict[str, Any]] = []
+    yandex_media_error = ""
+    try:
+        yandex_media_files = [
+            item for item in list_yandex_disk_media_files()
+            if _yandex_media_type(item)
+        ]
+    except StorageAdapterError as exc:
+        yandex_media_error = str(exc)
+
     with st.form("integrated_publishing_prepare"):
         title = st.text_input("Заголовок", value=title_default, key=f"pub_title_{post_key}")
         caption = st.text_area(
@@ -1306,8 +1406,31 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
             type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
             key=f"pub_upload_{post_key}",
-            help="Если загрузить файл, он будет использован вместо выбранного изображения из медиатеки. Видео MP4, MOV и AVI можно отправлять через Telegram; для остальных площадок пока сохраняется только подготовка.",
+            help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
         )
+
+        yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
+        for item in yandex_media_files:
+            name = _clean_text(item.get("name") or item.get("filename")) or "Файл"
+            path = _clean_text(item.get("path")) or name
+            size = int(item.get("size") or 0)
+            media_type = _yandex_media_type(item)
+            label = f"{name} · {media_type} · {size / (1024 * 1024):.2f} МБ"
+            yandex_options[label] = {**item, "path": path, "resolved_mime_type": media_type}
+        selected_yandex_label = st.selectbox(
+            "Или выбрать существующий файл из Яндекс.Диска · папка «Скрины»",
+            list(yandex_options),
+            key=f"pub_yandex_media_{post_key}",
+            help="Доступны поддерживаемые изображения и видео, уже сохранённые в папке Яндекс.Диска.",
+        )
+        selected_yandex_item = yandex_options.get(selected_yandex_label)
+        if yandex_media_error:
+            st.caption("Яндекс.Диск пока не показан: " + yandex_media_error)
+        if selected_yandex_item:
+            st.caption(
+                f"Выбрано с Яндекс.Диска: {selected_yandex_item.get('name')} · "
+                f"{selected_yandex_item.get('resolved_mime_type')}"
+            )
 
         video_format_label = st.selectbox(
             "Формат выходного видео",
@@ -1377,6 +1500,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 preview_media_bytes = uploaded_media.getvalue()
                 preview_media_name = uploaded_media.name
                 preview_media_type = uploaded_media.type or ""
+            elif selected_yandex_item:
+                preview_record = import_remote_media(str(selected_yandex_item["path"]))
+                with materialize_media(media_dir, preview_record) as preview_path:
+                    preview_media_bytes = preview_path.read_bytes()
+                preview_media_name = str(selected_yandex_item.get("name") or "")
+                preview_media_type = str(selected_yandex_item.get("resolved_mime_type") or "")
             else:
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if selected_asset_id:
@@ -1422,6 +1551,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 selected_asset_id = asset_options.get(selected_asset_label)
                 if uploaded_media is not None:
                     source_media = save_upload(uploaded_media, uploaded_media.name, media_dir)
+                elif selected_yandex_item:
+                    source_media = import_remote_media(str(selected_yandex_item["path"]))
                 elif selected_asset_id:
                     asset_id = selected_asset_id
                     asset = get_media_asset(main_db_file, asset_id)
@@ -1439,7 +1570,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     source_media_key = register_media(db_path, source_media)
 
                     source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
-                    if source_is_video:
+                    if source_is_video and not selected_yandex_item:
                         import tempfile
 
                         preset = VIDEO_FORMATS[video_format_label]
@@ -1491,7 +1622,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             "source_media_type": source_media["mime_type"] if source_media else None,
                             "published_media_sha256": media["sha256"] if media_key and media else None,
                             "published_media_type": media["mime_type"] if media_key and media else None,
-                            "media_source": "media_library" if asset_id else "direct_upload",
+                            "media_source": (
+                                "yandex_disk" if selected_yandex_item
+                                else "media_library" if asset_id
+                                else "direct_upload"
+                            ),
                             "output_format": output_format,
                         }
                         for name in selected_platforms
@@ -1769,7 +1904,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.session_state.pop(confirmed_key, None)
                                 st.rerun()
 
-                render_metricool_gbp_job_controls(db_path, job, default_zone)
+                render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
                     external_gbp = (
