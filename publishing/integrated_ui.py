@@ -487,7 +487,7 @@ def publish_telegram_draft_job(
 
 
 def render_metricool_connection_panel() -> None:
-    """OAuth connection and read-only diagnostics inside the existing Publisher."""
+    """Metricool OAuth connection and read-only brand diagnostics inside the Publisher."""
     with st.expander("Metricool — подключение бренда и площадок", expanded=False):
         token_key = "publishing_metricool_oauth_tokens"
         pending_key = "publishing_metricool_oauth_pending"
@@ -515,14 +515,14 @@ def render_metricool_connection_panel() -> None:
                     persisted = save_tokens(tokens)
                 except MetricoolOAuthError as persist_error:
                     persisted = False
-                    st.warning(f"Авторизация прошла, но локальное шифрованное сохранение не удалось: {persist_error}")
+                    st.warning(f"Авторизация прошла, но постоянное шифрованное сохранение не удалось: {persist_error}")
                 st.session_state[status_key] = "saved" if persisted else "session_only"
                 st.success("Metricool успешно авторизован для Publisher.")
                 if not persisted:
                     st.warning(
-                        "Токен хранится только до закрытия/перезапуска Streamlit. "
-                        "Для постоянного хранения добавьте отдельный ключ "
-                        "METRICOOL_TOKEN_ENCRYPTION_KEY в локальные секреты."
+                        "Токен доступен только в текущей сессии. Для постоянного хранения "
+                        "нужны подключённая Neon PostgreSQL и отдельный ключ "
+                        "METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
                     )
             except MetricoolOAuthError as exc:
                 st.session_state.pop(token_key, None)
@@ -569,7 +569,7 @@ def render_metricool_connection_panel() -> None:
                 try:
                     save_tokens(refreshed)
                 except MetricoolOAuthError as persist_error:
-                    st.warning(f"Токен обновлён в текущей сессии, но локальное сохранение не удалось: {persist_error}")
+                    st.warning(f"Токен обновлён в текущей сессии, но постоянное сохранение не удалось: {persist_error}")
             client = MetricoolMCPClient(access_token=access_token)
         except (MetricoolOAuthError, MetricoolMCPError) as exc:
             st.error(str(exc))
@@ -614,7 +614,7 @@ def render_metricool_connection_panel() -> None:
                 st.session_state.pop(pending_key, None)
                 st.session_state.pop(status_key, None)
                 clear_tokens()
-                st.success("Локальная авторизация Metricool удалена.")
+                st.success("Авторизация Metricool отключена в AI MEDIA PRO Publisher.")
                 st.rerun()
 
 
@@ -829,7 +829,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
     render_metricool_connection_panel()
     st.caption(
-        "VK: ручная отправка текстовых черновиков · остальные площадки: подготовка и очередь"
+        "Google Business Profile: планирование через Metricool после подтверждения · VK/Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     if get_storage_provider() == "yandex_disk":
         with st.expander("Проверка хранилища файлов"):
@@ -1746,6 +1746,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 render_metricool_gbp_job_controls(db_path, job, default_zone)
 
                 if job.get("status") == "planned":
+                    external_gbp = (
+                        get_gbp_schedule(db_path, str(job["job_id"]))
+                        if job.get("platform") == "google_business_profile"
+                        else None
+                    )
+                    if external_gbp and external_gbp.get("status") == "scheduled":
+                        st.warning(
+                            "Отмена здесь снимет только внутреннее задание Publisher. "
+                            "Уже созданную публикацию нужно отдельно отменить в календаре Metricool."
+                        )
                     with st.expander("Управление запланированной публикацией"):
                         if st.button(
                             "Отменить запланированную отправку",
