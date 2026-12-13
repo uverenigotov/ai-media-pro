@@ -93,8 +93,12 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
         if isinstance(network_prop, Mapping):
             value = _network_value(network_prop)
             return [{network_key: value}]
-    if item_schema.get("type") == "string" and isinstance(item_schema.get("enum"), list):
-        return [_network_value(item_schema)]
+    if item_schema.get("type") == "string":
+        if isinstance(item_schema.get("enum"), list):
+            return [_network_value(item_schema)]
+        # The existing Publisher network registry maps GBP's gbpData to "gmb".
+        # Use that established provider only when Metricool leaves the schema open.
+        return ["gmb"]
     enum = schema.get("enum")
     if isinstance(enum, list):
         for candidate in enum:
@@ -105,7 +109,11 @@ def _network_value(schema: Mapping[str, Any]) -> Any:
         )
     description = str(schema.get("description") or "").casefold()
     if any(term in description for term in ("google business profile", "google my business", "gmb")):
-        return "google_business"
+        return "gmb"
+    if schema.get("type") == "string":
+        return "gmb"
+    if schema.get("type") == "array":
+        return ["gmb"]
     raise MetricoolMCPError(
         "Metricool не объявил допустимый идентификатор Google Business Profile "
         "в схеме инструмента планирования. Отправка остановлена без создания поста."
