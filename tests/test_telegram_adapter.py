@@ -113,7 +113,7 @@ class TelegramAdapterTests(unittest.TestCase):
 
     def test_long_media_caption_is_automatically_shortened_and_keeps_phone_and_brand_tags(self):
         original = ("Подробное описание ремонта телевизоров и наших услуг. " * 40
-                    + "\\nТелефон: +7 929 850-19-93")
+                    + "\nТелефон: +7 929 850-19-93")
         shortened = fit_telegram_caption(original, limit=1024)
         self.assertLessEqual(_telegram_length(shortened), 1024)
         self.assertIn("+7 929 850-19-93", shortened)
