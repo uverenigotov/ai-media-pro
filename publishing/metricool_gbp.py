@@ -218,10 +218,9 @@ def build_gbp_schedule_arguments(
     if normalized_media_kind not in {"image", "video"}:
         raise ValueError("Для Google Business Profile неизвестный тип медиа.")
 
-    # GBP video is delivered as gallery media through the current Metricool MCP route.
-    # Preserve the source text in the Publisher job, but never send a caption for this
-    # provider-specific video variant. Other platforms continue using the untouched job.
-    clean_text = "" if normalized_media_kind == "video" else str(text or "").strip()
+    # Metricool supports GBP posts with text plus one image or video.
+    # Use the gallery-only "photo" type only when media is supplied without text.
+    clean_text = str(text or "").strip()
     urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
     for url in urls:
         parsed = urlsplit(url)
@@ -229,10 +228,7 @@ def build_gbp_schedule_arguments(
             raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
     if not clean_text and not urls:
         raise ValueError("Для GBP нужна публикация с текстом или медиафайлом.")
-    gmb_post_type = (
-        "photo" if normalized_media_kind == "video" or (urls and not clean_text)
-        else "publication"
-    )
+    gmb_post_type = "photo" if urls and not clean_text else "publication"
     args: dict[str, Any] = {}
     required = set(schema.get("required") or [])
     local_date = _local_datetime(scheduled_at_utc, timezone_name)

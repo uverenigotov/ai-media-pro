@@ -264,19 +264,20 @@ class MetricoolGbpTests(unittest.TestCase):
         self.assertEqual(args["text"], "")
         self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
 
-    def test_video_with_caption_is_adapted_to_gallery_without_caption(self):
+    def test_video_with_caption_uses_gbp_post_type_and_preserves_text(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-video"
+        caption = "Короткое видео о ремонте #армавиртелеремонт"
         args = build_gbp_schedule_arguments(
             self._image_tool(), self.brand,
             scheduled_at_utc="2026-12-13T00:35:00+00:00",
             timezone_name="Europe/Moscow",
-            text="Короткое видео о ремонте #армавиртелеремонт",
+            text=caption,
             media_urls=[url],
             media_kind="video",
         )
-        self.assertEqual(args["text"], "")
+        self.assertEqual(args["text"], caption)
         self.assertEqual(args["media"], [url])
-        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
 
     def test_builds_current_metricool_mcp_info_payload(self):
         tool = MCPTool(
