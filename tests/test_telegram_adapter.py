@@ -12,6 +12,8 @@ from publishing.telegram import (
     is_telegram_configured,
     publish_job,
     verify_telegram_connection,
+    fit_telegram_caption,
+    _telegram_length,
 )
 
 
@@ -107,6 +109,21 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertIn(image_bytes, captured["body"])
             self.assertEqual(path.read_bytes(), image_bytes)
             self.assertEqual(result["message_id"], 654)
+
+
+    def test_long_media_caption_is_automatically_shortened_and_keeps_phone_and_brand_tags(self):
+        original = ("Подробное описание ремонта телевизоров и наших услуг. " * 40
+                    + "\nТелефон: +7 929 850-19-93")
+        shortened = fit_telegram_caption(original, limit=1024)
+        self.assertLessEqual(_telegram_length(shortened), 1024)
+        self.assertIn("+7 929 850-19-93", shortened)
+        for tag in (
+            "#smm", "#контент", "#продвижение", "#армавиртелеремонт",
+            "#ремонтlcdtv", "#ремонтledtv", "#вейбкодинг", "#parfiloff", "#уверениготов",
+        ):
+            self.assertIn(tag, shortened)
+        self.assertTrue(shortened.startswith("Подробное описание"))
+        self.assertIn("…", shortened)
 
     def test_mp4_is_sent_as_video(self):
         with tempfile.TemporaryDirectory() as temp:
