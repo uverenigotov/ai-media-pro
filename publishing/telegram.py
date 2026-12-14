@@ -147,7 +147,7 @@ def fit_telegram_caption(text: str, limit: int = 1024) -> str:
     """Shorten a media caption without cutting words and keep the standard tags/phone."""
     import re
 
-    value = str(text or "").strip()
+    value = ensure_publishing_hashtags(str(text or "").strip())
     if _telegram_length(value) <= limit:
         return value
 
