@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from publishing.store import ensure_publishing_hashtags
+from publishing.store import PUBLISHING_DEFAULT_HASHTAGS, ensure_publishing_hashtags
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -137,6 +137,61 @@ def verify_telegram_connection(
     }
 
 
+
+def _telegram_length(text: str) -> int:
+    """Count UTF-16 code units conservatively for Telegram's text limits."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def fit_telegram_caption(text: str, limit: int = 1024) -> str:
+    """Shorten a media caption without cutting words and keep the standard tags/phone."""
+    import re
+
+    value = str(text or "").strip()
+    if _telegram_length(value) <= limit:
+        return value
+
+    tags = [
+        tag for tag in PUBLISHING_DEFAULT_HASHTAGS
+        if re.search(r"(?<!\\w)" + re.escape(tag) + r"(?!\\w)", value, flags=re.IGNORECASE)
+    ]
+    body = value
+    for tag in tags:
+        body = re.sub(r"(?<!\\w)" + re.escape(tag) + r"(?!\\w)", "", body, flags=re.IGNORECASE)
+
+    phone_match = re.search(r"(?<!\\w)(?:\\+7|8)[\\s().-]*\\d(?:[\\s().-]*\\d){9,10}(?!\\w)", body)
+    phone = phone_match.group(0).strip() if phone_match else ""
+    if phone_match:
+        body = body[:phone_match.start()] + body[phone_match.end():]
+
+    suffix_parts = ([phone] if phone else []) + tags
+    suffix = " ".join(part for part in suffix_parts if part)
+    separator = "\\n\\n" if suffix else ""
+    ellipsis = "…"
+    budget = limit - _telegram_length(separator + suffix) - _telegram_length(ellipsis)
+    if budget < 1:
+        raise TelegramAdapterError("Не удалось сохранить обязательные данные в подписи Telegram до 1024 символов.")
+
+    prefix = ""
+    for char in body:
+        if _telegram_length(prefix + char) > budget:
+            break
+        prefix += char
+    sentence_ends = [m.end() for m in re.finditer(r"[.!?…](?:[\\s\\n]|$)", prefix)]
+    if sentence_ends and sentence_ends[-1] >= int(len(prefix) * 0.55):
+        prefix = prefix[:sentence_ends[-1]].rstrip()
+    else:
+        boundary = prefix.rfind(" ")
+        if boundary >= int(len(prefix) * 0.55):
+            prefix = prefix[:boundary].rstrip()
+        else:
+            prefix = prefix.rstrip()
+
+    result = prefix + ellipsis + (separator + suffix if suffix else "")
+    if _telegram_length(result) > limit:
+        raise TelegramAdapterError("Не удалось подготовить подпись Telegram в пределах 1024 символов.")
+    return result
+
 def publish_job(
     job: dict[str, Any],
     media_path: str | Path | None = None,
@@ -189,8 +244,9 @@ def publish_job(
             raise TelegramAdapterError(
                 f"Файл превышает лимит Telegram для выбранного типа отправки ({max_file_bytes // (1024 * 1024)} МБ)."
             )
-        if len(text) > 1024:
-            raise TelegramAdapterError("Текст с медиа превышает лимит подписи Telegram (1024 символа).")
+        text = fit_telegram_caption(text, limit=1024)
+        if _telegram_length(text) > 1024:
+            raise TelegramAdapterError("Подпись Telegram всё ещё превышает лимит 1024 символа после автоматического сокращения.")
         body, boundary = _multipart(
             {"chat_id": destination, "caption": text},
             file_field, path.name, mime_type, path.read_bytes(),
