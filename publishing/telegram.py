@@ -153,20 +153,20 @@ def fit_telegram_caption(text: str, limit: int = 1024) -> str:
 
     tags = [
         tag for tag in PUBLISHING_DEFAULT_HASHTAGS
-        if re.search(r"(?<!\\w)" + re.escape(tag) + r"(?!\\w)", value, flags=re.IGNORECASE)
+        if re.search(r"(?<!\w)" + re.escape(tag) + r"(?!\w)", value, flags=re.IGNORECASE)
     ]
     body = value
     for tag in tags:
-        body = re.sub(r"(?<!\\w)" + re.escape(tag) + r"(?!\\w)", "", body, flags=re.IGNORECASE)
+        body = re.sub(r"(?<!\w)" + re.escape(tag) + r"(?!\w)", "", body, flags=re.IGNORECASE)
 
-    phone_match = re.search(r"(?<!\\w)(?:\\+7|8)[\\s().-]*\\d(?:[\\s().-]*\\d){9,10}(?!\\w)", body)
+    phone_match = re.search(r"(?<!\w)(?:\+7|8)[\s().-]*\d(?:[\s().-]*\d){9,10}(?!\w)", body)
     phone = phone_match.group(0).strip() if phone_match else ""
     if phone_match:
         body = body[:phone_match.start()] + body[phone_match.end():]
 
     suffix_parts = ([phone] if phone else []) + tags
     suffix = " ".join(part for part in suffix_parts if part)
-    separator = "\\n\\n" if suffix else ""
+    separator = "\n\n" if suffix else ""
     ellipsis = "…"
     budget = limit - _telegram_length(separator + suffix) - _telegram_length(ellipsis)
     if budget < 1:
@@ -177,7 +177,7 @@ def fit_telegram_caption(text: str, limit: int = 1024) -> str:
         if _telegram_length(prefix + char) > budget:
             break
         prefix += char
-    sentence_ends = [m.end() for m in re.finditer(r"[.!?…](?:[\\s\\n]|$)", prefix)]
+    sentence_ends = [m.end() for m in re.finditer(r"[.!?…](?:[\s\n]|$)", prefix)]
     if sentence_ends and sentence_ends[-1] >= int(len(prefix) * 0.55):
         prefix = prefix[:sentence_ends[-1]].rstrip()
     else:
