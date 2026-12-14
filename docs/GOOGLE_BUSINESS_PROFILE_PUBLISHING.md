@@ -107,3 +107,25 @@ Before creating a Google Business Profile job, AI MEDIA PRO should validate:
 ## 9. Integration principle
 
 These checks belong in the existing AI MEDIA PRO Publisher / publishing workflow. Do not create a separate Streamlit application or duplicate the existing publishing subsystem. Preserve existing working modules and add validation incrementally. Do not introduce paid APIs or paid generation services without the user's separate approval.
+
+
+## 3A. Visual standard for Google Business Profile images (AI MEDIA PRO)
+
+User-approved house style for images accompanying Google Business Profile posts:
+
+- Aim for 90–95% of the image area to show the actual photograph or service-related illustration.
+- Keep text, logo and other graphic overlays to approximately 5–10% of the image area.
+- Put the phone number in the post caption/text rather than making it large on the image.
+- Do not turn the image into a dense advertising flyer or poster.
+- Prefer a natural, clear photograph of the repair/service, with only a small logo and a short identifying phrase when needed.
+
+Important distinction:
+- This 90–95% / 5–10% split is an AI MEDIA PRO design standard chosen by the user for consistency and a conservative visual style.
+- It is NOT stated here as a verified mandatory Google Business Profile rule. Do not reject an image solely because it exceeds this ratio; treat it as an internal design check.
+- The percentage refers to visible text/logo/graphic overlays inside the image, not the separate text caption accompanying the Google post.
+
+Publisher / creative preflight:
+- [ ] Main photo or service illustration visually dominates (target 90–95%).
+- [ ] Text/logo overlays are restrained (target 5–10%).
+- [ ] Phone number is in the post text, not oversized on the image.
+- [ ] Artwork does not look like a text-heavy flyer.
