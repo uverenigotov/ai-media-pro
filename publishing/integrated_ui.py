@@ -702,17 +702,6 @@ def render_metricool_gbp_job_controls(
         st.caption("Для отправки в Google Business сначала сохраните задание как запланированное.")
         return
 
-    armed_key = f"metricool_gbp_armed_{job_id}"
-    confirmed_key = f"metricool_gbp_confirm_{job_id}"
-    if not st.session_state.get(armed_key):
-        if st.button(
-            "📅 Подготовить отправку в Google Business",
-            key=f"metricool_gbp_arm_button_{job_id}",
-        ):
-            st.session_state[armed_key] = True
-            st.rerun()
-        return
-
     media_record = None
     if job.get("media_key"):
         media_record = next(
@@ -805,9 +794,9 @@ def render_metricool_gbp_job_controls(
         )
         return
 
-    st.warning(
-        "Проверьте текст, фото/видео и время. После подтверждения Publisher создаст "
-        "запланированную публикацию в календаре Metricool. Это не мгновенная публикация."
+    st.caption(
+        "Проверьте предпросмотр. Нажатие кнопки создаст запланированную публикацию "
+        "в календаре Metricool; это не мгновенная публикация."
     )
     with st.expander("Предпросмотр Google Business Profile", expanded=True):
         if post_text:
@@ -828,7 +817,7 @@ def render_metricool_gbp_job_controls(
             except (OSError, StorageAdapterError):
                 st.caption("Предпросмотр файла сейчас недоступен.")
             st.caption(
-                "При подтверждении Publisher подготовит краткоживущую HTTPS-ссылку через "
+                "Publisher подготовит краткоживущую HTTPS-ссылку через "
                 "Яндекс Бридж. Файл и папка не публикуются, ссылка не сохраняется."
             )
             if media_kind == "video":
@@ -844,15 +833,10 @@ def render_metricool_gbp_job_controls(
             f"Время UTC: {scheduled_at_utc} · часовой пояс: "
             f"{job.get('timezone_name') or default_timezone}"
         )
-    st.checkbox(
-        "Подтверждаю создание этой запланированной публикации в Metricool",
-        key=confirmed_key,
-    )
     if st.button(
-        "✅ Подтвердить и запланировать в Metricool",
+        "📅 Запланировать в Metricool",
         key=f"metricool_gbp_confirm_button_{job_id}",
         type="primary",
-        disabled=not st.session_state.get(confirmed_key, False),
     ):
         reserved = False
         try:
@@ -948,13 +932,7 @@ def render_metricool_gbp_job_controls(
                 "Перед повторными действиями проверьте календарь Metricool."
             )
         finally:
-            st.session_state.pop(armed_key, None)
-            st.session_state.pop(confirmed_key, None)
-    if st.button("Отмена подготовки", key=f"metricool_gbp_cancel_button_{job_id}"):
-        st.session_state.pop(armed_key, None)
-        st.session_state.pop(confirmed_key, None)
-        st.rerun()
-
+    
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
     root = Path(app_dir).resolve()
@@ -1832,79 +1810,51 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     elif job.get("media_key") and not _vk_media_token_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
                         st.caption("Для вложения сначала подключите личный профиль VK ID в блоке «Личный профиль VK». Фактический доступ к загрузке проверяется ответом VK API.")
                     else:
-                        armed_key = f"vk_publish_armed_{job['job_id']}"
-                        confirmed_key = f"vk_publish_confirm_{job['job_id']}"
-                        if not st.session_state.get(armed_key):
-                            if st.button(
-                                "↻ Подготовить повторную отправку" if retry_mode else "📤 Подготовить отправку",
-                                key=f"vk_publish_arm_button_{job['job_id']}",
-                            ):
-                                st.session_state[armed_key] = True
-                                st.rerun()
-                        else:
-                            st.warning(
-                                "Проверьте полный текст ниже. "
-                                + ("Повторная отправка может создать дубль, если VK уже принял предыдущую попытку. " if retry_mode else "")
-                                + "Нажатие следующей кнопки отправит пост в сообщество AI VK MEDIA."
-                            )
-                            full_vk_message = "\n\n".join(
-                                part for part in (
-                                    _clean_text(job.get("title")),
-                                    _clean_text(job.get("caption")),
-                                ) if part
-                            )
-                            with st.expander("Полный текст публикации VK", expanded=True):
-                                st.text(full_vk_message)
-                            st.checkbox(
-                                "Подтверждаю публикацию этого текста в VK",
-                                key=confirmed_key,
-                            )
-                            if st.button(
-                                "✅ Подтвердить и опубликовать",
-                                key=f"vk_publish_confirm_button_{job['job_id']}",
-                                type="primary",
-                                disabled=not st.session_state.get(confirmed_key, False),
-                            ):
-                                try:
-                                    active_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
-                                    media_token = None
-                                    if job.get("media_key"):
-                                        if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
-                                            raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
-                                        if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
-                                            previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
-                                            active_tokens = refresh_vk_id_tokens(
-                                                refresh_token=str(active_tokens.get("refresh_token") or ""),
-                                                device_id=str(active_tokens.get("device_id") or ""),
-                                                client_id=str(active_tokens.get("client_id") or ""),
-                                                redirect_uri=str(active_tokens.get("redirect_uri") or ""),
-                                            )
-                                            active_tokens["requested_scope"] = previous_scope
-                                            profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
-                                            store_vk_id_tokens(active_tokens, profile)
-                                            st.session_state[vk_oauth_key] = active_tokens
-                                            if profile and is_vk_token_persistence_configured():
-                                                save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
-                                        media_token = str(active_tokens.get("access_token") or "")
-                                    result = publish_vk_draft_job(
-                                        db_path, job, media_dir=media_dir, user_token=media_token,
-                                    )
-                                    st.success(
-                                        f"VK подтвердил публикацию №{result['post_id']}."
-                                    )
-                                    st.link_button("Открыть пост VK", result["url"])
-                                except (VkAdapterError, ValueError) as exc:
-                                    st.error(str(exc))
-                                finally:
-                                    st.session_state.pop(armed_key, None)
-                                    st.session_state.pop(confirmed_key, None)
-                            if st.button(
-                                "Отмена",
-                                key=f"vk_publish_cancel_button_{job['job_id']}",
-                            ):
-                                st.session_state.pop(armed_key, None)
-                                st.session_state.pop(confirmed_key, None)
-                                st.rerun()
+                        st.warning(
+                            "Нажатие кнопки ниже сразу отправит пост в сообщество AI VK MEDIA."
+                            + (" Предыдущая попытка могла пройти; повтор может создать дубль. " if retry_mode else "")
+                        )
+                        full_vk_message = "\n\n".join(
+                            part for part in (
+                                _clean_text(job.get("title")),
+                                _clean_text(job.get("caption")),
+                            ) if part
+                        )
+                        with st.expander("Полный текст публикации VK", expanded=True):
+                            st.text(full_vk_message)
+                        if st.button(
+                            "📤 Опубликовать в VK",
+                            key=f"vk_publish_confirm_button_{job['job_id']}",
+                            type="primary",
+                        ):
+                            try:
+                                active_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+                                media_token = None
+                                if job.get("media_key"):
+                                    if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
+                                        raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
+                                    if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
+                                        previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
+                                        active_tokens = refresh_vk_id_tokens(
+                                            refresh_token=str(active_tokens.get("refresh_token") or ""),
+                                            device_id=str(active_tokens.get("device_id") or ""),
+                                            client_id=str(active_tokens.get("client_id") or ""),
+                                            redirect_uri=str(active_tokens.get("redirect_uri") or ""),
+                                        )
+                                        active_tokens["requested_scope"] = previous_scope
+                                        profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
+                                        store_vk_id_tokens(active_tokens, profile)
+                                        st.session_state[vk_oauth_key] = active_tokens
+                                        if profile and is_vk_token_persistence_configured():
+                                            save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
+                                    media_token = str(active_tokens.get("access_token") or "")
+                                result = publish_vk_draft_job(
+                                    db_path, job, media_dir=media_dir, user_token=media_token,
+                                )
+                                st.success(f"VK подтвердил публикацию №{result['post_id']}.")
+                                st.link_button("Открыть пост VK", result["url"])
+                            except (VkAdapterError, ValueError) as exc:
+                                st.error(str(exc))
                 if (
                     job.get("platform") == "telegram"
                     and (
@@ -1917,57 +1867,32 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     if not is_telegram_configured():
                         st.caption("Отправка недоступна: Telegram Publishing не подключён.")
                     else:
-                        armed_key = f"telegram_publish_armed_{job['job_id']}"
-                        confirmed_key = f"telegram_publish_confirm_{job['job_id']}"
-                        if not st.session_state.get(armed_key):
-                            if st.button(
-                                "↻ Подготовить повторную отправку" if retry_mode else "📤 Подготовить отправку",
-                                key=f"telegram_publish_arm_button_{job['job_id']}",
-                            ):
-                                st.session_state[armed_key] = True
-                                st.rerun()
-                        else:
-                            st.warning(
-                                "Проверьте публикацию перед отправкой. "
-                                + ("Предыдущая попытка могла пройти, несмотря на ошибку ответа. Повтор может создать дубль. " if retry_mode else "")
-                                + "Сообщение будет отправлено в подключённый Telegram-канал."
-                            )
-                            with st.expander("Полный текст публикации Telegram", expanded=True):
-                                st.text("\n\n".join(
-                                    part for part in (
-                                        _clean_text(job.get("title")),
-                                        _clean_text(job.get("caption")),
-                                    ) if part
-                                ))
-                            st.checkbox(
-                                "Подтверждаю отправку этого сообщения в Telegram",
-                                key=confirmed_key,
-                            )
-                            if st.button(
-                                "✅ Подтвердить и отправить",
-                                key=f"telegram_publish_confirm_button_{job['job_id']}",
-                                type="primary",
-                                disabled=not st.session_state.get(confirmed_key, False),
-                            ):
-                                try:
-                                    result = publish_telegram_draft_job(
-                                        db_path, job, media_dir=media_dir,
-                                    )
-                                    st.success(
-                                        f"Telegram подтвердил отправку. ID сообщения: {result.get('message_id') or 'получен'}."
-                                    )
-                                except (TelegramAdapterError, ValueError) as exc:
-                                    st.error(str(exc))
-                                finally:
-                                    st.session_state.pop(armed_key, None)
-                                    st.session_state.pop(confirmed_key, None)
-                            if st.button(
-                                "Отмена",
-                                key=f"telegram_publish_cancel_button_{job['job_id']}",
-                            ):
-                                st.session_state.pop(armed_key, None)
-                                st.session_state.pop(confirmed_key, None)
-                                st.rerun()
+                        st.warning(
+                            "Нажатие кнопки ниже сразу отправит сообщение в подключённый Telegram-канал."
+                            + (" Предыдущая попытка могла пройти, несмотря на ошибку ответа; повтор может создать дубль. " if retry_mode else "")
+                        )
+                        with st.expander("Полный текст публикации Telegram", expanded=True):
+                            st.text("\n\n".join(
+                                part for part in (
+                                    _clean_text(job.get("title")),
+                                    _clean_text(job.get("caption")),
+                                ) if part
+                            ))
+                        if st.button(
+                            "📤 Отправить в Telegram",
+                            key=f"telegram_publish_confirm_button_{job['job_id']}",
+                            type="primary",
+                        ):
+                            try:
+                                result = publish_telegram_draft_job(
+                                    db_path, job, media_dir=media_dir,
+                                )
+                                st.success(
+                                    f"Telegram подтвердил отправку. ID сообщения: {result.get('message_id') or 'получен'}."
+                                )
+                            except (TelegramAdapterError, ValueError) as exc:
+                                st.error(str(exc))
+
 
                 render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
 
@@ -2018,71 +1943,35 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             st.error(f"Не удалось создать копию: {exc}")
 
                 if not (delivery and delivery.get("status") == "processing"):
-                    delete_confirm_key = f"delete_job_confirm_{job['job_id']}"
-                    delete_open_key = f"delete_job_open_{job['job_id']}"
-                    if not st.session_state.get(delete_open_key, False):
-                        if st.button(
-                            "🗑 Удалить запись",
-                            key=f"delete_job_button_{job['job_id']}",
-                        ):
-                            st.session_state[delete_open_key] = True
+                    if st.button(
+                        "🗑 Удалить запись",
+                        key=f"delete_job_button_{job['job_id']}",
+                        help="Удалит запись и её историю из AI MEDIA PRO. Опубликованный пост в социальной сети останется.",
+                    ):
+                        try:
+                            if delete_job(db_path, str(job["job_id"])):
+                                st.success("Запись удалена из очереди.")
+                            else:
+                                st.info("Запись уже отсутствует в очереди.")
                             st.rerun()
-                    else:
-                        st.warning(
-                            "Удалится запись и её история из AI MEDIA PRO. "
-                            "Уже опубликованный пост в социальной сети останется."
-                        )
-                        st.checkbox(
-                            "Подтверждаю удаление",
-                            key=delete_confirm_key,
-                        )
-                        confirm_col, cancel_col = st.columns(2)
-                        with confirm_col:
-                            if st.button(
-                                "Удалить окончательно",
-                                key=f"delete_job_confirm_button_{job['job_id']}",
-                                type="primary",
-                                disabled=not st.session_state.get(delete_confirm_key, False),
-                            ):
-                                try:
-                                    if delete_job(db_path, str(job["job_id"])):
-                                        st.success("Запись удалена из очереди.")
-                                    else:
-                                        st.info("Запись уже отсутствует в очереди.")
-                                    st.session_state.pop(delete_confirm_key, None)
-                                    st.session_state.pop(delete_open_key, None)
-                                    st.rerun()
-                                except ValueError as exc:
-                                    st.error(str(exc))
-                        with cancel_col:
-                            if st.button(
-                                "Не удалять",
-                                key=f"delete_job_cancel_button_{job['job_id']}",
-                            ):
-                                st.session_state.pop(delete_confirm_key, None)
-                                st.session_state.pop(delete_open_key, None)
-                                st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+
  
     st.markdown("#### Групповые действия")
     st.caption(
         f"Выбрано записей: {len(selected_job_ids)}. "
         "Выбор действует для записей, показанных в текущем списке (до 100)."
     )
-    bulk_confirm_key = "publishing_bulk_delete_confirm"
     if selected_job_ids:
         st.warning(
             "Будут удалены выбранные записи и их локальная история. "
             "Уже опубликованные сообщения в социальных сетях останутся."
         )
-        st.checkbox(
-            "Подтверждаю групповое удаление выбранных записей",
-            key=bulk_confirm_key,
-        )
         if st.button(
             f"🗑 Удалить выбранные ({len(selected_job_ids)})",
             key="publishing_bulk_delete_button",
             type="primary",
-            disabled=not st.session_state.get(bulk_confirm_key, False),
         ):
             deleted_count = 0
             skipped_count = 0
@@ -2097,7 +1986,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     skipped_count += 1
                     errors.append(str(exc))
                 st.session_state.pop(f"bulk_select_job_{selected_id}", None)
-            st.session_state.pop(bulk_confirm_key, None)
             st.success(f"Удалено записей: {deleted_count}.")
             if skipped_count:
                 st.warning(f"Пропущено записей: {skipped_count}.")
