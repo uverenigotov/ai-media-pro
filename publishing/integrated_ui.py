@@ -62,7 +62,7 @@ from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
-    validate_gbp_image_bytes, validate_gbp_video_bytes,
+    validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
 )
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
@@ -743,6 +743,13 @@ def render_metricool_gbp_job_controls(
     if not post_text and not media_record:
         st.caption("Для Google Business нужен текст или медиафайл.")
         return
+    is_video_media = bool(media_record and media_mime in {"video/mp4", "video/quicktime", "image/gif"})
+    if not is_video_media:
+        try:
+            validate_gbp_text(post_text)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
         st.caption("У задания не указаны дата и время публикации.")
