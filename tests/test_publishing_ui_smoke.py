@@ -214,6 +214,33 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any("Подключение VK подтверждено" in item.value for item in app.success))
         self.assertTrue(any("публикация не выполнялась" in item.value for item in app.success))
 
+    def test_schedule_controls_appear_immediately_when_mode_changes(self):
+        from streamlit.testing.v1 import AppTest
+
+        interactive_script = self.root / "interactive_schedule_app.py"
+        interactive_script.write_text(
+            "from pathlib import Path\\n"
+            "import pandas as pd\\n"
+            "from media_library import ensure_media_schema\\n"
+            "from publishing.integrated_ui import render_publications_ui\\n"
+            f"root = Path({str(self.root)!r})\\n"
+            "main_db = root / 'main.sqlite3'\\n"
+            "ensure_media_schema(main_db, root)\\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\\n",
+            encoding="utf-8",
+        )
+        app = AppTest.from_file(str(interactive_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertFalse(any(item.label == "Дата публикации" for item in app.date_input))
+        self.assertFalse(any(item.label == "Время публикации" for item in app.time_input))
+
+        next(item for item in app.radio if item.label == "Режим").set_value("Запланировать")
+        app.run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertTrue(any(item.label == "Дата публикации" for item in app.date_input))
+        self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
+
     def test_ui_renders_manual_vk_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
 
