@@ -289,3 +289,49 @@ with tempfile.TemporaryDirectory() as tmp:
         if sum(abs(actual[channel] - expected[channel]) for channel in range(3)) > 110:
             raise AssertionError(f"Landscape video source corner lost in 9:16 export: {actual}")
     print("PASS video source: all four landscape corners retained in exact 9:16 MP4")
+
+
+# Portrait fill regression: a landscape container with portrait content should
+# export as a true vertical frame without preserving the black side bars.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    landscape = root / "pillarboxed-source.png"
+    source = Image.new("RGB", (320, 180), (70, 70, 70))
+    draw = ImageDraw.Draw(source)
+    draw.rectangle((0, 0, 39, 39), fill=(255, 0, 0))
+    draw.rectangle((280, 0, 319, 39), fill=(0, 255, 0))
+    draw.rectangle((0, 140, 39, 179), fill=(0, 0, 255))
+    draw.rectangle((280, 140, 319, 179), fill=(255, 255, 0))
+    source.save(landscape)
+    output = root / "portrait-cover.mp4"
+    render_timeline(
+        [{
+            "name": "Pillarboxed portrait", "path": landscape, "kind": "image",
+            "start": 0.0, "end": 1.0, "timeline_start": 0.0,
+            "track": "V1", "fade_in": 0.0, "fade_out": 0.0,
+        }],
+        [], output, (360, 640), 10, 35, fit_mode="cover",
+    )
+    probe = subprocess.run([ffmpeg, "-i", str(output)], capture_output=True, text=True)
+    if "360x640" not in probe.stderr:
+        raise AssertionError("Portrait cover export is not 360x640")
+    frame_path = root / "portrait-cover.png"
+    decoded = subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(output), "-frames:v", "1", str(frame_path)],
+        capture_output=True,
+    )
+    if decoded.returncode:
+        raise AssertionError(decoded.stderr.decode(errors="replace"))
+    frame = Image.open(frame_path).convert("RGB")
+    pixels = list(frame.getdata())
+    marker_checks = [
+        lambda p: p[0] > 180 and p[1] < 80 and p[2] < 80,
+        lambda p: p[1] > 180 and p[0] < 80 and p[2] < 80,
+        lambda p: p[2] > 180 and p[0] < 80 and p[1] < 80,
+        lambda p: p[0] > 180 and p[1] > 180 and p[2] < 80,
+    ]
+    for marker in marker_checks:
+        if any(marker(pixel) for pixel in pixels):
+            raise AssertionError("A landscape side-corner marker remained in portrait cover output")
+    print("PASS portrait cover: exact 9:16 dimensions and side bars/corner markers cropped")

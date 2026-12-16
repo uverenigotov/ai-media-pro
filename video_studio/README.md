@@ -1,6 +1,6 @@
 # AI MEDIA PRO — Video Studio (isolated multi-track MVP)
 
-A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 1.2.0.
+A separate Streamlit browser editor with a real FFmpeg render pipeline for layered video and audio. Current UI version: 1.4.5.
 
 This revision includes the latest upload-session deduplication fix so deleting a clip does not cause the uploader to re-add it on rerun.
 
@@ -16,9 +16,10 @@ This revision includes the latest upload-session deduplication fix so deleting a
 - Optional audio waveform preview for A1/A2 files and source-video audio, decoded locally through FFmpeg.
 - Numeric start-time and source in/out controls remain available for precise placement; V1/V2 lane selection is exposed in the expanded clip settings; vertical drag updates the lane selector in the clip settings.
 - A dedicated visible section with simple horizontal per-clip fade-in/fade-out sliders (0–3 seconds) for video and audio, applied during MP4 rendering. V2 fades through alpha; V1 fades to/from black.
-- Compact 320 px wide on-demand low-resolution MP4 preview of the current timeline before final export; stale previews are marked when edit settings change.
+- Large responsive MP4 preview of the current timeline before final export; stale previews are marked when edit settings change.
 - MP4 H.264 final export, browser preview and download.
-- Output presets: vertical 9:16, horizontal 16:9 and square 1:1, HD and Full HD; 24/25/30 FPS.
+- Output presets: vertical 9:16, portrait 4:5, horizontal 16:9 and square 1:1, HD, Full HD and 4K UHD; 24/25/30 FPS.
+- Frame handling is selectable: fill the selected output (crop excess edges, useful for portrait exports) or contain the complete source (add padding without cropping).
 - GIF and still-image sources can be mixed with video clips. Still images have an extendable source duration (up to 24 hours); drag the right edge to lengthen their display time without stretching the image.
 - Every timeline instance has a unique ID, independent of the source file hash. Identical images/videos can be placed multiple times and edited/deleted independently.
 - Select a clip and use Ctrl+C / Ctrl+V to copy and paste at the playhead, Ctrl+D to duplicate immediately after the source, or the timeline toolbar/context menu. Duplicates inherit clip settings but can be moved, trimmed and deleted independently.
@@ -27,7 +28,7 @@ This revision includes the latest upload-session deduplication fix so deleting a
 ## Current interaction limits
 
 - Horizontal drag changes timeline_start; vertical drag changes the compatible lane (V1/V2 for video, A1/A2 for audio). Still-image clips can be extended by dragging their right trim handle; their display duration is not tied to the image file metadata. The component highlights the target lane and prevents video/audio cross-type drops. Video clips are constrained to non-overlapping free intervals within each individual video lane; server-side validation also blocks collisions. V1/V2 remain independently compositable, and audio clips can overlap for mixing. Both position and lane are synchronized to clip settings and FFmpeg export. Audio waveform previews are opt-in.
-- Preview is displayed as a compact thumbnail (320 px wide) and generated on demand by FFmpeg at reduced resolution. It is not a live frame-accurate playback monitor; update it after edits to review the current montage.
+- Preview is displayed in a large responsive player and generated on demand by FFmpeg at reduced resolution. It is not a live frame-accurate playback monitor; update it after edits to review the current montage.
 - Source video audio can be retained or muted per clip; use A1/A2 for additional music and effects.
 - V2 overlays support percentage-based x/y placement, size and opacity; keyframe animation is a future improvement.
 - Visual and audio fade-in/fade-out are applied in both the generated preview and final export. No flash, blur or clip-to-clip transition effects are included.

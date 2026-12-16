@@ -23,11 +23,11 @@ from timeline_component import timeline_editor
 from timeline_constraints import find_nearest_video_slot, video_lane_overlaps
 from media_library_streamlit import render_yandex_disk_picker
 
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIDEO_TYPES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
-# Export framing policy: FIT the complete source frame; never crop V1 by default.
+# V1 framing is selectable: fill the chosen format or preserve the complete source frame.
 # Formats currently enabled in the deployed Yandex Disk Bridge.
 BRIDGE_VIDEO_TYPES = {".mp4", ".mov", ".avi"}
 FORMATS = {
@@ -59,42 +59,43 @@ div.stButton>button,div.stDownloadButton>button{border-radius:10px;font-weight:6
 .timeline-label{width:38px;min-width:38px;color:#cbd5e1;font-weight:700;font-size:12px}
 .timeline-track{position:relative;flex:1;height:32px;background:#0b1525;border:1px solid #334155;border-radius:6px;overflow:hidden}
 .timeline-clip{position:absolute;top:3px;height:24px;border-radius:4px;padding:4px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:white;font-size:11px;box-sizing:border-box}
-[data-testid="stVideo"]{max-width:340px!important}
-[data-testid="stVideo"] video{max-height:180px!important;width:320px!important;object-fit:contain!important}
+[data-testid="stVideo"]{width:100%!important;max-width:100%!important}
+[data-testid="stVideo"] video{width:100%!important;max-width:100%!important;max-height:72vh!important;height:auto!important;min-height:260px;object-fit:contain!important}
 .timeline-scale{display:flex;justify-content:space-between;color:#94a3b8;font-size:10px;margin-left:46px}
 
-/* Compact desktop controls without hiding editor features */
+/* Readable, touch-friendly controls and a genuinely visible preview */
 div.stButton>button,div.stDownloadButton>button{
-  min-height:1.85rem!important;
-  padding:.28rem .58rem!important;
-  font-size:.82rem!important;
-  line-height:1.15!important;
-  border-radius:7px!important;
+  min-height:2.7rem!important;
+  padding:.58rem 1rem!important;
+  font-size:1rem!important;
+  line-height:1.25!important;
+  border-radius:9px!important;
 }
 [data-testid="stFileUploader"] section{
-  min-height:unset!important;
-  padding:.45rem .6rem!important;
-  gap:.25rem!important;
+  min-height:5.5rem!important;
+  padding:.85rem 1rem!important;
+  gap:.5rem!important;
 }
 [data-testid="stFileUploader"] button{
-  min-height:1.55rem!important;
-  padding:.18rem .48rem!important;
-  font-size:.78rem!important;
+  min-height:2.35rem!important;
+  padding:.42rem .8rem!important;
+  font-size:.95rem!important;
 }
 [data-testid="stExpander"] details summary{
-  padding:.38rem .65rem!important;
-  min-height:2rem!important;
+  padding:.75rem 1rem!important;
+  min-height:2.8rem!important;
+  font-size:1rem!important;
 }
 [data-testid="stExpander"] details>div{
-  padding:.45rem .65rem .6rem!important;
+  padding:.9rem 1rem 1rem!important;
 }
-[data-testid="stHorizontalBlock"]{gap:.65rem!important}
-[data-testid="stVerticalBlock"]{gap:.55rem!important}
+[data-testid="stHorizontalBlock"]{gap:1rem!important}
+[data-testid="stVerticalBlock"]{gap:.85rem!important}
 .stApp input,.stApp textarea,[data-baseweb="select"]>div{
-  min-height:1.9rem!important;
-  font-size:.84rem!important;
+  min-height:2.65rem!important;
+  font-size:1rem!important;
 }
-[data-testid="stSlider"]{padding-top:.1rem!important;padding-bottom:.1rem!important}
+[data-testid="stSlider"]{padding-top:.3rem!important;padding-bottom:.3rem!important}
 
 </style>
 """, unsafe_allow_html=True)
@@ -626,28 +627,36 @@ with st.expander("4. Управление положением видео V2", e
                 key=f"v2panel_y_{selected_v2_id}",
             )
 
-with st.expander("5. Предпросмотр и экспорт MP4", expanded=False):
-    left, right = st.columns(2)
-    with left:
-        fmt = st.selectbox("Формат публикации и кадра", list(FORMATS), index=0)
-        selected_width, selected_height = FORMATS[fmt]
-        st.caption(f"Точный размер итогового MP4: {selected_width} × {selected_height} px")
-        if "Instagram Reels / Stories" in fmt:
-            st.info("Reels / Stories: вертикальный 9:16. Важные надписи и логотип держи ближе к центру — элементы интерфейса Instagram могут закрывать верх, низ и правый край.")
-        elif "Instagram лента" in fmt:
-            st.info("Лента Instagram: портрет 4:5. Весь исходный кадр сохраняется целиком, без обрезки.")
-        else:
-            st.caption("Исходный кадр вписывается целиком (FIT). При несовпадении пропорций добавляются поля, содержимое не обрезается.")
-        fps = st.selectbox("Частота кадров", [24, 25, 30], index=0)
-    with right:
-        quality = st.selectbox("Качество MP4", ["Высокое", "Стандартное", "Экономное"], index=1)
-        crf = {"Высокое": 19, "Стандартное": 23, "Экономное": 27}[quality]
-        st.caption("Эффекты и дорожки обрабатываются при экспорте через FFmpeg. Если у исходного видео есть звуковая дорожка и включено её сохранение, звук автоматически подмешивается с заданной громкостью.")
+with st.expander("5. Предпросмотр и экспорт MP4", expanded=True):
+    fmt = st.selectbox("Формат публикации и кадра", list(FORMATS), index=0)
+    selected_width, selected_height = FORMATS[fmt]
+    st.caption(f"Точный размер итогового MP4: {selected_width} × {selected_height} px")
+    framing_options = {
+        "Заполнить выбранный кадр — убрать поля, обрезать лишнее": "cover",
+        "Сохранить весь исходник — добавить поля при необходимости": "contain",
+    }
+    framing_label = st.selectbox(
+        "Как вписывать исходное видео",
+        list(framing_options),
+        index=0,
+        help="Для вертикального 9:16 режим «Заполнить» убирает чёрные боковые полосы. Режим «Сохранить весь исходник» ничего не обрезает.",
+    )
+    fit_mode = framing_options[framing_label]
+    if "Instagram Reels / Stories" in fmt:
+        st.info("Reels / Stories: вертикальный 9:16. Режим «Заполнить» убирает боковые поля у горизонтального файла с вертикальным видео; важные надписи и логотип держи ближе к центру.")
+    elif "Instagram лента" in fmt:
+        st.info("Лента Instagram: портрет 4:5. Режим «Заполнить» заполняет весь кадр; при необходимости можно сохранить исходник целиком.")
+    else:
+        st.caption("Выбранный формат задаёт точные размеры MP4. Выбери заполнение кадра или сохранение исходника целиком.")
+    fps = st.selectbox("Частота кадров", [24, 25, 30], index=0)
+    quality = st.selectbox("Качество MP4", ["Высокое", "Стандартное", "Экономное"], index=1)
+    crf = {"Высокое": 19, "Стандартное": 23, "Экономное": 27}[quality]
+    st.caption("Дорожки V1/V2 и звук A1/A2 обрабатываются при экспорте. Исходные файлы не изменяются.")
 
     edit_signature = hashlib.sha256(json.dumps({
         "clips": [{k: v for k, v in x.items() if k != "path"} for x in clips],
         "audio": [{k: v for k, v in x.items() if k != "path"} for x in audio],
-        "format": fmt, "fps": fps,
+        "format": fmt, "fps": fps, "fit_mode": fit_mode,
     }, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
     if st.button("▶️ ОБНОВИТЬ ПРЕДПРОСМОТР", use_container_width=True, disabled=not clips):
@@ -655,11 +664,11 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=F
             preview_dir = Path(tempfile.mkdtemp(prefix="amp_studio_preview_"))
             preview_path = preview_dir / "AI_MEDIA_PRO_PREVIEW.mp4"
             base_w, base_h = FORMATS[fmt]
-            scale = min(1.0, 640.0 / max(base_w, base_h))
+            scale = min(1.0, 960.0 / max(base_w, base_h))
             preview_size = (max(2, int(base_w * scale) // 2 * 2),
                             max(2, int(base_h * scale) // 2 * 2))
             with st.spinner("Готовлю облегчённый предпросмотр текущего монтажа…"):
-                render_timeline(clips, audio, preview_path, preview_size, fps, 30)
+                render_timeline(clips, audio, preview_path, preview_size, fps, 30, fit_mode=fit_mode)
             st.session_state.studio_preview = preview_path.read_bytes()
             st.session_state.studio_preview_signature = edit_signature
             st.success("Предпросмотр обновлён. Это облегчённая копия монтажа; финальный экспорт будет в выбранном разрешении.")
@@ -667,9 +676,9 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=F
             st.error(f"Не удалось подготовить предпросмотр: {exc}")
 
     if st.session_state.get("studio_preview"):
-        st.subheader("Компактный предпросмотр текущего монтажа")
+        st.subheader("Предпросмотр текущего монтажа")
         if st.session_state.get("studio_preview_signature") == edit_signature:
-            st.video(st.session_state.studio_preview, width=320)
+            st.video(st.session_state.studio_preview, width=900)
         else:
             st.warning("Монтаж изменился после последнего предпросмотра. Нажми «Обновить предпросмотр», чтобы увидеть актуальную версию.")
 
@@ -678,18 +687,27 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=F
             output_dir = Path(tempfile.mkdtemp(prefix="amp_studio_export_"))
             output_path = output_dir / "AI_MEDIA_PRO_VIDEO_STUDIO.mp4"
             with st.spinner("Собираю видеодорожки V1/V2 и аудио A1/A2…"):
-                render_timeline(clips, audio, output_path, FORMATS[fmt], fps, crf)
+                render_timeline(clips, audio, output_path, FORMATS[fmt], fps, crf, fit_mode=fit_mode)
             if not output_path.exists() or output_path.stat().st_size < 1024:
                 raise RuntimeError("Выходной MP4 не прошёл проверку размера.")
             st.session_state.studio_output = output_path.read_bytes()
+            st.session_state.studio_output_signature = edit_signature
             st.success(f"MP4 готов · {selected_width} × {selected_height} px · {output_path.stat().st_size/1024/1024:.2f} МБ")
         except Exception as exc:
             st.error(f"Не удалось собрать видео: {exc}")
 
     if st.session_state.get("studio_output"):
-        st.header("5. Готовый MP4 и скачивание")
-        video_data = st.session_state.studio_output
-        st.video(video_data)
-        st.download_button("⬇️ Скачать готовый MP4", data=video_data,
-            file_name=f"AI_MEDIA_PRO_VIDEO_STUDIO_{FORMATS[fmt][0]}x{FORMATS[fmt][1]}.mp4", mime="video/mp4", use_container_width=True)
+        st.header("6. Готовый MP4")
+        if st.session_state.get("studio_output_signature") == edit_signature:
+            video_data = st.session_state.studio_output
+            st.video(video_data, width=900)
+            st.download_button(
+                "⬇️ Скачать готовый MP4",
+                data=video_data,
+                file_name=f"AI_MEDIA_PRO_VIDEO_STUDIO_{selected_width}x{selected_height}.mp4",
+                mime="video/mp4",
+                use_container_width=True,
+            )
+        else:
+            st.warning("После последней сборки монтаж или настройки изменились. Обнови предпросмотр и собери MP4 заново, чтобы увидеть актуальный результат.")
 

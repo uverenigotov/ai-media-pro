@@ -69,10 +69,13 @@ def audio_waveform(path: Path, start: float = 0.0, duration: float | None = None
 
 
 def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
-                    size: tuple[int, int], fps: int, crf: int) -> None:
+                    size: tuple[int, int], fps: int, crf: int,
+                    fit_mode: str = "contain") -> None:
     """Render V1/V2 visual layers and A1/A2 audio layers onto one MP4 timeline.
 
     Optional source-video audio is mixed with explicit A1/A2 clips.
+    fit_mode="cover" fills the selected frame and crops excess edges;
+    fit_mode="contain" preserves the complete source and adds black padding.
     """
     if not clips:
         raise ValueError("Добавь хотя бы один видеоклип или изображение.")
@@ -128,7 +131,13 @@ def render_timeline(clips: list[dict], audio_clips: list[dict], output: Path,
                 overlay_scale = max(0.10, min(1.0, float(clip.get("overlay_scale", 0.35))))
                 visual_fit = f"scale={round(w*overlay_scale)}:{round(h*overlay_scale)}:force_original_aspect_ratio=decrease"
             else:
-                visual_fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
+                if fit_mode == "cover":
+                    visual_fit = (
+                        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                        f"crop={w}:{h}:(iw-ow)/2:(ih-oh)/2"
+                    )
+                else:
+                    visual_fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
             base_filter = (
                 f"[{idx}:v]trim=duration={_seconds(duration)},setpts=PTS-STARTPTS,"
                 f"{visual_fit},setsar=1,fps={fps},format=rgba"
