@@ -499,13 +499,18 @@ def render_video_overlay_mode(workdir: str) -> None:
         try:
             result = render_video_overlay(cfg, update)
             status.success("Готово: исходное видео оформлено, MP4 проверен декодированием FFmpeg.")
-            output_preview_col, _ = st.columns([1, 2])
-            with output_preview_col:
-                output_preview_col, _ = st.columns([1, 2])
-            with output_preview_col:
-                st.video(str(result))
-            st.download_button("Скачать готовый MP4", data=result.read_bytes(),
-                               file_name=safe_name, mime="video/mp4", type="primary")
+            st.subheader("Предпросмотр готового видео")
+            # Render the final MP4 in the full page width. A narrow Streamlit
+            # column made portrait output collapse to a tiny player on mobile.
+            st.video(str(result))
+            st.download_button(
+                "⬇️ Скачать готовый MP4",
+                data=result.read_bytes(),
+                file_name=safe_name,
+                mime="video/mp4",
+                type="primary",
+                use_container_width=True,
+            )
             st.caption(f"Размер итогового файла: {result.stat().st_size / 1024 / 1024:.2f} МБ")
             st.session_state.overlay_last_output = str(result)
         except Exception as exc:
