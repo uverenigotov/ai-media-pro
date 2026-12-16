@@ -13,6 +13,8 @@ from publishing.metricool_gbp import (
     request_fingerprint,
     validate_gbp_image_bytes,
     validate_gbp_video_bytes,
+    validate_gbp_text,
+    validate_gbp_brand_timezone,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -46,6 +48,24 @@ class MetricoolGbpTests(unittest.TestCase):
                 },
             },
         )
+
+    def test_gbp_text_limit_accepts_1500_utf16_units(self):
+        self.assertEqual(validate_gbp_text("a" * 1500), 1500)
+        self.assertEqual(validate_gbp_text("a" * 1498 + "😀"), 1500)
+
+    def test_gbp_text_limit_rejects_more_than_1500_utf16_units(self):
+        with self.assertRaisesRegex(ValueError, "1500"):
+            validate_gbp_text("a" * 1499 + "😀")
+
+    def test_requires_metricool_brand_timezone_match(self):
+        brand = {**self.brand, "timezone": "Europe/Moscow"}
+        self.assertEqual(validate_gbp_brand_timezone(brand, "Europe/Moscow"), "Europe/Moscow")
+        with self.assertRaisesRegex(MetricoolMCPError, "не совпадает"):
+            validate_gbp_brand_timezone(brand, "Europe/Berlin")
+
+    def test_refuses_to_schedule_when_metricool_brand_timezone_is_missing(self):
+        with self.assertRaisesRegex(MetricoolMCPError, "часовой пояс бренда"):
+            validate_gbp_brand_timezone(self.brand, "Europe/Moscow")
 
     def test_selects_existing_gbp_brand(self):
         brand = find_gbp_brand([{"id": 1, "label": "Other", "networksData": {"instagramData": "x"}}, self.brand])
@@ -181,17 +201,16 @@ class MetricoolGbpTests(unittest.TestCase):
             },
         )
 
-    def test_includes_image_url_and_publication_type_for_text_plus_photo(self):
+    def test_rejects_text_plus_photo_for_google_business_metricool(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
-        args = build_gbp_schedule_arguments(
-            self._image_tool(), self.brand,
-            scheduled_at_utc="2026-12-13T00:35:00+00:00",
-            timezone_name="Europe/Moscow",
-            text="Пост с фотографией",
-            media_urls=[url],
-        )
-        self.assertEqual(args["media"], [url])
-        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
+        with self.assertRaisesRegex(ValueError, "отправляются раздельно"):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Пост с фотографией",
+                media_urls=[url],
+            )
 
     def test_photo_only_uses_photo_type_and_empty_text(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
@@ -221,7 +240,7 @@ class MetricoolGbpTests(unittest.TestCase):
                 tool_without_media, self.brand,
                 scheduled_at_utc="2026-12-13T00:35:00+00:00",
                 timezone_name="Europe/Moscow",
-                text="Текст",
+                text="",
                 media_urls=["https://downloader.disk.yandex.ru/disk/signed-example"],
             )
 
@@ -292,20 +311,18 @@ class MetricoolGbpTests(unittest.TestCase):
                 },
             },
         )
-        url = "https://downloader.disk.yandex.ru/disk/signed-example"
         args = build_gbp_schedule_arguments(
             tool, self.brand,
             scheduled_at_utc="2026-12-13T00:35:00+00:00",
             timezone_name="Europe/Moscow",
-            text="Пост с фото",
-            media_urls=[url],
+            text="Текстовая публикация",
         )
         import json
         info = json.loads(args["info"])
         self.assertEqual(args["blogId"], 12345)
         self.assertEqual(args["date"], "2026-12-13T03:35:00+03:00")
-        self.assertEqual(info["media"], [url])
-        self.assertEqual(info["text"], "Пост с фото")
+        self.assertEqual(info["media"], [])
+        self.assertEqual(info["text"], "Текстовая публикация")
         self.assertEqual(info["providers"], [{"network": "gmb", "gmbData": {"type": "publication"}}])
         self.assertEqual(info["publicationDate"], {
             "dateTime": "2026-12-13T03:35:00",

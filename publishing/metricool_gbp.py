@@ -33,6 +33,22 @@ def brand_identifier(brand: Mapping[str, Any]) -> str:
     return _brand_id(brand)
 
 
+def validate_gbp_brand_timezone(brand: Mapping[str, Any], timezone_name: str) -> str:
+    """Require the Publisher schedule timezone to match Metricool's brand timezone."""
+    brand_timezone = str(brand.get("timezone") or "").strip()
+    if not brand_timezone:
+        raise MetricoolMCPError(
+            "Metricool не вернул часовой пояс бренда. Нельзя безопасно планировать публикацию."
+        )
+    if str(timezone_name or "").strip() != brand_timezone:
+        raise MetricoolMCPError(
+            f"Часовой пояс задания ({timezone_name}) не совпадает с часовым поясом "
+            f"бренда Metricool ({brand_timezone}). Выберите {brand_timezone} и создайте "
+            "новое задание, чтобы время публикации не сместилось."
+        )
+    return brand_timezone
+
+
 def find_gbp_brand(brands: list[dict[str, Any]], preferred_name: str = "Армавиртелеремонт") -> dict[str, Any]:
     connected = [
         brand for brand in brands
@@ -187,6 +203,18 @@ def _media_values(schema: Mapping[str, Any], media_urls: list[str]) -> list[Any]
     raise MetricoolMCPError("Схема Metricool содержит неподдерживаемый формат media.")
 
 
+def validate_gbp_text(text: str, limit: int = 1500) -> int:
+    """Validate GBP publication text using UTF-16 code units, as in browser counters."""
+    value = str(text or "")
+    length = len(value.encode("utf-16-le")) // 2
+    if length > limit:
+        raise ValueError(
+            f"Текст Google Business Profile превышает лимит {limit} символов "
+            f"(сейчас {length}). Сократите текст перед отправкой."
+        )
+    return length
+
+
 def _local_datetime(scheduled_at_utc: str, timezone_name: str) -> str:
     try:
         zone = ZoneInfo(timezone_name)
@@ -222,11 +250,19 @@ def build_gbp_schedule_arguments(
     # Preserve the source text in the Publisher job, but never send a caption for this
     # provider-specific video variant. Other platforms continue using the untouched job.
     clean_text = "" if normalized_media_kind == "video" else str(text or "").strip()
+    if normalized_media_kind != "video":
+        validate_gbp_text(clean_text)
     urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
     for url in urls:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
+    if normalized_media_kind == "image" and clean_text and urls:
+        raise ValueError(
+            "По текущему контракту Metricool Google Business текстовая публикация "
+            "и фото в галерее отправляются раздельно. Уберите фото для текстового поста "
+            "или уберите текст для публикации фото в галерее."
+        )
     if not clean_text and not urls:
         raise ValueError("Для GBP нужна публикация с текстом или медиафайлом.")
     gmb_post_type = (
