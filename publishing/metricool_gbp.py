@@ -241,6 +241,12 @@ def build_gbp_schedule_arguments(
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
+    if normalized_media_kind == "image" and clean_text and urls:
+        raise ValueError(
+            "По текущему контракту Metricool Google Business текстовая публикация "
+            "и фото в галерее отправляются раздельно. Уберите фото для текстового поста "
+            "или уберите текст для публикации фото в галерее."
+        )
     if not clean_text and not urls:
         raise ValueError("Для GBP нужна публикация с текстом или медиафайлом.")
     gmb_post_type = (
