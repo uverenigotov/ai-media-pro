@@ -747,6 +747,16 @@ def render_metricool_gbp_job_controls(
     if not scheduled_at_utc:
         st.caption("У задания не указаны дата и время публикации.")
         return
+    try:
+        scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+        if scheduled_moment.tzinfo is None:
+            raise ValueError("Время задания не содержит часовой пояс.")
+        if scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            st.error("Время публикации для Google Business уже прошло. Создайте новое задание на будущее.")
+            return
+    except ValueError as exc:
+        st.error(f"Некорректная дата и время для Metricool: {exc}")
+        return
 
     try:
         tokens = st.session_state.get("publishing_metricool_oauth_tokens") or load_tokens()
@@ -827,6 +837,11 @@ def render_metricool_gbp_job_controls(
     ):
         reserved = False
         try:
+            # Recheck at the moment of the external call; a confirmation screen
+            # may have remained open until the scheduled time passed.
+            scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+            if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
             client = _metricool_client_for_publishing()
             brands = client.parse_brands(client.get_brands())
             brand = find_gbp_brand(brands)
@@ -1353,144 +1368,154 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     except StorageAdapterError as exc:
         yandex_media_error = str(exc)
 
-    with st.form("integrated_publishing_prepare"):
-        title = st.text_input("Заголовок", value=title_default, key=f"pub_title_{post_key}")
-        caption = st.text_area(
-            "Текст публикации и хэштеги",
-            value=caption_default,
-            height=180,
-            key=f"pub_caption_{post_key}",
-        )
-        description = st.text_area(
-            "Дополнительное описание (необязательно)",
-            height=90,
-            key=f"pub_description_{post_key}",
-        )
-        selected_platforms = st.multiselect(
-            "Площадки — для каждой будет создано отдельное задание",
-            list(PLATFORM_LABELS),
-            default=[_clean_text(source_post.get("channel"))]
-            if _clean_text(source_post.get("channel")) in PLATFORM_LABELS else [],
-            key=f"pub_platforms_{post_key}",
+    title = st.text_input("Заголовок", value=title_default, key=f"pub_title_{post_key}")
+    caption = st.text_area(
+        "Текст публикации и хэштеги",
+        value=caption_default,
+        height=180,
+        key=f"pub_caption_{post_key}",
+    )
+    description = st.text_area(
+        "Дополнительное описание (необязательно)",
+        height=90,
+        key=f"pub_description_{post_key}",
+    )
+    selected_platforms = st.multiselect(
+        "Площадки — для каждой будет создано отдельное задание",
+        list(PLATFORM_LABELS),
+        default=[_clean_text(source_post.get("channel"))]
+        if _clean_text(source_post.get("channel")) in PLATFORM_LABELS else [],
+        key=f"pub_platforms_{post_key}",
+    )
+
+    assets = [
+        asset for asset in list_media_assets(main_db_file)
+        if _asset_media_type(asset) in MEDIA_EXTENSIONS
+    ]
+    asset_options = {"— Без изображения —": None}
+    for asset in assets:
+        asset_options[
+            f"{asset.get('original_name')} · {str(asset.get('id'))[:8]}"
+        ] = str(asset.get("id"))
+    selected_asset_label = st.selectbox(
+        "Изображение из существующей медиатеки",
+        list(asset_options),
+        key=f"pub_asset_{post_key}",
+    )
+    selected_asset_id_for_preview = asset_options.get(selected_asset_label)
+    if selected_asset_id_for_preview:
+        preview_asset = get_media_asset(main_db_file, selected_asset_id_for_preview)
+        if preview_asset:
+            try:
+                st.image(
+                    read_media_asset(root, preview_asset),
+                    caption=(
+                        f"Выбрано из медиатеки: {preview_asset['original_name']} · "
+                        f"{_asset_media_type(preview_asset)}"
+                    ),
+                    use_container_width=True,
+                )
+            except Exception:
+                st.caption("Файл выбран, но его предпросмотр сейчас недоступен.")
+    uploaded_media = st.file_uploader(
+        "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
+        type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
+        key=f"pub_upload_{post_key}",
+        help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
+    )
+
+    yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
+    for item in yandex_media_files:
+        name = _clean_text(item.get("name") or item.get("filename")) or "Файл"
+        path = _clean_text(item.get("path")) or name
+        size = int(item.get("size") or 0)
+        media_type = _yandex_media_type(item)
+        label = f"{name} · {media_type} · {size / (1024 * 1024):.2f} МБ"
+        yandex_options[label] = {**item, "path": path, "resolved_mime_type": media_type}
+    selected_yandex_label = st.selectbox(
+        "Или выбрать существующий файл из Яндекс.Диска · папка «Скрины»",
+        list(yandex_options),
+        key=f"pub_yandex_media_{post_key}",
+        help="Доступны поддерживаемые изображения и видео, уже сохранённые в папке Яндекс.Диска.",
+    )
+    selected_yandex_item = yandex_options.get(selected_yandex_label)
+    if yandex_media_error:
+        st.caption("Яндекс.Диск пока не показан: " + yandex_media_error)
+    if selected_yandex_item:
+        st.caption(
+            f"Выбрано с Яндекс.Диска: {selected_yandex_item.get('name')} · "
+            f"{selected_yandex_item.get('resolved_mime_type')}"
         )
 
-        assets = [
-            asset for asset in list_media_assets(main_db_file)
-            if _asset_media_type(asset) in MEDIA_EXTENSIONS
-        ]
-        asset_options = {"— Без изображения —": None}
-        for asset in assets:
-            asset_options[
-                f"{asset.get('original_name')} · {str(asset.get('id'))[:8]}"
-            ] = str(asset.get("id"))
-        selected_asset_label = st.selectbox(
-            "Изображение из существующей медиатеки",
-            list(asset_options),
-            key=f"pub_asset_{post_key}",
-        )
-        selected_asset_id_for_preview = asset_options.get(selected_asset_label)
-        if selected_asset_id_for_preview:
-            preview_asset = get_media_asset(main_db_file, selected_asset_id_for_preview)
-            if preview_asset:
-                try:
-                    st.image(
-                        read_media_asset(root, preview_asset),
-                        caption=(
-                            f"Выбрано из медиатеки: {preview_asset['original_name']} · "
-                            f"{_asset_media_type(preview_asset)}"
-                        ),
-                        use_container_width=True,
-                    )
-                except Exception:
-                    st.caption("Файл выбран, но его предпросмотр сейчас недоступен.")
-        uploaded_media = st.file_uploader(
-            "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
-            type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
-            key=f"pub_upload_{post_key}",
-            help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
-        )
+    video_format_label = st.selectbox(
+        "Формат выходного видео",
+        list(VIDEO_FORMATS),
+        index=0,
+        key=f"pub_video_format_{post_key}",
+        help="Для MP4, MOV и AVI будет создан отдельный MP4 с полным исходным кадром и размытым фоном. Фото и GIF сохраняются без изменения.",
+    )
+    st.caption("Форматы и разрешения совпадают с Video Studio. Оригинальный файл сохраняется отдельно.")
 
-        yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
-        for item in yandex_media_files:
-            name = _clean_text(item.get("name") or item.get("filename")) or "Файл"
-            path = _clean_text(item.get("path")) or name
-            size = int(item.get("size") or 0)
-            media_type = _yandex_media_type(item)
-            label = f"{name} · {media_type} · {size / (1024 * 1024):.2f} МБ"
-            yandex_options[label] = {**item, "path": path, "resolved_mime_type": media_type}
-        selected_yandex_label = st.selectbox(
-            "Или выбрать существующий файл из Яндекс.Диска · папка «Скрины»",
-            list(yandex_options),
-            key=f"pub_yandex_media_{post_key}",
-            help="Доступны поддерживаемые изображения и видео, уже сохранённые в папке Яндекс.Диска.",
-        )
-        selected_yandex_item = yandex_options.get(selected_yandex_label)
-        if yandex_media_error:
-            st.caption("Яндекс.Диск пока не показан: " + yandex_media_error)
-        if selected_yandex_item:
-            st.caption(
-                f"Выбрано с Яндекс.Диска: {selected_yandex_item.get('name')} · "
-                f"{selected_yandex_item.get('resolved_mime_type')}"
+    schedule_mode = st.radio(
+        "Режим",
+        ["Сохранить черновик", "Запланировать"],
+        horizontal=True,
+        key=f"pub_mode_{post_key}",
+    )
+    timezone_name = st.text_input(
+        "Часовой пояс IANA",
+        value=default_zone,
+        key=f"pub_zone_{post_key}",
+        help="Например, Europe/Moscow или Europe/Berlin",
+    )
+    planned_at = None
+    schedule_is_future = schedule_mode != "Запланировать"
+    if schedule_mode == "Запланировать":
+        try:
+            local_today = _today_in_timezone(timezone_name)
+        except ValueError as exc:
+            st.error(str(exc))
+            local_today = datetime.now(timezone.utc).date()
+        col_date, col_time = st.columns(2)
+        with col_date:
+            planned_date = st.date_input(
+                "Дата публикации",
+                value=local_today + timedelta(days=1),
+                min_value=local_today,
+                key=f"pub_date_{post_key}",
             )
-
-        video_format_label = st.selectbox(
-            "Формат выходного видео",
-            list(VIDEO_FORMATS),
-            index=0,
-            key=f"pub_video_format_{post_key}",
-            help="Для MP4, MOV и AVI будет создан отдельный MP4 с полным исходным кадром и размытым фоном. Фото и GIF сохраняются без изменения.",
-        )
-        st.caption("Форматы и разрешения совпадают с Video Studio. Оригинальный файл сохраняется отдельно.")
-
-        schedule_mode = st.radio(
-            "Режим",
-            ["Сохранить черновик", "Запланировать"],
-            horizontal=True,
-            key=f"pub_mode_{post_key}",
-        )
-        timezone_name = st.text_input(
-            "Часовой пояс IANA",
-            value=default_zone,
-            key=f"pub_zone_{post_key}",
-            help="Например, Europe/Moscow или Europe/Berlin",
-        )
-        planned_at = None
-        if schedule_mode == "Запланировать":
-            try:
-                local_today = _today_in_timezone(timezone_name)
-            except ValueError as exc:
-                st.error(str(exc))
-                local_today = datetime.now(timezone.utc).date()
-            col_date, col_time = st.columns(2)
-            with col_date:
-                planned_date = st.date_input(
-                    "Дата публикации",
-                    value=local_today + timedelta(days=1),
-                    min_value=local_today,
-                    key=f"pub_date_{post_key}",
-                )
-            with col_time:
-                planned_time = st.time_input(
-                    "Время публикации",
-                    value=time(12, 0),
-                    step=timedelta(minutes=5),
-                    key=f"pub_time_{post_key}",
-                )
-            try:
-                planned_at = normalize_schedule(
-                    datetime.combine(planned_date, planned_time), timezone_name
-                )
+        with col_time:
+            planned_time = st.time_input(
+                "Время публикации",
+                value=time(12, 0),
+                step=timedelta(minutes=5),
+                key=f"pub_time_{post_key}",
+            )
+        try:
+            planned_at = normalize_schedule(
+                datetime.combine(planned_date, planned_time), timezone_name
+            )
+            schedule_is_future = (
+                datetime.fromisoformat(planned_at) > datetime.now(timezone.utc)
+            )
+            if schedule_is_future:
                 st.caption(f"Время сохранится в UTC: {planned_at}")
-            except ValueError as exc:
-                st.error(str(exc))
+            else:
+                st.error("Дата и время публикации уже прошли. Выберите будущее время.")
+        except ValueError as exc:
+            schedule_is_future = False
+            st.error(str(exc))
 
-        preview_requested = st.form_submit_button(
-            "👁 Предпросмотр",
-            use_container_width=True,
-        )
-        submitted = st.form_submit_button(
-            "💾 Сохранить подготовку", type="primary", use_container_width=True
-        )
+    preview_requested = st.button(
+        "👁 Предпросмотр",
+        use_container_width=True,
+    )
+    submitted = st.button(
+        "💾 Сохранить подготовку",
+        type="primary",
+        use_container_width=True,
+        disabled=(schedule_mode == "Запланировать" and not schedule_is_future),
+    )
 
     if preview_requested:
         preview_media_bytes = None
