@@ -253,8 +253,9 @@ def publish_job(
         )
         content_type = f"multipart/form-data; boundary={boundary}"
     else:
-        if len(text) > 4096:
-            raise TelegramAdapterError("Текст превышает лимит Telegram (4096 символов).")
+        text = fit_telegram_caption(text, limit=1024)
+        if _telegram_length(text) > 1024:
+            raise TelegramAdapterError("Текст Telegram всё ещё превышает лимит 1024 символа после автоматического сокращения.")
         method = "sendMessage"
         body = json.dumps(
             {"chat_id": destination, "text": text},
