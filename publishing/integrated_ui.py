@@ -1358,15 +1358,27 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     hashtags_default = _clean_text(source_post.get("hashtags"))
     caption_default = "\n\n".join(x for x in (content_default, hashtags_default) if x.strip())
 
-    yandex_media_files: list[dict[str, Any]] = []
-    yandex_media_error = ""
-    try:
-        yandex_media_files = [
-            item for item in list_yandex_disk_media_files()
-            if _yandex_media_type(item)
-        ]
-    except StorageAdapterError as exc:
-        yandex_media_error = str(exc)
+    # The non-form Publisher reruns after each widget change. Cache the
+    # remote Yandex Disk listing per source post so editing text/date does not
+    # trigger a network request on every rerun; the user can refresh explicitly.
+    yandex_cache_key = f"publishing_yandex_media_cache_{post_key}"
+    if st.button("↻ Обновить список Яндекс.Диска", key=f"publishing_yandex_refresh_{post_key}"):
+        st.session_state.pop(yandex_cache_key, None)
+    if yandex_cache_key not in st.session_state:
+        yandex_media_error = ""
+        try:
+            st.session_state[yandex_cache_key] = {
+                "items": [
+                    item for item in list_yandex_disk_media_files()
+                    if _yandex_media_type(item)
+                ],
+                "error": "",
+            }
+        except StorageAdapterError as exc:
+            st.session_state[yandex_cache_key] = {"items": [], "error": str(exc)}
+    yandex_cache = st.session_state.get(yandex_cache_key, {})
+    yandex_media_files = list(yandex_cache.get("items") or [])
+    yandex_media_error = str(yandex_cache.get("error") or "")
 
     title = st.text_input("Заголовок", value=title_default, key=f"pub_title_{post_key}")
     caption = st.text_area(
