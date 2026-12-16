@@ -14,6 +14,7 @@ from publishing.metricool_gbp import (
     validate_gbp_image_bytes,
     validate_gbp_video_bytes,
     validate_gbp_text,
+    validate_gbp_brand_timezone,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -55,6 +56,16 @@ class MetricoolGbpTests(unittest.TestCase):
     def test_gbp_text_limit_rejects_more_than_1500_utf16_units(self):
         with self.assertRaisesRegex(ValueError, "1500"):
             validate_gbp_text("a" * 1499 + "😀")
+
+    def test_requires_metricool_brand_timezone_match(self):
+        brand = {**self.brand, "timezone": "Europe/Moscow"}
+        self.assertEqual(validate_gbp_brand_timezone(brand, "Europe/Moscow"), "Europe/Moscow")
+        with self.assertRaisesRegex(MetricoolMCPError, "не совпадает"):
+            validate_gbp_brand_timezone(brand, "Europe/Berlin")
+
+    def test_refuses_to_schedule_when_metricool_brand_timezone_is_missing(self):
+        with self.assertRaisesRegex(MetricoolMCPError, "часовой пояс бренда"):
+            validate_gbp_brand_timezone(self.brand, "Europe/Moscow")
 
     def test_selects_existing_gbp_brand(self):
         brand = find_gbp_brand([{"id": 1, "label": "Other", "networksData": {"instagramData": "x"}}, self.brand])
