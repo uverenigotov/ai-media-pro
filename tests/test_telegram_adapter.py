@@ -125,6 +125,32 @@ class TelegramAdapterTests(unittest.TestCase):
         self.assertTrue(shortened.startswith("Подробное описание"))
         self.assertIn("…", shortened)
 
+    def test_long_text_only_message_is_automatically_shortened_to_1024(self):
+        original = ("Подробное описание ремонта телевизоров и наших услуг. " * 40
+                    + "\\nТелефон: +7 929 850-19-93")
+        captured = {}
+
+        def fake_open(request, timeout):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse({
+                "ok": True,
+                "result": {"message_id": 322, "chat": {"id": -100123}},
+            })
+
+        result = publish_job(
+            {"title": "Заголовок публикации", "caption": original},
+            token="publishing-test-token",
+            chat_id="-100123",
+            opener=fake_open,
+        )
+        message = captured["body"]["text"]
+        self.assertLessEqual(_telegram_length(message), 1024)
+        self.assertIn("+7 929 850-19-93", message)
+        self.assertIn("#армавиртелеремонт", message)
+        self.assertIn("#уверениготов", message)
+        self.assertIn("…", message)
+        self.assertEqual(result["message_id"], 322)
+
     def test_mp4_is_sent_as_video(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "short-video.mp4"
