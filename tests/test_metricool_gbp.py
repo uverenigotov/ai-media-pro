@@ -13,6 +13,7 @@ from publishing.metricool_gbp import (
     request_fingerprint,
     validate_gbp_image_bytes,
     validate_gbp_video_bytes,
+    validate_gbp_text,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -46,6 +47,14 @@ class MetricoolGbpTests(unittest.TestCase):
                 },
             },
         )
+
+    def test_gbp_text_limit_accepts_1500_utf16_units(self):
+        self.assertEqual(validate_gbp_text("a" * 1500), 1500)
+        self.assertEqual(validate_gbp_text("a" * 1498 + "😀"), 1500)
+
+    def test_gbp_text_limit_rejects_more_than_1500_utf16_units(self):
+        with self.assertRaisesRegex(ValueError, "1500"):
+            validate_gbp_text("a" * 1499 + "😀")
 
     def test_selects_existing_gbp_brand(self):
         brand = find_gbp_brand([{"id": 1, "label": "Other", "networksData": {"instagramData": "x"}}, self.brand])
