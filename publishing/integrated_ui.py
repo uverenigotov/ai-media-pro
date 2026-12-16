@@ -667,7 +667,7 @@ def render_metricool_gbp_job_controls(
     default_timezone: str,
     media_dir: str | Path,
 ) -> None:
-    """Offer one-confirmation Metricool scheduling for GBP text, image and gallery-only video jobs."""
+    """Offer one-click Metricool scheduling for GBP text, image and gallery-only video jobs."""
     if str(job.get("platform") or "") != "google_business_profile":
         return
 
@@ -931,8 +931,7 @@ def render_metricool_gbp_job_controls(
                 f"Не удалось подтвердить создание публикации в Metricool: {exc}. "
                 "Перед повторными действиями проверьте календарь Metricool."
             )
-        finally:
-    
+
 
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
     root = Path(app_dir).resolve()
@@ -965,7 +964,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.warning(notice_warning)
     render_metricool_connection_panel()
     st.caption(
-        "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool после подтверждения · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
+        "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool одним действием · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     if get_storage_provider() == "yandex_disk":
         with st.expander("Проверка хранилища файлов"):
