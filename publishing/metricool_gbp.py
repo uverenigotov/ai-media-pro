@@ -187,6 +187,18 @@ def _media_values(schema: Mapping[str, Any], media_urls: list[str]) -> list[Any]
     raise MetricoolMCPError("Схема Metricool содержит неподдерживаемый формат media.")
 
 
+def validate_gbp_text(text: str, limit: int = 1500) -> int:
+    """Validate GBP publication text using UTF-16 code units, as in browser counters."""
+    value = str(text or "")
+    length = len(value.encode("utf-16-le")) // 2
+    if length > limit:
+        raise ValueError(
+            f"Текст Google Business Profile превышает лимит {limit} символов "
+            f"(сейчас {length}). Сократите текст перед отправкой."
+        )
+    return length
+
+
 def _local_datetime(scheduled_at_utc: str, timezone_name: str) -> str:
     try:
         zone = ZoneInfo(timezone_name)
@@ -222,6 +234,8 @@ def build_gbp_schedule_arguments(
     # Preserve the source text in the Publisher job, but never send a caption for this
     # provider-specific video variant. Other platforms continue using the untouched job.
     clean_text = "" if normalized_media_kind == "video" else str(text or "").strip()
+    if normalized_media_kind != "video":
+        validate_gbp_text(clean_text)
     urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
     for url in urls:
         parsed = urlsplit(url)
