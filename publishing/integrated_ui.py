@@ -885,6 +885,11 @@ def render_metricool_gbp_job_controls(
                 post_text,
                 media_sha256,
             )
+            # Preflight (brand/tool lookup, media validation and signed URL creation)
+            # can take time. Recheck after it and immediately before reserving/submitting.
+            scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+            if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Время публикации прошло во время подготовки запроса. Создайте новое задание на будущее.")
             reserved, existing = reserve_gbp_schedule(
                 str(db_path), job_id, fingerprint, scheduled_at_utc
             )
