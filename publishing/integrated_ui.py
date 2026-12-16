@@ -63,6 +63,7 @@ from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
     validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
+    validate_gbp_brand_timezone,
 )
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
@@ -863,9 +864,10 @@ def render_metricool_gbp_job_controls(
             client = _metricool_client_for_publishing()
             brands = client.parse_brands(client.get_brands())
             brand = find_gbp_brand(brands)
+            timezone_name = str(job.get("timezone_name") or default_timezone)
+            validate_gbp_brand_timezone(brand, timezone_name)
             tools = client.list_tools()
             schedule_tool = find_scheduling_tool(tools)
-            timezone_name = str(job.get("timezone_name") or default_timezone)
             media_urls: list[str] = []
             media_sha256 = ""
             if media_record:
