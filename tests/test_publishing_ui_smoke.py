@@ -219,14 +219,14 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         interactive_script = self.root / "interactive_schedule_app.py"
         interactive_script.write_text(
-            "from pathlib import Path\\n"
-            "import pandas as pd\\n"
-            "from media_library import ensure_media_schema\\n"
-            "from publishing.integrated_ui import render_publications_ui\\n"
-            f"root = Path({str(self.root)!r})\\n"
-            "main_db = root / 'main.sqlite3'\\n"
-            "ensure_media_schema(main_db, root)\\n"
-            "render_publications_ui(root, main_db, pd.DataFrame())\\n",
+            "from pathlib import Path\n"
+            "import pandas as pd\n"
+            "from media_library import ensure_media_schema\n"
+            "from publishing.integrated_ui import render_publications_ui\n"
+            f"root = Path({str(self.root)!r})\n"
+            "main_db = root / 'main.sqlite3'\n"
+            "ensure_media_schema(main_db, root)\n"
+            "render_publications_ui(root, main_db, pd.DataFrame())\n",
             encoding="utf-8",
         )
         app = AppTest.from_file(str(interactive_script), default_timeout=20).run()
