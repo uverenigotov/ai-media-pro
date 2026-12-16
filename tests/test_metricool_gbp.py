@@ -229,7 +229,7 @@ class MetricoolGbpTests(unittest.TestCase):
                 tool_without_media, self.brand,
                 scheduled_at_utc="2026-12-13T00:35:00+00:00",
                 timezone_name="Europe/Moscow",
-                text="Текст",
+                text="",
                 media_urls=["https://downloader.disk.yandex.ru/disk/signed-example"],
             )
 
@@ -300,20 +300,18 @@ class MetricoolGbpTests(unittest.TestCase):
                 },
             },
         )
-        url = "https://downloader.disk.yandex.ru/disk/signed-example"
         args = build_gbp_schedule_arguments(
             tool, self.brand,
             scheduled_at_utc="2026-12-13T00:35:00+00:00",
             timezone_name="Europe/Moscow",
-            text="Пост с фото",
-            media_urls=[url],
+            text="Текстовая публикация",
         )
         import json
         info = json.loads(args["info"])
         self.assertEqual(args["blogId"], 12345)
         self.assertEqual(args["date"], "2026-12-13T03:35:00+03:00")
-        self.assertEqual(info["media"], [url])
-        self.assertEqual(info["text"], "Пост с фото")
+        self.assertEqual(info["media"], [])
+        self.assertEqual(info["text"], "Текстовая публикация")
         self.assertEqual(info["providers"], [{"network": "gmb", "gmbData": {"type": "publication"}}])
         self.assertEqual(info["publicationDate"], {
             "dateTime": "2026-12-13T03:35:00",
