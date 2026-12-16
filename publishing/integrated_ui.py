@@ -739,7 +739,11 @@ def render_metricool_gbp_job_controls(
                 st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
                 return
 
-    post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
+    # For gallery uploads the job title is internal metadata, not GBP post text.
+    # Only use the title as a text fallback when no media is being sent.
+    post_text = _clean_text(job.get("caption"))
+    if not media_record:
+        post_text = post_text or _clean_text(job.get("title"))
     if not post_text and not media_record:
         st.caption("Для Google Business нужен текст или медиафайл.")
         return
