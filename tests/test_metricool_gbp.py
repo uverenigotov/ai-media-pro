@@ -190,17 +190,16 @@ class MetricoolGbpTests(unittest.TestCase):
             },
         )
 
-    def test_includes_image_url_and_publication_type_for_text_plus_photo(self):
+    def test_rejects_text_plus_photo_for_google_business_metricool(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
-        args = build_gbp_schedule_arguments(
-            self._image_tool(), self.brand,
-            scheduled_at_utc="2026-12-13T00:35:00+00:00",
-            timezone_name="Europe/Moscow",
-            text="Пост с фотографией",
-            media_urls=[url],
-        )
-        self.assertEqual(args["media"], [url])
-        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
+        with self.assertRaisesRegex(ValueError, "отправляются раздельно"):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Пост с фотографией",
+                media_urls=[url],
+            )
 
     def test_photo_only_uses_photo_type_and_empty_text(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
