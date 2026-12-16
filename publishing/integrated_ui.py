@@ -744,6 +744,13 @@ def render_metricool_gbp_job_controls(
         st.caption("Для Google Business нужен текст или медиафайл.")
         return
     is_video_media = bool(media_record and media_mime in {"video/mp4", "video/quicktime", "image/gif"})
+    if media_record and not is_video_media and post_text:
+        st.error(
+            "Metricool для Google Business отправляет текстовую публикацию и фото в галерею "
+            "раздельно. Для текстового поста уберите изображение; для фото в галерее "
+            "очистите текст. Это ограничение текущего сценария Metricool."
+        )
+        return
     if not is_video_media:
         try:
             validate_gbp_text(post_text)
