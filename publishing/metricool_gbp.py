@@ -33,6 +33,22 @@ def brand_identifier(brand: Mapping[str, Any]) -> str:
     return _brand_id(brand)
 
 
+def validate_gbp_brand_timezone(brand: Mapping[str, Any], timezone_name: str) -> str:
+    """Require the Publisher schedule timezone to match Metricool's brand timezone."""
+    brand_timezone = str(brand.get("timezone") or "").strip()
+    if not brand_timezone:
+        raise MetricoolMCPError(
+            "Metricool не вернул часовой пояс бренда. Нельзя безопасно планировать публикацию."
+        )
+    if str(timezone_name or "").strip() != brand_timezone:
+        raise MetricoolMCPError(
+            f"Часовой пояс задания ({timezone_name}) не совпадает с часовым поясом "
+            f"бренда Metricool ({brand_timezone}). Выберите {brand_timezone} и создайте "
+            "новое задание, чтобы время публикации не сместилось."
+        )
+    return brand_timezone
+
+
 def find_gbp_brand(brands: list[dict[str, Any]], preferred_name: str = "Армавиртелеремонт") -> dict[str, Any]:
     connected = [
         brand for brand in brands
