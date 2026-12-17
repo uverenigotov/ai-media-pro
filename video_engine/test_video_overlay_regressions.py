@@ -108,7 +108,8 @@ def main():
                                 capture_output=True, text=True)
         assert "322x242" in result.stderr, result.stderr[-1000:]
         assert abs(odd_meta["fps"] - 12.5) < 0.2, odd_meta
-        assert "12.5 fps" in result.stderr or "12 fps" in result.stderr, result.stderr[-1000:]
+        output_meta = probe_video(str(odd_out))
+        assert abs(output_meta["fps"] - 12.5) < 0.2, output_meta
 
     print("PASS Lite overlay regressions: logo fade, source-only audio, music-only audio, mixed audio, odd dimensions, source FPS and expanded media types")
 
