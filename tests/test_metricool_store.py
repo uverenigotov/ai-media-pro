@@ -58,6 +58,9 @@ class MetricoolStoreTests(unittest.TestCase):
     def test_schedule_completion_requires_existing_reservation(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = str(Path(directory) / "publishing.sqlite3")
+            reserve_gbp_schedule(
+                db_path, "existing-job", "fingerprint", "2026-12-13T00:35:00+00:00"
+            )
             with self.assertRaisesRegex(MetricoolStoreError, "сохранить подтверждение"):
                 complete_gbp_schedule(
                     db_path, "missing-job", metricool_post_id="post-123"
