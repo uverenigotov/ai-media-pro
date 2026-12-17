@@ -58,9 +58,9 @@ The account-level connection key is `gbpData`; do not confuse it with the post p
 
 The existing Publisher uses the live MCP tool catalog and exposes the read-only analytics tools when the connected Metricool account provides them:
 
-- \`get_metrics\` — list the metrics available for a selected connected network;
-- \`get_analytics\` — retrieve the selected metrics for a brand and date range;
-- \`get_best_time_to_post\` — retrieve posting-time recommendations when the server exposes the tool.
+- `get_metrics` — list the metrics available for a selected connected network;
+- `get_analytics` — retrieve the selected metrics for a brand and date range;
+- `get_best_time_to_post` — retrieve posting-time recommendations when the server exposes the tool.
 
 The UI builds arguments from each discovered tool's input schema, requires the user to select metrics before requesting analytics, and does not call scheduling, update, publish, or delete tools from the analytics panel. Results are displayed as returned by Metricool; no synthetic values are calculated.
 
