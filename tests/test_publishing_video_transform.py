@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from publishing.video_transform import VIDEO_FORMATS, transform_video
+from publishing.video_transform import VIDEO_FORMATS, extract_video_thumbnail, transform_video
 
 
 class PublishingVideoTransformTests(unittest.TestCase):
@@ -16,6 +16,27 @@ class PublishingVideoTransformTests(unittest.TestCase):
         self.assertIn((1080, 1350), [(p["width"], p["height"]) for p in presets])
         self.assertIn((1080, 1080), [(p["width"], p["height"]) for p in presets])
         self.assertIn((1920, 1080), [(p["width"], p["height"]) for p in presets])
+
+    def test_extract_video_thumbnail_creates_small_jpeg_poster(self):
+        try:
+            import imageio_ffmpeg
+        except ImportError:
+            self.skipTest("imageio-ffmpeg is not installed")
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source, poster = root / "source.mp4", root / "poster.jpg"
+            subprocess.run(
+                [ffmpeg, "-y", "-f", "lavfi", "-i",
+                 "testsrc2=size=320x180:rate=12:duration=1",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)],
+                check=True, capture_output=True, text=True,
+            )
+            extract_video_thumbnail(source, poster)
+            self.assertTrue(poster.is_file())
+            self.assertGreater(poster.stat().st_size, 0)
+            self.assertTrue(poster.read_bytes().startswith(b"\\xff\\xd8"))
+            self.assertLess(poster.stat().st_size, source.stat().st_size)
 
     def test_transform_creates_mp4_with_exact_dimensions(self):
         try:
