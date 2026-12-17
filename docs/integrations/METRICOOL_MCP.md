@@ -31,7 +31,7 @@ Do not request or store the user's Metricool password. Do not put access tokens 
 
 ## Current implementation
 
-- `publishing/metricool_mcp.py`: dependency-free Streamable HTTP MCP transport, dynamic tool discovery, brand-list helper and explicit scheduling-call wrapper.
+- `publishing/metricool_mcp.py`: dependency-free Streamable HTTP MCP transport, dynamic tool discovery, brand-list helper and explicit scheduling-call wrapper using the current `post_schedule_post` tool with legacy aliases.
 - `publishing/metricool_oauth.py`: OAuth metadata discovery, dynamic public-client registration, authorization-code + PKCE S256, state validation, token exchange/refresh, and optional Fernet-encrypted local token persistence.
 - `publishing/integrated_ui.py`: OAuth connect/disconnect and read-only brand/network diagnostics inside the existing Publisher. Local callback: `http://localhost:8501/?oauth_provider=metricool` (override with `METRICOOL_OAUTH_REDIRECT_URI` if Streamlit uses another port).
 - `tests/test_metricool_mcp.py` and `tests/test_metricool_oauth.py`: isolated transport/OAuth tests using mocked HTTP responses.
@@ -60,9 +60,10 @@ The existing Publisher uses the live MCP tool catalog and exposes the read-only 
 
 - `get_metrics` — list the metrics available for a selected connected network;
 - `get_analytics` — retrieve the selected metrics for a brand and date range;
-- `get_best_time_to_post` — retrieve posting-time recommendations when the server exposes the tool.
+- `get_best_time_to_post` — retrieve posting-time recommendations when the server exposes the tool;
+- `get_scheduled_posts` — inspect the remote Metricool calendar for the selected date range.
 
-The UI builds arguments from each discovered tool's input schema, requires the user to select metrics before requesting analytics, and does not call scheduling, update, publish, or delete tools from the analytics panel. Results are displayed as returned by Metricool; no synthetic values are calculated.
+The UI builds arguments from each discovered tool's input schema, requires the user to select metrics before requesting analytics, and uses `get_scheduled_posts` only for a read-only calendar check. It does not call scheduling, update, publish, or delete tools from the analytics panel. Results are displayed as returned by Metricool; no synthetic values are calculated.
 
 ## Preservation boundary
 
