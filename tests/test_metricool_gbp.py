@@ -15,6 +15,7 @@ from publishing.metricool_gbp import (
     validate_gbp_video_bytes,
     validate_gbp_text,
     validate_gbp_brand_timezone,
+    resolve_gbp_content_mode,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -200,6 +201,42 @@ class MetricoolGbpTests(unittest.TestCase):
                 },
             },
         )
+
+    def test_content_mode_can_select_text_without_sending_attached_image(self):
+        choice = resolve_gbp_content_mode(
+            text="Текст поста",
+            has_media=True,
+            media_kind="image",
+            mode="text",
+        )
+        self.assertEqual(choice, {"send_media": False, "text": "Текст поста"})
+
+    def test_content_mode_can_select_photo_gallery_without_sending_caption(self):
+        choice = resolve_gbp_content_mode(
+            text="Текст поста",
+            has_media=True,
+            media_kind="image",
+            mode="photo",
+        )
+        self.assertEqual(choice, {"send_media": True, "text": ""})
+
+    def test_video_remains_gallery_only_and_discards_caption_for_gbp(self):
+        choice = resolve_gbp_content_mode(
+            text="Описание видео",
+            has_media=True,
+            media_kind="video",
+            mode="text",
+        )
+        self.assertEqual(choice, {"send_media": True, "text": ""})
+
+    def test_content_mode_requires_explicit_choice_when_text_and_photo_exist(self):
+        with self.assertRaisesRegex(ValueError, "Выберите текстовую публикацию"):
+            resolve_gbp_content_mode(
+                text="Текст поста",
+                has_media=True,
+                media_kind="image",
+                mode="",
+            )
 
     def test_rejects_text_plus_photo_for_google_business_metricool(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
