@@ -545,7 +545,8 @@ def render_video_overlay_mode(workdir: str) -> None:
             output_width = int(round((output_height * 9 / 16) / 2) * 2)
             aspect_mode = "9:16"
         else:
-            output_width = metadata["width"] + metadata["width"] % 2\n            output_height = metadata["height"] + metadata["height"] % 2
+            output_width = metadata["width"] + metadata["width"] % 2
+            output_height = metadata["height"] + metadata["height"] % 2
             aspect_mode = "original"
         # Keep the source preview compact so it does not dominate the editing controls.
         preview_col, _ = st.columns([1, 2])
