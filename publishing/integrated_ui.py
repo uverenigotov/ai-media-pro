@@ -63,7 +63,7 @@ from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
     validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
-    validate_gbp_brand_timezone,
+    validate_gbp_brand_timezone, resolve_gbp_content_mode,
 )
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
@@ -633,7 +633,6 @@ def render_metricool_connection_panel() -> None:
                 st.caption("Токен управляется в Streamlit Secrets; приложение его не изменяет.")
             elif st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
                 st.session_state.pop(token_key, None)
-                st.session_state.pop(pending_key, None)
                 st.session_state.pop(status_key, None)
                 clear_tokens()
                 st.success("Авторизация Metricool отключена в AI MEDIA PRO Publisher.")
@@ -702,20 +701,60 @@ def render_metricool_gbp_job_controls(
         st.caption("Для отправки в Google Business сначала сохраните задание как запланированное.")
         return
 
-    media_record = None
+    source_media_record = None
     if job.get("media_key"):
-        media_record = next(
+        source_media_record = next(
             (
                 item for item in list_media(db_path)
                 if str(item.get("media_key")) == str(job.get("media_key"))
             ),
             None,
         )
-        if not media_record:
+        if not source_media_record:
             st.error("Вложение задания не найдено в приватной медиатеке Publishing.")
             return
-        media_mime = str(media_record.get("mime_type") or "").lower()
-        media_size = int(media_record.get("size_bytes") or 0)
+
+    source_media_mime = str((source_media_record or {}).get("mime_type") or "").lower()
+    source_is_video = source_media_mime in {"video/mp4", "video/quicktime", "image/gif"}
+    source_post_text = _clean_text(job.get("caption"))
+    if not source_media_record:
+        source_post_text = source_post_text or _clean_text(job.get("title"))
+
+    gbp_content_mode = "text"
+    if source_media_record and not source_is_video and source_post_text:
+        gbp_content_mode = st.radio(
+            "Что отправить в Google Business Profile через Metricool?",
+            options=["text", "photo"],
+            format_func=lambda value: (
+                "Текстовая публикация" if value == "text" else "Фото в галерее профиля"
+            ),
+            horizontal=True,
+            key=f"metricool_gbp_content_mode_{job_id}",
+            help=(
+                "В текущем сценарии Metricool текстовая публикация и фото в галерее "
+                "создаются как разные типы. Выберите, какой вариант отправить в Google. "
+                "Исходный текст и изображение останутся в общей записи AI MEDIA PRO "
+                "для других площадок."
+            ),
+        )
+
+    try:
+        content_choice = resolve_gbp_content_mode(
+            text=source_post_text,
+            has_media=bool(source_media_record),
+            media_kind="video" if source_is_video else "image",
+            mode=gbp_content_mode,
+        )
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    media_record = source_media_record if content_choice["send_media"] else None
+    post_text = str(content_choice["text"] or "")
+    media_mime = str((media_record or {}).get("mime_type") or "").lower()
+    media_size = int((media_record or {}).get("size_bytes") or 0)
+
+    if media_record:
         media_is_video = media_mime in {"video/mp4", "video/quicktime", "image/gif"}
         if media_is_video:
             if media_size <= 0 or media_size > 75 * 1024 * 1024:
@@ -723,27 +762,15 @@ def render_metricool_gbp_job_controls(
                 return
         else:
             if media_mime not in {"image/jpeg", "image/png"}:
-                st.warning("Для Google Business Profile подходят JPG, PNG, MP4, MOV или GIF.")
+                st.warning("Для Google Business Profile подходят только JPG или PNG.")
                 return
             if not 10 * 1024 <= media_size <= 5 * 1024 * 1024:
                 st.warning("Размер фото для Google Business Profile должен быть от 10 КБ до 5 МБ.")
                 return
 
-    # For gallery uploads the job title is internal metadata, not GBP post text.
-    # Only use the title as a text fallback when no media is being sent.
-    post_text = _clean_text(job.get("caption"))
-    if not media_record:
-        post_text = post_text or _clean_text(job.get("title"))
+    is_video_media = bool(media_record and media_mime in {"video/mp4", "video/quicktime", "image/gif"})
     if not post_text and not media_record:
         st.caption("Для Google Business нужен текст или медиафайл.")
-        return
-    is_video_media = bool(media_record and media_mime in {"video/mp4", "video/quicktime", "image/gif"})
-    if media_record and not is_video_media and post_text:
-        st.error(
-            "Metricool для Google Business отправляет текстовую публикацию и фото в галерею "
-            "раздельно. Для текстового поста уберите изображение; для фото в галерее "
-            "очистите текст. Это ограничение текущего сценария Metricool."
-        )
         return
     if not is_video_media:
         try:
@@ -826,7 +853,7 @@ def render_metricool_gbp_job_controls(
                     "Исходный текст сохранён в AI MEDIA PRO и будет использован для остальных выбранных площадок."
                 )
             else:
-                st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
+                st.caption("Тип GBP: фото в галерее профиля. Текстовая версия остаётся в общей записи AI MEDIA PRO.")
         else:
             st.caption("Бренд Metricool: Армавиртелеремонт · текстовая публикация без вложений.")
         st.caption(
