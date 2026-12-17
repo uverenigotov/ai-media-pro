@@ -100,7 +100,7 @@ def delivery_status_label(
         if normalized_platform == "vk":
             return "Ожидает ручной отправки"
         if normalized_platform == "telegram":
-            return "Ожидает Telegram worker"
+            return "Ожидает внешнего Telegram worker"
         if normalized_platform == "google_business_profile":
             external = str(metricool_status or "").strip().lower()
             if external == "scheduled":

@@ -15,7 +15,7 @@ class PublishingDeliveryLabelTests(unittest.TestCase):
     def test_telegram_pending_names_its_worker(self):
         self.assertEqual(
             delivery_status_label("telegram", "pending"),
-            "Ожидает Telegram worker",
+            "Ожидает внешнего Telegram worker",
         )
 
     def test_unimplemented_platform_does_not_claim_a_worker_exists(self):
