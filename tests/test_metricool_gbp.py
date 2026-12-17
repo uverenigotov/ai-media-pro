@@ -349,6 +349,14 @@ class MetricoolGbpTests(unittest.TestCase):
     def test_finds_documented_scheduling_tool_name(self):
         self.assertIs(find_scheduling_tool([self.tool]), self.tool)
 
+    def test_finds_current_official_metricool_scheduling_tool_name(self):
+        current_tool = MCPTool(
+            name="post_schedule_post",
+            description="Schedule a post",
+            input_schema={"type": "object", "properties": {}},
+        )
+        self.assertIs(find_scheduling_tool([current_tool]), current_tool)
+
     def test_extracts_metricool_planner_url(self):
         result = parse_schedule_result({
             "content": [{
