@@ -363,9 +363,11 @@ class YandexDiskBridge:
         try:
             # New Bridge versions can return a signed URL directly for any file size.
             result = _bridge_request({"action": "download_link", "path": path})
-        except BridgeRequestError:
-            # Backward compatibility: the current deployed Bridge only returns
-            # download_url for files larger than its inline threshold.
+        except BridgeRequestError as exc:
+            # Only retry with the legacy action when the Bridge does not know
+            # download_link. Do not mask auth, permission, or path failures.
+            if exc.http_status != 400:
+                raise
             result = _bridge_request({"action": "get", "path": path})
         if result.get("inline") is True or result.get("content_base64"):
             raise StorageAdapterError(
