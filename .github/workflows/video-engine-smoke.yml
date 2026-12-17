@@ -115,6 +115,10 @@ jobs:
           assert metadata["has_audio"] is True, metadata
           print("PASS: FFmpeg metadata with comma-separated pixel-format details parsed correctly")
           PY
+      - name: Test overlay logo, audio mixes, dimensions and media formats
+        env:
+          PYTHONPATH: video_engine
+        run: python video_engine/test_video_overlay_regressions.py
       - name: Render and validate finished-video overlay mode
         env:
           PYTHONPATH: video_engine
