@@ -226,6 +226,36 @@ def _local_datetime(scheduled_at_utc: str, timezone_name: str) -> str:
     return value.astimezone(zone).isoformat(timespec="seconds")
 
 
+def resolve_gbp_content_mode(
+    *,
+    text: str,
+    has_media: bool,
+    media_kind: str = "image",
+    mode: str = "text",
+) -> dict[str, Any]:
+    """Choose the single GBP content variant supported by the current Metricool route.
+
+    For image posts Metricool's current MCP contract treats text publications and
+    gallery photos as separate variants. Video remains gallery-only. This helper
+    lets the Publisher switch variants without mutating the shared multi-platform job.
+    """
+    clean_text = str(text or "").strip()
+    normalized_kind = str(media_kind or "image").strip().lower()
+    if normalized_kind == "video":
+        return {"send_media": bool(has_media), "text": ""}
+    if normalized_kind != "image":
+        raise ValueError("Для Google Business Profile неизвестный тип медиа.")
+    if has_media and clean_text:
+        normalized_mode = str(mode or "").strip().lower()
+        if normalized_mode not in {"text", "photo"}:
+            raise ValueError("Выберите текстовую публикацию или фото в галерее Google Business Profile.")
+        return {
+            "send_media": normalized_mode == "photo",
+            "text": "" if normalized_mode == "photo" else clean_text,
+        }
+    return {"send_media": bool(has_media), "text": clean_text}
+
+
 def build_gbp_schedule_arguments(
     tool: MCPTool,
     brand: Mapping[str, Any],
