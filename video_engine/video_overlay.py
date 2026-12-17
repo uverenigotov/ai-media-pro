@@ -253,18 +253,29 @@ def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = Non
     source = Path(cfg["source"])
     output = Path(cfg["output"])
     metadata = probe_video(str(source))
-    width, height = metadata["width"], metadata["height"]
+    width = int(cfg.get("output_width") or metadata["width"])
+    height = int(cfg.get("output_height") or metadata["height"])
+    aspect_mode = str(cfg.get("aspect_mode", "original"))
     fps = int(cfg.get("fps", 25))
     duration = float(metadata["duration"])
     frame_count = max(1, int(math.ceil(duration * fps)))
     silent_path = output.with_name(output.stem + "_silent.mp4")
     mux_path = output.with_name(output.stem + "_mux.mp4")
 
+    if aspect_mode == "9:16":
+        # Fill a portrait canvas edge-to-edge; crop excess sides/top rather than
+        # shrinking the source into a small image surrounded by black bars.
+        video_filter = (
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,fps={fps}"
+        )
+    else:
+        # Original mode keeps the source frame dimensions and framing intact.
+        video_filter = f"fps={fps}"
+
     decode_cmd = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(source),
-        "-an", "-vf",
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,fps={fps}",
+        "-an", "-vf", video_filter,
         "-frames:v", str(frame_count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]
     encode_cmd = [
@@ -473,12 +484,27 @@ def render_video_overlay_mode(workdir: str) -> None:
 
     try:
         metadata = probe_video(video_path)
+        aspect_choice = st.selectbox(
+            "Формат итогового видео",
+            ["Как в исходнике", "Вертикальный 9:16 (Full HD или выше)"],
+            key="overlay_aspect_mode",
+            help="В режиме 9:16 кадр заполняется полностью: лишние края исходного видео обрезаются по центру.",
+        )
+        if aspect_choice == "Вертикальный 9:16 (Full HD или выше)":
+            output_height = max(1920, metadata["height"])
+            output_height += output_height % 2
+            output_width = int(round((output_height * 9 / 16) / 2) * 2)
+            aspect_mode = "9:16"
+        else:
+            output_width, output_height = metadata["width"], metadata["height"]
+            aspect_mode = "original"
         # Keep the source preview compact so it does not dominate the editing controls.
         preview_col, _ = st.columns([1, 2])
         with preview_col:
             st.video(video_path)
         st.caption(
             f"Исходник: {metadata['width']}×{metadata['height']} · "
+            f"Итог: {output_width}×{output_height} · "
             f"{metadata['duration']:.1f} сек. · "
             + ("есть исходная звуковая дорожка" if metadata["has_audio"] else "исходной звуковой дорожки нет")
         )
@@ -526,6 +552,8 @@ def render_video_overlay_mode(workdir: str) -> None:
             "music": music_path, "keep_original_audio": keep_audio,
             "original_volume": original_volume, "music_volume": music_volume,
             "fps": 25, "crf": 23,
+            "aspect_mode": aspect_mode,
+            "output_width": output_width, "output_height": output_height,
         }
         try:
             result = render_video_overlay(cfg, update)
