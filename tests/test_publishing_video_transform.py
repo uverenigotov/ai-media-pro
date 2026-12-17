@@ -35,7 +35,10 @@ class PublishingVideoTransformTests(unittest.TestCase):
             extract_video_thumbnail(source, poster)
             self.assertTrue(poster.is_file())
             self.assertGreater(poster.stat().st_size, 0)
-            self.assertTrue(poster.read_bytes().startswith(b"\xff\xd8"))
+            from PIL import Image
+            with Image.open(poster) as image:
+                self.assertEqual(image.format, "JPEG")
+                self.assertLessEqual(max(image.size), 640)
             self.assertLess(poster.stat().st_size, source.stat().st_size)
 
     def test_transform_creates_mp4_with_exact_dimensions(self):
