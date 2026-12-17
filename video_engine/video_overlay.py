@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from media_library_streamlit import render_yandex_disk_picker
 
 VIDEO_TYPES = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp", ".3g2", ".ts", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv", ".ogv", ".vob"}
-AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".opus", ".wma", ".aiff", ".aif", ".amr", ".ac3", ".mp2", ".mka", ".webm"}
+AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".opus", ".wma", ".aiff", ".aif", ".amr", ".ac3", ".mp2", ".mka"}
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
 MAX_VIDEO_SECONDS = 300
 
@@ -437,7 +437,7 @@ def _save_upload(upload, folder: str, prefix: str) -> str:
 def render_video_overlay_mode(workdir: str) -> None:
     st.header("Оформить готовое видео")
     st.info("Загрузите готовый ролик, добавьте логотип, рекламные надписи и музыку. Исходный видеоряд сохраняется; поверх него накладываются выбранные элементы.")
-    st.caption("Поддержка контейнеров MP4, MOV, AVI, MKV и WEBM зависит также от кодека внутри файла. Максимальная длительность одного ролика в Lite — 5 минут.")
+    st.caption("Поддерживаются распространённые видеоформаты MP4, MOV, AVI, MKV, WEBM, M4V, 3GP, TS, MPG, WMV и FLV; аудио MP3, WAV, M4A, AAC, OGG, FLAC, OPUS, WMA и AIFF; изображения PNG, JPG, WEBP, BMP, TIFF и GIF. Читаемость зависит от кодека внутри файла. Максимальная длительность — 5 минут.")
 
     disk_items = render_yandex_disk_picker(
         key_prefix="video_engine_overlay",
@@ -545,7 +545,7 @@ def render_video_overlay_mode(workdir: str) -> None:
             output_width = int(round((output_height * 9 / 16) / 2) * 2)
             aspect_mode = "9:16"
         else:
-            output_width, output_height = metadata["width"], metadata["height"]
+            output_width = metadata["width"] + metadata["width"] % 2\n            output_height = metadata["height"] + metadata["height"] % 2
             aspect_mode = "original"
         # Keep the source preview compact so it does not dominate the editing controls.
         preview_col, _ = st.columns([1, 2])
