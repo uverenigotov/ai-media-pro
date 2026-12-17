@@ -291,14 +291,24 @@ def complete_gbp_schedule(
     metricool_post_id: str = "",
     planner_url: str = "",
 ) -> None:
+    # A successful MCP transport response is not proof that Metricool created
+    # a post. Require a remote identifier or planner URL before marking it scheduled.
+    if not str(metricool_post_id or "").strip() and not str(planner_url or "").strip():
+        raise MetricoolStoreError(
+            "Metricool не вернул ID публикации или ссылку на неё. Результат не подтверждён."
+        )
     with connect(db_path) as conn:
-        conn.execute(
+        updated = conn.execute(
             """UPDATE metricool_gbp_deliveries
                SET status='scheduled', metricool_post_id=?, planner_url=?,
                    safe_error_message=NULL, updated_at=CURRENT_TIMESTAMP
                WHERE job_id=? AND status='submitting'""",
             (metricool_post_id, planner_url, job_id),
         )
+        if int(getattr(updated, "rowcount", 0) or 0) != 1:
+            raise MetricoolStoreError(
+                "Не удалось сохранить подтверждение Metricool. Результат оставлен непроверенным."
+            )
 
 
 def mark_gbp_schedule_unknown(db_path: str, job_id: str, safe_message: str) -> None:

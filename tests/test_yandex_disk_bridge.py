@@ -45,7 +45,8 @@ class YandexDiskBridgeContractTests(unittest.TestCase):
         self.assertEqual(body["download_url"], signed)
         self.assertFalse(body["inline"])
         self.assertNotIn("content_base64", body)
-        self.assertIn("disk:/Скрины/photo.jpg", disk.call_args.args[0])
+        self.assertIn("photo.jpg", disk.call_args.args[0])
+        self.assertIn("disk%3A%2F", disk.call_args.args[0])
 
     def test_upload_link_returns_yandex_signed_put_url(self):
         signed = "https://uploader.disk.yandex.net/upload/signed-example"
