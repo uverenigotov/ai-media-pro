@@ -787,6 +787,7 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
         metrics_tool = _metricool_find_tool(tools, "get_metrics")
         analytics_tool = _metricool_find_tool(tools, "get_analytics")
         best_time_tool = _metricool_find_tool(tools, "get_best_time_to_post")
+        scheduled_posts_tool = _metricool_find_tool(tools, "get_scheduled_posts")
         if not metrics_tool or not analytics_tool:
             st.warning("В текущем списке инструментов Metricool не найдены get_metrics и get_analytics.")
             st.write([tool.name for tool in tools])
@@ -880,6 +881,32 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
                     st.json(payload) if isinstance(payload, (dict, list)) else st.write(payload)
                 except (MetricoolMCPError, ValueError, TypeError) as exc:
                     st.error(f"Metricool не вернул рекомендации по времени: {exc}")
+
+        if scheduled_posts_tool:
+            st.markdown("#### 📅 Запланированные публикации в Metricool")
+            if st.button("Проверить календарь Metricool за выбранный период", key="publishing_metricool_scheduled_posts"):
+                try:
+                    args = _metricool_readonly_arguments(
+                        scheduled_posts_tool, brand=brand, network=selected_network,
+                        start_date=start_date, end_date=end_date, timezone_name=timezone_name,
+                    )
+                    payload = _metricool_result_payload(client.call_tool(scheduled_posts_tool.name, args))
+                    st.session_state["publishing_metricool_scheduled_posts_result"] = {
+                        "brand": selected_brand_label,
+                        "start": start_date.isoformat(),
+                        "end": end_date.isoformat(),
+                        "payload": payload,
+                    }
+                except (MetricoolMCPError, ValueError, TypeError) as exc:
+                    st.error(f"Не удалось прочитать календарь Metricool: {exc}")
+            scheduled_record = st.session_state.get("publishing_metricool_scheduled_posts_result")
+            if isinstance(scheduled_record, dict):
+                st.caption(
+                    f"{scheduled_record.get('brand')} · "
+                    f"{scheduled_record.get('start')} — {scheduled_record.get('end')}"
+                )
+                scheduled_payload = scheduled_record.get("payload")
+                st.json(scheduled_payload) if isinstance(scheduled_payload, (dict, list)) else st.write(scheduled_payload)
 
 
 def render_metricool_gbp_job_controls(
