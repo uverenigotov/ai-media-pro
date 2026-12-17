@@ -12,6 +12,7 @@ from unittest.mock import patch
 from publishing.media_store import (
     BridgeRequestError,
     StorageAdapterError,
+    UploadConfirmationTimeout,
     YandexDiskBridge,
     _put_signed_url,
     check_connection,
@@ -165,6 +166,72 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         self.assertEqual(captured["put"][2:], (len(PNG), "image/png"))
         self.assertEqual(captured["payloads"][0]["action"], "upload_link")
         self.assertFalse(captured["payloads"][0]["overwrite"])
+
+    def test_remote_upload_recovers_when_put_acknowledgement_times_out(self):
+        self._enable_remote()
+        calls = []
+
+        def bridge(payload, **kwargs):
+            calls.append(payload["action"])
+            if payload["action"] == "upload_link":
+                return {
+                    "ok": True,
+                    "method": "PUT",
+                    "upload_url": "https://upload.example/signed",
+                }
+            if payload["action"] == "get":
+                return {
+                    "ok": True,
+                    "filename": payload["path"],
+                    "content_type": "image/png",
+                    "size": len(PNG),
+                    "inline": True,
+                    "content_base64": base64.b64encode(PNG).decode(),
+                }
+            raise AssertionError(payload)
+
+        def put(url, source, size, mime):
+            raise UploadConfirmationTimeout(size, size)
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge), patch(
+            "publishing.media_store._put_signed_url", side_effect=put
+        ):
+            saved = save_upload(BytesIO(PNG), "cover.png", self.root)
+
+        self.assertEqual(saved["storage_provider"], "yandex_disk")
+        self.assertEqual(saved["sha256"], hashlib.sha256(PNG).hexdigest())
+        # One get downloads and SHA-256 verifies the remote file; the second
+        # confirms its metadata before the media record is returned.
+        self.assertEqual(calls, ["upload_link", "get", "get"])
+
+    def test_remote_upload_does_not_accept_unverified_copy_after_put_timeout(self):
+        self._enable_remote()
+        corrupt = b"\x89PNG\r\n\x1a\n" + b"corrupted-payload"
+
+        def bridge(payload, **kwargs):
+            if payload["action"] == "upload_link":
+                return {
+                    "ok": True,
+                    "method": "PUT",
+                    "upload_url": "https://upload.example/signed",
+                }
+            if payload["action"] == "get":
+                return {
+                    "ok": True,
+                    "filename": payload["path"],
+                    "content_type": "image/png",
+                    "size": len(corrupt),
+                    "inline": True,
+                    "content_base64": base64.b64encode(corrupt).decode(),
+                }
+            raise AssertionError(payload)
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge), patch(
+            "publishing.media_store._put_signed_url",
+            side_effect=UploadConfirmationTimeout(len(PNG), len(PNG)),
+        ):
+            with self.assertRaisesRegex(StorageAdapterError, "SHA-256"):
+                save_upload(BytesIO(PNG), "cover.png", self.root)
 
     def test_remote_avi_upload_keeps_original_bytes_and_mime_type(self):
         self._enable_remote()

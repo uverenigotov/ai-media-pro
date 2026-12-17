@@ -129,6 +129,17 @@ class BridgeRequestError(StorageAdapterError):
         self.upstream_status = upstream_status
 
 
+class UploadConfirmationTimeout(StorageAdapterError):
+    """The full request body was sent, but Yandex did not return its PUT response."""
+
+    def __init__(self, sent: int, size: int):
+        self.sent = sent
+        self.size = size
+        super().__init__(
+            f"Яндекс Диск не подтвердил ответ на загрузку: передано {sent}/{size} байт."
+        )
+
+
 def _secret_value(name: str, default: str = "") -> str:
     """Read Streamlit Cloud Secrets first; use environment variables as fallback.
 
@@ -244,9 +255,16 @@ def _put_signed_url(upload_url: str, source: BinaryIO, size: int, mime_type: str
             sent += len(chunk)
         if sent != size:
             raise StorageAdapterError("Поток файла изменился во время загрузки.")
-        response = connection.getresponse()
-        status = int(response.status)
-        response.read(1024)
+        try:
+            response = connection.getresponse()
+            status = int(response.status)
+            response.read(1024)
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            # The full body was sent, but the acknowledgement may have been lost.
+            # Verify the deterministic remote path and full checksum before failing.
+            if sent == size:
+                raise UploadConfirmationTimeout(sent, size) from exc
+            raise
         if status not in {200, 201, 202}:
             raise StorageAdapterError(
                 f"Яндекс Диск не подтвердил загрузку файла (HTTP {status})."
@@ -400,6 +418,15 @@ class YandexDiskBridge:
             # A deterministic name avoids creating duplicate remote copies.
             # The deployed Bridge stores files inside its configured Скрины folder.
             remote_path = f"publishing_{digest}{canonical_extension}"
+            def verify_remote_copy() -> None:
+                # A metadata/size match is not enough: verify the actual bytes.
+                with tempfile.TemporaryDirectory(prefix="aimp-verify-") as temp_dir:
+                    self.download_file(
+                        remote_path,
+                        Path(temp_dir) / filename,
+                        expected_sha256=digest,
+                    )
+
             try:
                 link = _bridge_request({
                     "action": "upload_link",
@@ -410,18 +437,27 @@ class YandexDiskBridge:
                 upload_url = link.get("upload_url")
                 if link.get("method") != "PUT" or not isinstance(upload_url, str):
                     raise StorageAdapterError("Bridge не вернул корректную ссылку PUT-загрузки.")
-                _put_signed_url(upload_url, spool, size, mime_type)
+                try:
+                    _put_signed_url(upload_url, spool, size, mime_type)
+                except UploadConfirmationTimeout:
+                    try:
+                        verify_remote_copy()
+                    except StorageAdapterError as verify_error:
+                        # Do not blindly retry: the original PUT may have succeeded.
+                        # The deterministic key prevents duplicate names, and a retry
+                        # without knowing the remote state could overwrite/duplicate data.
+                        raise StorageAdapterError(
+                            "Все байты были переданы, но подтверждение Яндекс Диска задержалось. "
+                            "Проверка файла по SHA-256 не завершилась успешно; повторная отправка "
+                            "остановлена, чтобы не создать дубликат. Проверьте файл на Диске."
+                        ) from verify_error
+                    # Matching remote bytes confirm success despite the lost PUT response.
             except BridgeRequestError as exc:
                 # A previous identical upload may already occupy this SHA-256 path.
                 # Reuse it only after downloading and checking its actual checksum.
                 if exc.upstream_status != 409:
                     raise
-                with tempfile.TemporaryDirectory(prefix="aimp-verify-") as temp_dir:
-                    self.download_file(
-                        remote_path,
-                        Path(temp_dir) / filename,
-                        expected_sha256=digest,
-                    )
+                verify_remote_copy()
             info = self.get_file_info(remote_path)
             if info["size"] != size or info["content_type"] != mime_type:
                 raise StorageAdapterError("Проверка загруженного файла не совпала с исходником.")
