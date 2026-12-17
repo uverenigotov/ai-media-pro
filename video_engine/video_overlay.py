@@ -20,9 +20,9 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from media_library_streamlit import render_yandex_disk_picker
 
-VIDEO_TYPES = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
-AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
-IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
+VIDEO_TYPES = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp", ".3g2", ".ts", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv", ".ogv", ".vob"}
+AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".opus", ".wma", ".aiff", ".aif", ".amr", ".ac3", ".mp2", ".mka", ".webm"}
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
 MAX_VIDEO_SECONDS = 300
 
 
@@ -118,10 +118,21 @@ def probe_video(path: str) -> dict:
         )
     if duration > MAX_VIDEO_SECONDS:
         raise ValueError(f"Для облачного Lite пока ограничена длительность ролика: не более {MAX_VIDEO_SECONDS // 60} минут.")
+    width, height = int(video_match.group(1)), int(video_match.group(2))
+    # FFmpeg autorotates decoded frames by default. Reflect display-matrix
+    # rotation in the probed dimensions so the raw-frame encoder matches them.
+    rotation_match = re.search(r"rotation of (-?\d+(?:\.\d+)?)", info, re.IGNORECASE)
+    if rotation_match and int(round(float(rotation_match.group(1)))) % 180:
+        width, height = height, width
+    fps_match = re.search(r"\b(\d+(?:\.\d+)?)\s*fps\b", video_line)
+    source_fps = float(fps_match.group(1)) if fps_match else 25.0
+    if not 1.0 <= source_fps <= 120.0:
+        source_fps = 25.0
     return {
         "duration": duration,
-        "width": int(video_match.group(1)),
-        "height": int(video_match.group(2)),
+        "width": width,
+        "height": height,
+        "fps": source_fps,
         "has_audio": bool(re.search(r"\bAudio:", info)),
     }
 
@@ -142,6 +153,10 @@ def _compose_frame(frame: Image.Image, cfg: dict, t: float) -> Image.Image:
             max_width = int(width * float(cfg.get("logo_scale", 0.22)))
             max_height = int(height * 0.18)
             logo.thumbnail((max(24, max_width), max(24, max_height)), Image.Resampling.LANCZOS)
+            # Logo opacity follows the same short fade envelope as the text.
+            if logo.mode == "RGBA":
+                logo_alpha = logo.getchannel("A").point(lambda value: int(value * fade))
+                logo.putalpha(logo_alpha)
             position = cfg.get("logo_position", "Вверху справа")
             if position == "Вверху слева":
                 xy = (margin, margin)
@@ -252,26 +267,50 @@ def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = Non
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     source = Path(cfg["source"])
     output = Path(cfg["output"])
+    if not source.is_file():
+        raise FileNotFoundError(f"Исходное видео не найдено: {source}")
     metadata = probe_video(str(source))
     width = int(cfg.get("output_width") or metadata["width"])
     height = int(cfg.get("output_height") or metadata["height"])
     aspect_mode = str(cfg.get("aspect_mode", "original"))
-    fps = int(cfg.get("fps", 25))
+    # H.264 + yuv420p is the most widely compatible MP4 profile and requires
+    # even frame dimensions. Pad by at most one pixel rather than stretching.
+    width += width % 2
+    height += height % 2
+    if width < 2 or height < 2:
+        raise ValueError("Размер итогового кадра должен быть не меньше 2×2.")
+    fps = float(cfg.get("fps") or metadata.get("fps") or 25.0)
+    if not 1.0 <= fps <= 120.0:
+        raise ValueError("Частота кадров должна быть от 1 до 120 FPS.")
+    fps_arg = f"{fps:.3f}".rstrip("0").rstrip(".")
     duration = float(metadata["duration"])
     frame_count = max(1, int(math.ceil(duration * fps)))
     silent_path = output.with_name(output.stem + "_silent.mp4")
     mux_path = output.with_name(output.stem + "_mux.mp4")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    music_path = str(cfg.get("music") or "")
+    if music_path and not Path(music_path).is_file():
+        raise FileNotFoundError(f"Файл музыки не найден: {music_path}")
+    logo_path = str(cfg.get("logo") or "")
+    if logo_path and not Path(logo_path).is_file():
+        raise FileNotFoundError(f"Файл логотипа не найден: {logo_path}")
+    if logo_path:
+        try:
+            with Image.open(logo_path) as logo_test:
+                logo_test.verify()
+        except Exception as exc:
+            raise ValueError(f"Файл логотипа повреждён или не поддерживается: {exc}") from exc
 
     if aspect_mode == "9:16":
-        # Fill a portrait canvas edge-to-edge; crop excess sides/top rather than
-        # shrinking the source into a small image surrounded by black bars.
         video_filter = (
             f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,fps={fps}"
+            f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,fps={fps_arg}"
         )
     else:
-        # Original mode keeps the source frame dimensions and framing intact.
-        video_filter = f"fps={fps}"
+        # Keep the original display frame; only a one-pixel pad may be added
+        # for odd dimensions required by the broadly compatible yuv420p codec.
+        video_filter = f"pad={width}:{height}:0:0:black,fps={fps_arg}"
 
     decode_cmd = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(source),
@@ -281,7 +320,7 @@ def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = Non
     encode_cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
-        "-r", str(fps), "-i", "-", "-an", "-c:v", "libx264",
+        "-r", fps_arg, "-i", "-", "-an", "-c:v", "libx264",
         "-preset", "ultrafast", "-crf", str(cfg.get("crf", 23)),
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(silent_path),
     ]
@@ -299,7 +338,7 @@ def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = Non
             composed = _compose_frame(frame, cfg, index / fps)
             encoder.stdin.write(composed.tobytes())
             rendered += 1
-            if index % max(1, fps // 2) == 0:
+            if index % max(1, int(fps // 2)) == 0:
                 progress(int(rendered * 85 / frame_count))
         decoder.stdout.close()
         decoder_error = decoder.stderr.read().decode("utf-8", "replace")
@@ -315,40 +354,50 @@ def render_video_overlay(cfg: dict, progress: Callable[[int], None] | None = Non
             raise RuntimeError("Из исходного видео не удалось прочитать ни одного кадра.")
         if rendered < frame_count:
             duration = rendered / fps
-        has_original_audio = bool(cfg.get("keep_original_audio", True) and metadata["has_audio"])
-        music_path = str(cfg.get("music") or "")
-        if has_original_audio and music_path:
-            command = [
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(silent_path), "-i", str(source), "-stream_loop", "-1", "-i", music_path,
-                "-filter_complex",
-                f"[1:a:0]volume={float(cfg.get('original_volume', 0.8))}[orig];"
-                f"[2:a:0]volume={float(cfg.get('music_volume', 0.35))}[music];"
-                "[orig][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
-                "-map", "0:v:0", "-map", "[aout]", "-t", str(duration),
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
-                "-movflags", "+faststart", str(mux_path),
-            ]
-        elif has_original_audio:
-            command = [
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(silent_path), "-i", str(source),
-                "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration),
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
-                "-movflags", "+faststart", str(mux_path),
-            ]
-        elif music_path:
-            command = [
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(silent_path), "-stream_loop", "-1", "-i", music_path,
-                "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration),
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
-                "-movflags", "+faststart", str(mux_path),
-            ]
-        else:
-            command = None
 
-        if command is not None:
+        has_original_audio = bool(cfg.get("keep_original_audio", True) and metadata["has_audio"])
+        original_volume = max(0.0, min(2.0, float(cfg.get("original_volume", 0.8))))
+        music_volume = max(0.0, min(2.0, float(cfg.get("music_volume", 0.35))))
+        audio_inputs = []
+        filters = []
+        if has_original_audio:
+            audio_inputs += ["-i", str(source)]
+            filters.append(
+                f"[1:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,"
+                f"volume={original_volume:.4f}[orig]"
+            )
+        if music_path:
+            music_index = 2 if has_original_audio else 1
+            audio_inputs += ["-stream_loop", "-1", "-i", music_path]
+            filters.append(
+                f"[{music_index}:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,"
+                f"volume={music_volume:.4f}[music]"
+            )
+
+        if has_original_audio and music_path:
+            filters.append(
+                "[orig][music]amix=inputs=2:duration=longest:dropout_transition=2:"
+                "normalize=0,alimiter=limit=0.95[aout]"
+            )
+            audio_map = "[aout]"
+        elif has_original_audio:
+            filters.append("[orig]alimiter=limit=0.95[aout]")
+            audio_map = "[aout]"
+        elif music_path:
+            filters.append("[music]alimiter=limit=0.95[aout]")
+            audio_map = "[aout]"
+        else:
+            audio_map = ""
+
+        if audio_map:
+            command = [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(silent_path), *audio_inputs,
+                "-filter_complex", ";".join(filters),
+                "-map", "0:v:0", "-map", audio_map, "-t", f"{duration:.6f}",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", str(mux_path),
+            ]
             mux = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if mux.returncode:
                 raise RuntimeError("Не удалось собрать звуковые дорожки: " +
@@ -411,7 +460,7 @@ def render_video_overlay_mode(workdir: str) -> None:
             st.session_state.overlay_logo_path = str(target)
 
     uploaded_video = st.file_uploader(
-        "Готовое видео с компьютера", type=["mp4", "mov", "avi", "mkv", "webm", "m4v"],
+        "Готовое видео с компьютера", type=sorted(x.lstrip(".") for x in VIDEO_TYPES),
         key="overlay_video_upload",
     )
     if uploaded_video:
@@ -422,7 +471,7 @@ def render_video_overlay_mode(workdir: str) -> None:
 
     col_logo, col_music = st.columns(2)
     with col_logo:
-        logo_upload = st.file_uploader("Логотип (PNG с прозрачностью предпочтительнее)", type=["png", "jpg", "jpeg", "webp"], key="overlay_logo_upload")
+        logo_upload = st.file_uploader("Логотип (PNG с прозрачностью предпочтительнее)", type=sorted(x.lstrip(".") for x in IMAGE_TYPES), key="overlay_logo_upload")
         if logo_upload:
             signature = hashlib.sha256(logo_upload.getbuffer()).hexdigest()
             if signature != st.session_state.get("overlay_logo_upload_signature"):
@@ -436,7 +485,7 @@ def render_video_overlay_mode(workdir: str) -> None:
         else:
             logo_position, logo_scale = "Вверху справа", 0.22
     with col_music:
-        music_upload = st.file_uploader("Музыка (необязательно)", type=["mp3", "wav", "m4a", "aac", "ogg", "flac"], key="overlay_music_upload")
+        music_upload = st.file_uploader("Музыка (необязательно)", type=sorted(x.lstrip(".") for x in AUDIO_TYPES), key="overlay_music_upload")
         if music_upload:
             signature = hashlib.sha256(music_upload.getbuffer()).hexdigest()
             if signature != st.session_state.get("overlay_music_upload_signature"):
@@ -530,8 +579,8 @@ def render_video_overlay_mode(workdir: str) -> None:
 
     output_name = st.text_input("Имя итогового MP4", "video_with_advertising.mp4", key="overlay_output_name")
     if st.button("НАЛОЖИТЬ ТЕКСТ, ЛОГОТИП И МУЗЫКУ", type="primary", use_container_width=True, key="overlay_render"):
-        if not any([title.strip(), subtitle.strip(), tag.strip(), logo_path]):
-            st.error("Добавьте хотя бы одну надпись или логотип.")
+        if not any([title.strip(), subtitle.strip(), tag.strip(), logo_path, music_path]):
+            st.error("Добавьте надпись, логотип или музыкальную дорожку.")
             return
         safe_name = Path(output_name.strip() or "video_with_advertising.mp4").name
         if not safe_name.lower().endswith(".mp4"):
@@ -551,7 +600,7 @@ def render_video_overlay_mode(workdir: str) -> None:
             "logo_position": logo_position, "logo_scale": logo_scale,
             "music": music_path, "keep_original_audio": keep_audio,
             "original_volume": original_volume, "music_volume": music_volume,
-            "fps": 25, "crf": 23,
+            "fps": metadata.get("fps", 25), "crf": 23,
             "aspect_mode": aspect_mode,
             "output_width": output_width, "output_height": output_height,
         }
