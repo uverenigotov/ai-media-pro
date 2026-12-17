@@ -39,12 +39,15 @@ def main():
         silent = root / "silent.mp4"
         music = root / "music.wav"
         logo = root / "logo.png"
+        blue_bg = root / "blue_bg.mp4"
 
         run(["-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=2",
              "-f", "lavfi", "-i", "sine=frequency=330:duration=2",
              "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)])
         run(["-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=2",
              "-c:v", "libx264", "-pix_fmt", "yuv420p", str(silent)])
+        run(["-f", "lavfi", "-i", "color=c=blue:s=320x240:r=10:d=2",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(blue_bg)])
         run(["-f", "lavfi", "-i", "sine=frequency=660:duration=1",
              "-c:a", "pcm_s16le", str(music)])
         Image.new("RGBA", (80, 40), (255, 0, 0, 255)).save(logo)
@@ -78,10 +81,21 @@ def main():
         assert has_audio(mixed), "Mixed export is missing audio."
         run(["-v", "error", "-i", str(mixed), "-f", "null", "-"])
 
+        # Portrait export must use the exact requested 9:16 canvas.
+        portrait = root / "portrait_9x16.mp4"
+        render_video_overlay({
+            "source": str(source), "output": str(portrait), "duration": 2,
+            "keep_original_audio": True, "music": str(music),
+            "aspect_mode": "9:16", "output_width": 360, "output_height": 640,
+        })
+        portrait_probe = subprocess.run([FFMPEG, "-hide_banner", "-i", str(portrait)],
+                                        capture_output=True, text=True)
+        assert "360x640" in portrait_probe.stderr, portrait_probe.stderr[-1000:]
+
         # Logo must fade in instead of appearing at full opacity on the first frame.
         logo_output = root / "logo_fade.mp4"
         render_video_overlay({
-            "source": silent, "output": str(logo_output), "duration": 2,
+            "source": blue_bg, "output": str(logo_output), "duration": 2,
             "logo": str(logo), "logo_position": "Вверху слева", "logo_scale": 0.25,
         })
         early = root / "early.png"
