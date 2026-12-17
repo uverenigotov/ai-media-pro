@@ -28,7 +28,7 @@ from publishing.media_store import (
 )
 from publishing.queue import (
     cancel_planned_job, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue,
-    mark_failed, mark_published,
+    mark_failed, mark_published, delivery_status_label,
 )
 from publishing.telegram import (
     TelegramAdapterError, is_telegram_configured,
@@ -2070,8 +2070,17 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     f"часовой пояс: {job['timezone_name']}"
                 )
             with right:
+                external_gbp = (
+                    get_gbp_schedule(db_path, str(job["job_id"]))
+                    if job.get("platform") == "google_business_profile"
+                    else None
+                )
                 status = (
-                    DELIVERY_LABELS.get(delivery["status"], delivery["status"])
+                    delivery_status_label(
+                        str(job.get("platform") or ""),
+                        str(delivery.get("status") or ""),
+                        metricool_status=(external_gbp or {}).get("status"),
+                    )
                     if delivery else JOB_LABELS.get(job["status"], job["status"])
                 )
                 st.write(status)
@@ -2182,11 +2191,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
-                    external_gbp = (
-                        get_gbp_schedule(db_path, str(job["job_id"]))
-                        if job.get("platform") == "google_business_profile"
-                        else None
-                    )
                     if external_gbp and external_gbp.get("status") == "scheduled":
                         st.warning(
                             "Отмена здесь снимет только внутреннее задание Publisher. "

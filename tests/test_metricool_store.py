@@ -8,6 +8,7 @@ from publishing.metricool_store import (
     get_gbp_schedule,
     mark_gbp_schedule_unknown,
     reserve_gbp_schedule,
+    MetricoolStoreError,
 )
 
 
@@ -44,6 +45,26 @@ class MetricoolStoreTests(unittest.TestCase):
             self.assertFalse(reserved_third)
             self.assertEqual(existing_third["status"], "scheduled")
             self.assertEqual(existing_third["request_fingerprint"], "fingerprint-1")
+
+    def test_schedule_cannot_be_marked_successful_without_remote_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = str(Path(directory) / "publishing.sqlite3")
+            reserve_gbp_schedule(db_path, "job-no-confirm", "fingerprint", "2026-12-13T00:35:00+00:00")
+            with self.assertRaisesRegex(MetricoolStoreError, "не вернул ID публикации"):
+                complete_gbp_schedule(db_path, "job-no-confirm")
+            stored = get_gbp_schedule(db_path, "job-no-confirm")
+            self.assertEqual(stored["status"], "submitting")
+
+    def test_schedule_completion_requires_existing_reservation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = str(Path(directory) / "publishing.sqlite3")
+            reserve_gbp_schedule(
+                db_path, "existing-job", "fingerprint", "2026-12-13T00:35:00+00:00"
+            )
+            with self.assertRaisesRegex(MetricoolStoreError, "сохранить подтверждение"):
+                complete_gbp_schedule(
+                    db_path, "missing-job", metricool_post_id="post-123"
+                )
 
     def test_unknown_result_blocks_duplicate_retry(self):
         with tempfile.TemporaryDirectory() as directory:

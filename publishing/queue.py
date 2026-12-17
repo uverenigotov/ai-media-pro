@@ -87,6 +87,39 @@ def enqueue_job(db_path: str | Path, job_id: str, available_at_utc: str | None =
         )
 
 
+def delivery_status_label(
+    platform: str,
+    status: str,
+    *,
+    metricool_status: str | None = None,
+) -> str:
+    """Describe the real delivery mechanism instead of implying every platform has a worker."""
+    normalized_platform = str(platform or "").strip().lower()
+    normalized_status = str(status or "").strip().lower()
+    if normalized_status == "pending":
+        if normalized_platform == "vk":
+            return "Ожидает ручной отправки"
+        if normalized_platform == "telegram":
+            return "Ожидает внешнего Telegram worker"
+        if normalized_platform == "google_business_profile":
+            external = str(metricool_status or "").strip().lower()
+            if external == "scheduled":
+                return "Запланировано в Metricool"
+            if external == "unknown":
+                return "Результат не подтверждён — проверьте календарь Metricool"
+            if external == "submitting":
+                return "Ожидает подтверждения Metricool"
+            return "Ожидает отправки через Metricool"
+        return "Обработчик публикации для этой площадки не подключён"
+    labels = {
+        "processing": "Обрабатывается",
+        "published": "Опубликовано",
+        "failed": "Ошибка — нужна проверка",
+        "cancelled": "Отменено",
+    }
+    return labels.get(normalized_status, normalized_status or "Статус не определён")
+
+
 def list_due_jobs(db_path: str | Path, now: datetime | str | None = None, limit: int = 50) -> list[dict[str, Any]]:
     cutoff = _iso(now)
     with connect(db_path) as conn:

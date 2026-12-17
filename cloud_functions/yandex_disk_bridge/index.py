@@ -1,7 +1,7 @@
-"""Yandex Cloud Function source for the AI MEDIA PRO read-only Disk bridge.
+"""Yandex Cloud Function source for the AI MEDIA PRO Yandex Disk media bridge.
 
 Configure YANDEX_DISK_TOKEN and BRIDGE_API_KEY as environment variables.
-Never commit real credentials. The bridge only lists and downloads files from disk:/Скрины.
+Never commit real credentials. The bridge lists files and provides short-lived upload and download links for disk:/Скрины.
 """
 import os
 import json
@@ -107,6 +107,13 @@ def get_download_link(path, token):
     result = json.loads(disk_request(YANDEX_API + "/download?" + params, token))
     return result.get("href")
 
+def get_upload_link(path, token, overwrite=False):
+    params = urllib.parse.urlencode({
+        "path": path,
+        "overwrite": "true" if overwrite else "false",
+    })
+    return json.loads(disk_request(YANDEX_API + "/upload?" + params, token))
+
 
 def safe_relative_path(value):
     if not isinstance(value, str):
@@ -182,6 +189,63 @@ def handler(event, context):
                 "total": total, "offset": offset, "limit": limit,
                 "has_more": offset + len(items) < total,
                 "folders": folders, "files": files,
+            })
+
+        if action == "download_link":
+            filename = data.get("filename") or data.get("path")
+            relative_path = safe_relative_path(filename)
+            if not relative_path:
+                return json_response(400, {"ok": False, "error": "Недопустимый путь файла"})
+            path = FOLDER + "/" + relative_path
+            filename = relative_path.rsplit("/", 1)[-1]
+            params = urllib.parse.urlencode({"path": path})
+            metadata = json.loads(disk_request(YANDEX_API + "?" + params, token))
+            if metadata.get("type") != "file":
+                return json_response(400, {"ok": False, "error": "Это не файл"})
+            mime = (metadata.get("mime_type") or EXTENSION_TYPES.get(
+                os.path.splitext(filename)[1].lower(), ""
+            )).lower()
+            if mime not in ALLOWED_TYPES:
+                return json_response(415, {"ok": False, "error": "Формат файла не поддерживается"})
+            size = int(metadata.get("size") or 0)
+            if size > MAX_FILE_SIZE:
+                return json_response(413, {"ok": False, "error": "Файл превышает лимит 500 МБ"})
+            download_url = get_download_link(path, token)
+            if not download_url:
+                return json_response(502, {"ok": False, "error": "Не получена ссылка скачивания"})
+            return json_response(200, {
+                "ok": True, "filename": filename, "content_type": mime,
+                "size": size, "modified": metadata.get("modified"),
+                "inline": False, "download_url": download_url,
+            })
+
+        if action == "upload_link":
+            relative_path = safe_relative_path(data.get("path"))
+            if not relative_path:
+                return json_response(400, {"ok": False, "error": "Недопустимый путь файла"})
+            mime = str(data.get("content_type") or "").lower()
+            extension = os.path.splitext(relative_path)[1].lower()
+            if mime not in {
+                "image/jpeg", "image/png", "image/webp", "image/gif",
+                "video/mp4", "video/quicktime", "video/x-msvideo",
+            }:
+                return json_response(415, {"ok": False, "error": "Формат загрузки не поддерживается"})
+            if EXTENSION_TYPES.get(extension) != mime:
+                return json_response(400, {"ok": False, "error": "Расширение файла не совпадает с MIME-типом"})
+            path = FOLDER + "/" + relative_path
+            link = get_upload_link(path, token, overwrite=bool(data.get("overwrite", False)))
+            upload_url = str(link.get("href") or "")
+            parsed = urllib.parse.urlsplit(upload_url)
+            host = (parsed.hostname or "").lower()
+            if (
+                parsed.scheme != "https" or not host
+                or not host.endswith((".yandex.ru", ".yandex.net"))
+                or parsed.username or parsed.password
+            ):
+                return json_response(502, {"ok": False, "error": "Яндекс Диск не вернул безопасную ссылку загрузки"})
+            return json_response(200, {
+                "ok": True, "method": str(link.get("method") or "PUT").upper(),
+                "upload_url": upload_url,
             })
 
         if action == "get":

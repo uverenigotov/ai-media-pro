@@ -346,6 +346,36 @@ class PublishingStorageAdapterTests(unittest.TestCase):
                 self.assertTrue(path.is_file())
             self.assertFalse(path.exists())
 
+    def test_metricool_download_url_uses_signed_link_for_small_files(self):
+        self._enable_remote()
+        signed = "https://downloader.disk.yandex.ru/disk/signed-photo"
+        with patch("publishing.media_store._bridge_request", return_value={
+            "ok": True, "inline": False, "download_url": signed,
+            "content_type": "image/jpeg", "size": 2048,
+        }) as request:
+            url = YandexDiskBridge().get_temporary_download_url("publishing_photo.jpg")
+        self.assertEqual(url, signed)
+        request.assert_called_once_with({"action": "download_link", "path": "publishing_photo.jpg"})
+
+    def test_metricool_download_url_does_not_mask_authentication_failure(self):
+        self._enable_remote()
+        with patch("publishing.media_store._bridge_request",
+                   side_effect=BridgeRequestError("denied", http_status=403)) as request:
+            with self.assertRaises(BridgeRequestError):
+                YandexDiskBridge().get_temporary_download_url("publishing_photo.jpg")
+        request.assert_called_once()
+
+    def test_metricool_download_url_uses_legacy_fallback_only_for_unknown_action(self):
+        self._enable_remote()
+        signed = "https://downloader.disk.yandex.ru/disk/legacy-signed"
+        with patch("publishing.media_store._bridge_request", side_effect=[
+            BridgeRequestError("unknown action", http_status=400),
+            {"ok": True, "inline": False, "download_url": signed, "size": 4 * 1024 * 1024},
+        ]) as request:
+            url = YandexDiskBridge().get_temporary_download_url("publishing_photo.jpg")
+        self.assertEqual(url, signed)
+        self.assertEqual(request.call_count, 2)
+
     def test_connection_check_uses_read_only_list_action(self):
         self._enable_remote()
         with patch(
