@@ -50,9 +50,19 @@ OAuth tokens are kept in Streamlit session state after login. Persistent storage
 
 ## Google Business Profile payload rules
 
-Metricool's provider value is `gmb`. Use `gmbData.type = "publication"` for a text update (text required, maximum 1,500 characters) or `gmbData.type = "photo"` for a gallery photo (media required; no text of its own). Do not silently convert one type into the other.
+Metricool's provider value is `gmb`. Use `gmbData.type = "publication"` for a regular Post: text is required (maximum 1,500 characters) and one image or video may be attached. Use `gmbData.type = "photo"` only for a standalone gallery photo without text. Video without post text is blocked by the Publisher.
 
 The account-level connection key is `gbpData`; do not confuse it with the post provider value `gmb`.
+
+## Read-only analytics inside Publisher
+
+The existing Publisher uses the live MCP tool catalog and exposes the read-only analytics tools when the connected Metricool account provides them:
+
+- \`get_metrics\` — list the metrics available for a selected connected network;
+- \`get_analytics\` — retrieve the selected metrics for a brand and date range;
+- \`get_best_time_to_post\` — retrieve posting-time recommendations when the server exposes the tool.
+
+The UI builds arguments from each discovered tool's input schema, requires the user to select metrics before requesting analytics, and does not call scheduling, update, publish, or delete tools from the analytics panel. Results are displayed as returned by Metricool; no synthetic values are calculated.
 
 ## Preservation boundary
 

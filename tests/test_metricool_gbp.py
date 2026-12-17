@@ -201,16 +201,18 @@ class MetricoolGbpTests(unittest.TestCase):
             },
         )
 
-    def test_rejects_text_plus_photo_for_google_business_metricool(self):
+    def test_text_plus_photo_uses_post_type_and_keeps_both(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
-        with self.assertRaisesRegex(ValueError, "отправляются раздельно"):
-            build_gbp_schedule_arguments(
-                self._image_tool(), self.brand,
-                scheduled_at_utc="2026-12-13T00:35:00+00:00",
-                timezone_name="Europe/Moscow",
-                text="Пост с фотографией",
-                media_urls=[url],
-            )
+        args = build_gbp_schedule_arguments(
+            self._image_tool(), self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Пост с фотографией",
+            media_urls=[url],
+        )
+        self.assertEqual(args["text"], "Пост с фотографией")
+        self.assertEqual(args["media"], [url])
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
 
     def test_photo_only_uses_photo_type_and_empty_text(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-example"
@@ -270,20 +272,19 @@ class MetricoolGbpTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "10 КБ"):
             validate_gbp_image_bytes(b"x" * 100, "image/jpeg")
 
-    def test_video_uses_photo_gallery_type_without_caption(self):
+    def test_video_without_text_is_rejected(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-video"
-        args = build_gbp_schedule_arguments(
-            self._image_tool(), self.brand,
-            scheduled_at_utc="2026-12-13T00:35:00+00:00",
-            timezone_name="Europe/Moscow",
-            text="",
-            media_urls=[url],
-            media_kind="video",
-        )
-        self.assertEqual(args["text"], "")
-        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+        with self.assertRaisesRegex(ValueError, "нужен текст поста"):
+            build_gbp_schedule_arguments(
+                self._image_tool(), self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="",
+                media_urls=[url],
+                media_kind="video",
+            )
 
-    def test_video_with_caption_is_adapted_to_gallery_without_caption(self):
+    def test_video_with_caption_uses_post_type_and_keeps_text(self):
         url = "https://downloader.disk.yandex.ru/disk/signed-video"
         args = build_gbp_schedule_arguments(
             self._image_tool(), self.brand,
@@ -293,9 +294,9 @@ class MetricoolGbpTests(unittest.TestCase):
             media_urls=[url],
             media_kind="video",
         )
-        self.assertEqual(args["text"], "")
+        self.assertEqual(args["text"], "Короткое видео о ремонте #армавиртелеремонт")
         self.assertEqual(args["media"], [url])
-        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "photo"}}])
+        self.assertEqual(args["providers"], [{"provider": "gmb", "gmbData": {"type": "publication"}}])
 
     def test_builds_current_metricool_mcp_info_payload(self):
         tool = MCPTool(

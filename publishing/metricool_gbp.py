@@ -246,29 +246,20 @@ def build_gbp_schedule_arguments(
     if normalized_media_kind not in {"image", "video"}:
         raise ValueError("Для Google Business Profile неизвестный тип медиа.")
 
-    # GBP video is delivered as gallery media through the current Metricool MCP route.
-    # Preserve the source text in the Publisher job, but never send a caption for this
-    # provider-specific video variant. Other platforms continue using the untouched job.
-    clean_text = "" if normalized_media_kind == "video" else str(text or "").strip()
-    if normalized_media_kind != "video":
-        validate_gbp_text(clean_text)
+    # Metricool distinguishes a regular GBP Post from a standalone Photo.
+    # A Post requires text and may include one image or video; Photo is media-only.
+    clean_text = str(text or "").strip()
+    validate_gbp_text(clean_text)
     urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
     for url in urls:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
-    if normalized_media_kind == "image" and clean_text and urls:
-        raise ValueError(
-            "По текущему контракту Metricool Google Business текстовая публикация "
-            "и фото в галерее отправляются раздельно. Уберите фото для текстового поста "
-            "или уберите текст для публикации фото в галерее."
-        )
+    if normalized_media_kind == "video" and not clean_text:
+        raise ValueError("Для публикации видео в Google Business Profile нужен текст поста.")
     if not clean_text and not urls:
         raise ValueError("Для GBP нужна публикация с текстом или медиафайлом.")
-    gmb_post_type = (
-        "photo" if normalized_media_kind == "video" or (urls and not clean_text)
-        else "publication"
-    )
+    gmb_post_type = "photo" if normalized_media_kind == "image" and urls and not clean_text else "publication"
     args: dict[str, Any] = {}
     required = set(schema.get("required") or [])
     local_date = _local_datetime(scheduled_at_utc, timezone_name)

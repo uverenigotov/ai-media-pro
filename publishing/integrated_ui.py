@@ -1,12 +1,14 @@
 """Publishing interface for AI MEDIA PRO with confirmed Telegram and VK delivery."""
 from __future__ import annotations
 
+import json
 import os
 import time as _time
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -633,7 +635,6 @@ def render_metricool_connection_panel() -> None:
                 st.caption("Токен управляется в Streamlit Secrets; приложение его не изменяет.")
             elif st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
                 st.session_state.pop(token_key, None)
-                st.session_state.pop(pending_key, None)
                 st.session_state.pop(status_key, None)
                 clear_tokens()
                 st.success("Авторизация Metricool отключена в AI MEDIA PRO Publisher.")
@@ -659,6 +660,226 @@ def _metricool_client_for_publishing() -> MetricoolMCPClient:
             "saved" if persisted else "session_only"
         )
     return MetricoolMCPClient(access_token=access_token)
+
+
+
+
+def _metricool_find_tool(tools: list, *names: str):
+    wanted = {name.casefold() for name in names}
+    return next((tool for tool in tools if tool.name.casefold() in wanted), None)
+
+
+def _metricool_readonly_arguments(
+    tool, *, brand: dict[str, Any], network: str, start_date: date,
+    end_date: date, metrics: list[str] | None = None,
+    timezone_name: str | None = None,
+) -> dict[str, Any]:
+    """Build read-only Metricool arguments from the live MCP tool schema."""
+    schema = tool.input_schema or {}
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        raise MetricoolMCPError("Metricool не вернул схему параметров аналитического инструмента.")
+    brand_id = brand_identifier(brand)
+    timezone_value = str(timezone_name or brand.get("timezone") or "Europe/Moscow")
+    values = {
+        "blogid": brand_id, "brandid": brand_id,
+        "start": start_date.isoformat(), "startdate": start_date.isoformat(),
+        "initdate": start_date.isoformat(), "from": start_date.isoformat(), "fromdate": start_date.isoformat(),
+        "end": end_date.isoformat(), "enddate": end_date.isoformat(), "todate": end_date.isoformat(), "to": end_date.isoformat(),
+        "timezone": quote(timezone_value, safe=""), "timezonename": quote(timezone_value, safe=""),
+        "network": network, "provider": network, "socialnetwork": network,
+        "metric": list(metrics or []), "metrics": list(metrics or []),
+    }
+    arguments: dict[str, Any] = {}
+    for key, prop_schema in properties.items():
+        normalized = "".join(ch for ch in str(key).casefold() if ch.isalnum())
+        if normalized not in values:
+            continue
+        value = values[normalized]
+        prop_type = prop_schema.get("type") if isinstance(prop_schema, dict) else None
+        if prop_type == "integer":
+            value = int(value)
+        elif prop_type == "number":
+            value = float(value)
+        elif prop_type == "string" and normalized in {"metric", "metrics"}:
+            value = ",".join(value)
+        enum = prop_schema.get("enum") if isinstance(prop_schema, dict) else None
+        if isinstance(enum, list) and value not in enum:
+            raise MetricoolMCPError(
+                f"Инструмент Metricool не принимает значение «{value}» для поля {key}. "
+                "Выберите сеть, поддерживаемую этим инструментом."
+            )
+        arguments[key] = value
+    missing = sorted(set(schema.get("required") or []) - set(arguments))
+    if missing:
+        raise MetricoolMCPError(
+            "Не удалось безопасно заполнить обязательные параметры аналитики Metricool: " + ", ".join(missing)
+        )
+    return arguments
+
+
+def _metricool_result_payload(result: dict[str, Any]) -> Any:
+    """Decode MCP text content when it contains JSON; otherwise preserve the text."""
+    structured = result.get("structuredContent")
+    if isinstance(structured, (dict, list)):
+        return structured
+    content = result.get("content")
+    if isinstance(content, list):
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            raw_text = item.get("text")
+            if not isinstance(raw_text, str):
+                continue
+            try:
+                return json.loads(raw_text)
+            except json.JSONDecodeError:
+                return raw_text
+    return result
+
+
+def _metricool_metric_choices(payload: Any) -> dict[str, str]:
+    """Return user-facing subject/metric labels mapped to Metricool metric IDs."""
+    root = payload.get("metrics", payload) if isinstance(payload, dict) else payload
+    choices: dict[str, str] = {}
+    def visit(value: Any, prefix: str = "") -> None:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                visit(nested, f"{prefix} · {key}" if prefix else str(key))
+        elif isinstance(value, (list, tuple)):
+            for nested in value:
+                if isinstance(nested, str):
+                    label = f"{prefix} · {nested}" if prefix else nested
+                    choices[label] = nested
+                else:
+                    visit(nested, prefix)
+        elif isinstance(value, str):
+            choices[prefix or value] = value
+    visit(root)
+    return choices
+
+
+def render_metricool_analytics_panel(default_timezone: str) -> None:
+    """Read-only Metricool analytics using only tools discovered from the live MCP schema."""
+    with st.expander("📊 Аналитика Metricool · только чтение", expanded=False):
+        try:
+            client = _metricool_client_for_publishing()
+        except (MetricoolOAuthError, MetricoolMCPError) as exc:
+            st.caption(f"Аналитика появится после подключения Metricool в этом Publisher: {exc}")
+            return
+        catalog_key = "publishing_metricool_readonly_catalog"
+        brands_key = "publishing_metricool_analytics_brands"
+        if not st.session_state.get(catalog_key) or not st.session_state.get(brands_key):
+            if st.button("Загрузить бренды и возможности аналитики", key="publishing_metricool_load_analytics"):
+                try:
+                    st.session_state[catalog_key] = client.list_tools()
+                    st.session_state[brands_key] = client.parse_brands(client.get_brands())
+                except MetricoolMCPError as exc:
+                    st.error(f"Не удалось получить инструменты/бренды Metricool: {exc}")
+            else:
+                st.caption("Нажмите кнопку, чтобы безопасно прочитать список брендов и доступных read-only инструментов.")
+                return
+        tools = st.session_state.get(catalog_key) or []
+        brands = st.session_state.get(brands_key) or []
+        if not brands:
+            st.warning("Metricool не вернул доступные бренды.")
+            return
+        metrics_tool = _metricool_find_tool(tools, "get_metrics")
+        analytics_tool = _metricool_find_tool(tools, "get_analytics")
+        best_time_tool = _metricool_find_tool(tools, "get_best_time_to_post")
+        if not metrics_tool or not analytics_tool:
+            st.warning("В текущем списке инструментов Metricool не найдены get_metrics и get_analytics.")
+            st.write([tool.name for tool in tools])
+            return
+        brand_labels = [str(b.get("label") or b.get("name") or brand_identifier(b)) for b in brands]
+        selected_brand_label = st.selectbox("Бренд Metricool", options=brand_labels, key="publishing_metricool_analytics_brand")
+        brand = brands[brand_labels.index(selected_brand_label)]
+        connected = sorted(client.connected_networks(brand))
+        if not connected:
+            st.warning("У выбранного бренда Metricool не обнаружены подключённые социальные сети.")
+            return
+        network_labels = {
+            "gmb": "Google Business Profile", "facebook": "Facebook", "instagram": "Instagram",
+            "pinterest": "Pinterest", "youtube": "YouTube", "tiktok": "TikTok",
+            "linkedin": "LinkedIn", "twitter": "X / Twitter", "threads": "Threads", "bluesky": "Bluesky",
+        }
+        selected_network = st.selectbox(
+            "Площадка", options=connected,
+            format_func=lambda value: network_labels.get(value, value.upper()),
+            key="publishing_metricool_analytics_network",
+        )
+        timezone_name = str(brand.get("timezone") or default_timezone)
+        try:
+            today = _today_in_timezone(timezone_name)
+        except ValueError:
+            today = datetime.now(timezone.utc).date()
+        col_start, col_end = st.columns(2)
+        with col_start:
+            start_date = st.date_input("Начало периода", value=today - timedelta(days=7), key="publishing_metricool_analytics_start")
+        with col_end:
+            end_date = st.date_input("Конец периода", value=today, key="publishing_metricool_analytics_end")
+        if start_date > end_date:
+            st.error("Начало периода не может быть позже окончания.")
+            return
+        st.caption(f"Бренд: {selected_brand_label} · часовой пояс: {timezone_name}. Все запросы в этом блоке только читают данные Metricool.")
+        brand_id = brand_identifier(brand)
+        metric_cache_key = f"publishing_metricool_metrics_{brand_id}_{selected_network}"
+        result_cache_key = f"publishing_metricool_analytics_result_{brand_id}_{selected_network}"
+        if st.button("1. Получить доступные показатели", key="publishing_metricool_get_metrics"):
+            try:
+                args = _metricool_readonly_arguments(
+                    metrics_tool, brand=brand, network=selected_network,
+                    start_date=start_date, end_date=end_date, timezone_name=timezone_name,
+                )
+                payload = _metricool_result_payload(client.call_tool(metrics_tool.name, args))
+                choices = _metricool_metric_choices(payload)
+                st.session_state[metric_cache_key] = choices
+                if choices:
+                    st.success(f"Metricool вернул показателей: {len(choices)}.")
+                else:
+                    st.warning("Metricool не вернул список показателей для этой площадки.")
+                    st.json(payload) if isinstance(payload, (dict, list)) else st.write(payload)
+            except (MetricoolMCPError, ValueError, TypeError) as exc:
+                st.error(f"Не удалось получить список показателей: {exc}")
+        metric_choices = st.session_state.get(metric_cache_key) or {}
+        if metric_choices:
+            selected_labels = st.multiselect(
+                "2. Выберите показатели", options=list(metric_choices),
+                key=f"publishing_metricool_selected_metrics_{brand_id}_{selected_network}",
+            )
+            if st.button("3. Получить аналитику", key="publishing_metricool_get_analytics", type="primary", disabled=not selected_labels):
+                try:
+                    selected_metrics = list(dict.fromkeys(metric_choices[label] for label in selected_labels))
+                    args = _metricool_readonly_arguments(
+                        analytics_tool, brand=brand, network=selected_network,
+                        start_date=start_date, end_date=end_date,
+                        metrics=selected_metrics, timezone_name=timezone_name,
+                    )
+                    payload = _metricool_result_payload(client.call_tool(analytics_tool.name, args))
+                    st.session_state[result_cache_key] = {
+                        "brand": selected_brand_label, "network": selected_network,
+                        "start": start_date.isoformat(), "end": end_date.isoformat(), "payload": payload,
+                    }
+                except (MetricoolMCPError, ValueError, TypeError) as exc:
+                    st.error(f"Не удалось получить аналитику Metricool: {exc}")
+        result_record = st.session_state.get(result_cache_key)
+        if isinstance(result_record, dict):
+            st.markdown("#### Результат аналитики")
+            st.caption(f"{result_record.get('brand')} · {result_record.get('network')} · {result_record.get('start')} — {result_record.get('end')}")
+            payload = result_record.get("payload")
+            st.json(payload) if isinstance(payload, (dict, list)) else st.write(payload)
+        if best_time_tool:
+            st.markdown("#### ⏱ Лучшее время публикации")
+            if st.button("Получить рекомендации по времени", key="publishing_metricool_best_time"):
+                try:
+                    args = _metricool_readonly_arguments(
+                        best_time_tool, brand=brand, network=selected_network,
+                        start_date=start_date, end_date=end_date, timezone_name=timezone_name,
+                    )
+                    payload = _metricool_result_payload(client.call_tool(best_time_tool.name, args))
+                    st.json(payload) if isinstance(payload, (dict, list)) else st.write(payload)
+                except (MetricoolMCPError, ValueError, TypeError) as exc:
+                    st.error(f"Metricool не вернул рекомендации по времени: {exc}")
 
 
 def render_metricool_gbp_job_controls(
@@ -738,19 +959,14 @@ def render_metricool_gbp_job_controls(
         st.caption("Для Google Business нужен текст или медиафайл.")
         return
     is_video_media = bool(media_record and media_mime in {"video/mp4", "video/quicktime", "image/gif"})
-    if media_record and not is_video_media and post_text:
-        st.error(
-            "Metricool для Google Business отправляет текстовую публикацию и фото в галерею "
-            "раздельно. Для текстового поста уберите изображение; для фото в галерее "
-            "очистите текст. Это ограничение текущего сценария Metricool."
-        )
+    if is_video_media and not post_text:
+        st.error("Для публикации видео в Google Business Profile через Metricool добавьте текст поста.")
         return
-    if not is_video_media:
-        try:
-            validate_gbp_text(post_text)
-        except ValueError as exc:
-            st.error(str(exc))
-            return
+    try:
+        validate_gbp_text(post_text)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
         st.caption("У задания не указаны дата и время публикации.")
@@ -821,12 +1037,11 @@ def render_metricool_gbp_job_controls(
                 "Яндекс Бридж. Файл и папка не публикуются, ссылка не сохраняется."
             )
             if media_kind == "video":
-                st.caption(
-                    "Для Google Business видео автоматически отправляется в галерею без подписи. "
-                    "Исходный текст сохранён в AI MEDIA PRO и будет использован для остальных выбранных площадок."
-                )
+                st.caption("Видео будет прикреплено к обычной публикации Google Business Profile вместе с текстом.")
+            elif post_text:
+                st.caption("Тип GBP: публикация с фото и текстом.")
             else:
-                st.caption("Тип GBP: публикация с фото и текстом." if post_text else "Тип GBP: фото в галерее профиля.")
+                st.caption("Тип GBP: фото в галерее профиля без текста.")
         else:
             st.caption("Бренд Metricool: Армавиртелеремонт · текстовая публикация без вложений.")
         st.caption(
@@ -963,6 +1178,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         if notice_warning:
             st.warning(notice_warning)
     render_metricool_connection_panel()
+    render_metricool_analytics_panel(default_zone)
     st.caption(
         "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool одним действием · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
