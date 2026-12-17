@@ -117,7 +117,7 @@ jobs:
           PY
       - name: Test overlay logo, audio mixes, dimensions and media formats
         env:
-          PYTHONPATH: video_engine
+          PYTHONPATH: .:video_engine
         run: python video_engine/test_video_overlay_regressions.py
       - name: Render and validate finished-video overlay mode
         env:
