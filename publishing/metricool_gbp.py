@@ -412,13 +412,21 @@ def validate_gbp_video_bytes(data: bytes, mime_type: str) -> dict[str, int]:
 
 
 def find_scheduling_tool(tools: list[MCPTool]) -> MCPTool:
-    candidates = ("create_scheduled_post", "createScheduledPost", "schedule_post", "schedulePost")
+    # Current official Metricool MCP exposes post_schedule_post. Keep older
+    # aliases for compatibility with accounts/server versions that still use them.
+    candidates = (
+        "post_schedule_post",
+        "create_scheduled_post",
+        "createScheduledPost",
+        "schedule_post",
+        "schedulePost",
+    )
     for name in candidates:
         match = next((tool for tool in tools if tool.name == name), None)
         if match:
             return match
     raise MetricoolMCPError(
-        "Metricool не предоставил инструмент create_scheduled_post. "
+        "Metricool не предоставил инструмент post_schedule_post (или совместимый старый вариант). "
         "Проверьте доступность планировщика в подключении MCP."
     )
 
