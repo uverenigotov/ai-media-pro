@@ -73,3 +73,44 @@ def transform_video(
         safe_detail = detail[-1][:300] if detail else "неизвестная ошибка FFmpeg"
         raise RuntimeError(f"Не удалось преобразовать видео: {safe_detail}")
     return destination_path
+
+
+
+def extract_video_thumbnail(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    ffmpeg_exe: str | None = None,
+    timeout: int = 45,
+) -> Path:
+    """Create a small JPEG poster frame without loading the full video into the UI."""
+    source_path = Path(source)
+    destination_path = Path(destination)
+    if not source_path.is_file():
+        raise ValueError("Видео для создания предпросмотра не найдено.")
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = ffmpeg_exe or imageio_ffmpeg.get_ffmpeg_exe()
+    base_command = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(source_path), "-frames:v", "1",
+        "-vf", "scale=640:640:force_original_aspect_ratio=decrease",
+        "-q:v", "4", str(destination_path),
+    ]
+    try:
+        completed = subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-ss", "0.5", "-i", str(source_path), *base_command[7:]],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+        if completed.returncode != 0 or not destination_path.is_file() or destination_path.stat().st_size == 0:
+            destination_path.unlink(missing_ok=True)
+            completed = subprocess.run(
+                base_command, capture_output=True, text=True, timeout=timeout, check=False,
+            )
+    except subprocess.TimeoutExpired as exc:
+        destination_path.unlink(missing_ok=True)
+        raise RuntimeError("Создание кадра предпросмотра видео превысило допустимое время.") from exc
+    if completed.returncode != 0 or not destination_path.is_file() or destination_path.stat().st_size == 0:
+        destination_path.unlink(missing_ok=True)
+        raise RuntimeError("Не удалось создать кадр предпросмотра видео.")
+    return destination_path
