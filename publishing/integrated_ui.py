@@ -57,7 +57,7 @@ from social_connector.vk import (
     store_vk_id_tokens,
     vk_id_user_info,
 )
-from publishing.video_transform import VIDEO_FORMATS, transform_video
+from publishing.video_transform import VIDEO_FORMATS, extract_video_thumbnail, transform_video
 from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
@@ -1438,6 +1438,35 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
     )
 
+    if uploaded_media is not None:
+        upload_size = int(getattr(uploaded_media, "size", 0) or len(uploaded_media.getvalue()))
+        upload_mime = _clean_text(getattr(uploaded_media, "type", "")).lower()
+        st.info(
+            f"Файл выбран и готов к сохранению: **{uploaded_media.name}** · "
+            f"{upload_size / (1024 * 1024):.2f} МБ"
+        )
+        if upload_mime.startswith("video/") or Path(uploaded_media.name).suffix.lower() in {".mp4", ".mov", ".avi"}:
+            try:
+                import tempfile
+
+                with tempfile.TemporaryDirectory(prefix="aimp-upload-preview-") as preview_dir:
+                    source_preview = Path(preview_dir) / Path(uploaded_media.name).name
+                    poster_preview = Path(preview_dir) / "video-poster.jpg"
+                    source_preview.write_bytes(uploaded_media.getvalue())
+                    extract_video_thumbnail(source_preview, poster_preview)
+                    st.image(
+                        poster_preview.read_bytes(),
+                        caption="Кадр из выбранного видео · файл будет сохранён целиком",
+                        use_container_width=True,
+                    )
+            except Exception as exc:
+                st.caption(f"Видео выбрано ({upload_size / (1024 * 1024):.2f} МБ); кадр предпросмотра пока недоступен: {exc}")
+        elif upload_mime.startswith("image/") or Path(uploaded_media.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+            try:
+                st.image(uploaded_media.getvalue(), caption="Выбранное изображение", use_container_width=True)
+            except Exception:
+                st.caption("Изображение выбрано; его предпросмотр пока недоступен.")
+
     yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
     for item in yandex_media_files:
         name = _clean_text(item.get("name") or item.get("filename")) or "Файл"
@@ -1746,39 +1775,53 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     if job.get("source_post_id") else "Создано без исходного поста"
                 )
                 st.caption(job["caption"][:260] if job["caption"] else "Без текста")
-                st.caption(f"Медиа: {job.get('media_name') or 'не прикреплено'}")
                 media_record = media_by_key.get(str(job.get("media_key") or ""))
-                if media_record and str(media_record.get("mime_type") or "").startswith(("image/", "video/")):
-                    media_key = str(media_record["media_key"])
+                if media_record:
+                    media_name = str(media_record.get("original_name") or job.get("media_name") or "Медиафайл")
                     media_size = int(media_record.get("size_bytes") or 0)
                     media_type = str(media_record.get("mime_type") or "")
-                    if media_key not in preview_bytes_by_key:
-                        if media_size > 20 * 1024 * 1024:
-                            preview_bytes_by_key[media_key] = b""
-                        else:
+                    st.caption(
+                        f"Вложение: {media_name} · {media_size / (1024 * 1024):.2f} МБ"
+                        if media_size else f"Вложение: {media_name}"
+                    )
+                    if media_type.startswith(("image/", "video/")):
+                        media_key = str(media_record["media_key"])
+                        if media_key not in preview_bytes_by_key:
                             try:
                                 with materialize_media(media_dir, media_record) as preview_path:
-                                    preview_bytes_by_key[media_key] = preview_path.read_bytes()
-                            except (OSError, ValueError):
+                                    if media_type.startswith("video/"):
+                                        import tempfile
+
+                                        with tempfile.TemporaryDirectory(prefix="aimp-queue-poster-") as preview_dir:
+                                            poster_path = Path(preview_dir) / "video-poster.jpg"
+                                            extract_video_thumbnail(preview_path, poster_path)
+                                            preview_bytes_by_key[media_key] = poster_path.read_bytes()
+                                    else:
+                                        preview_bytes_by_key[media_key] = preview_path.read_bytes()
+                            except Exception:
                                 preview_bytes_by_key[media_key] = b""
-                    preview_data = preview_bytes_by_key[media_key]
-                    if preview_data:
-                        try:
-                            if media_type.startswith("image/"):
+                        preview_data = preview_bytes_by_key[media_key]
+                        if preview_data:
+                            try:
                                 st.image(
                                     preview_data,
-                                    caption=media_record.get("original_name") or "Прикреплённое изображение",
+                                    caption=(
+                                        f"Кадр из видео: {media_name}"
+                                        if media_type.startswith("video/")
+                                        else media_name
+                                    ),
                                     use_container_width=True,
                                 )
-                            else:
-                                st.video(preview_data, format=media_type)
-                                st.caption(media_record.get("original_name") or "Прикреплённое видео")
-                        except Exception:
-                            st.caption("Файл прикреплён, но предпросмотр недоступен.")
-                    elif media_size > 20 * 1024 * 1024:
-                        st.caption("Предпросмотр скрыт: файл больше 20 МБ.")
-                    else:
-                        st.caption("Предпросмотр временно недоступен; файл остаётся прикреплённым.")
+                            except Exception:
+                                st.caption("Файл прикреплён; изображение предпросмотра недоступно.")
+                        elif media_type.startswith("video/"):
+                            st.caption("Видео указано во вложении, но кадр предпросмотра сейчас недоступен.")
+                        else:
+                            st.caption("Изображение прикреплено, но предпросмотр сейчас недоступен.")
+                elif job.get("media_name"):
+                    st.warning(f"В задании указано вложение «{job['media_name']}», но запись о файле в медиатеке не найдена.")
+                else:
+                    st.caption("Медиафайл не прикреплён.")
                 st.caption(
                     f"UTC: {job.get('scheduled_at_utc') or 'не задано'} · "
                     f"часовой пояс: {job['timezone_name']}"
