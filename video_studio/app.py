@@ -60,7 +60,7 @@ div.stButton>button,div.stDownloadButton>button{border-radius:10px;font-weight:6
 .timeline-track{position:relative;flex:1;height:32px;background:#0b1525;border:1px solid #334155;border-radius:6px;overflow:hidden}
 .timeline-clip{position:absolute;top:3px;height:24px;border-radius:4px;padding:4px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:white;font-size:11px;box-sizing:border-box}
 [data-testid="stVideo"]{width:100%!important;max-width:100%!important}
-[data-testid="stVideo"] video{width:100%!important;max-width:100%!important;max-height:72vh!important;height:auto!important;min-height:260px;object-fit:contain!important}
+[data-testid="stVideo"] video{width:100%!important;max-width:100%!important;max-height:78vh!important;height:auto!important;min-height:0!important;object-fit:contain!important}
 .timeline-scale{display:flex;justify-content:space-between;color:#94a3b8;font-size:10px;margin-left:46px}
 
 /* Readable, touch-friendly controls and a genuinely visible preview */
@@ -675,10 +675,13 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=T
         except Exception as exc:
             st.error(f"Не удалось подготовить предпросмотр: {exc}")
 
+    # Keep the player proportional to the selected output frame: 9:16 gets a portrait player.
+    player_width = min(900, max(320, round(720 * selected_width / selected_height)))
+
     if st.session_state.get("studio_preview"):
         st.subheader("Предпросмотр текущего монтажа")
         if st.session_state.get("studio_preview_signature") == edit_signature:
-            st.video(st.session_state.studio_preview, width=900)
+            st.video(st.session_state.studio_preview, width=player_width)
         else:
             st.warning("Монтаж изменился после последнего предпросмотра. Нажми «Обновить предпросмотр», чтобы увидеть актуальную версию.")
 
@@ -700,7 +703,7 @@ with st.expander("5. Предпросмотр и экспорт MP4", expanded=T
         st.header("6. Готовый MP4")
         if st.session_state.get("studio_output_signature") == edit_signature:
             video_data = st.session_state.studio_output
-            st.video(video_data, width=900)
+            st.video(video_data, width=player_width)
             st.download_button(
                 "⬇️ Скачать готовый MP4",
                 data=video_data,
