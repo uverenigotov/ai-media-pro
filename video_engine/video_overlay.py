@@ -440,6 +440,37 @@ def render_video_overlay_mode(workdir: str) -> None:
         st.warning("Сначала выберите видео на Яндекс.Диске или загрузите его с компьютера.")
         return
 
+    # На компьютере оставляем компактный предпросмотр (1/3 ширины),
+    # а на узком экране телефона разворачиваем плеер на всю ширину.
+    # CSS ограничен горизонтальными блоками, содержащими именно st.video.
+    st.markdown(
+        """
+        <style>
+        @media (max-width: 700px) {
+          div[data-testid="stHorizontalBlock"]:has(div[data-testid="stVideo"]) {
+            display: flex !important;
+            flex-wrap: wrap !important;
+          }
+          div[data-testid="stHorizontalBlock"]:has(div[data-testid="stVideo"]) > div[data-testid="column"]:has(div[data-testid="stVideo"]) {
+            display: block !important;
+            flex: 1 1 100% !important;
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+          }
+          div[data-testid="stHorizontalBlock"]:has(div[data-testid="stVideo"]) > div[data-testid="column"]:not(:has(div[data-testid="stVideo"])) {
+            display: none !important;
+          }
+          div[data-testid="stVideo"], div[data-testid="stVideo"] video {
+            width: 100% !important;
+            max-width: 100% !important;
+          }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     try:
         metadata = probe_video(video_path)
         # Keep the source preview compact so it does not dominate the editing controls.
