@@ -17,14 +17,17 @@ TABLE_NAME = "social_connector_vk_tokens"
 
 
 def _secret_value(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if value:
-        return value
+    """Read Streamlit Secrets first; use environment variables only as fallback."""
     try:
         import streamlit as st
-        return str(st.secrets.get(name, "")).strip()
+        value = st.secrets.get(name)
+        if value is not None:
+            value = str(value).strip()
+            if value:
+                return value
     except Exception:
-        return ""
+        pass
+    return os.getenv(name, "").strip()
 
 
 def _fernet():
