@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import unittest
+from io import BytesIO
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from social_connector.vk import (
@@ -364,3 +366,24 @@ class VkAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_http_401_is_reported_as_auth_error_without_leaking_credentials(self):
+        token = "private-vk-token"
+
+        def fake_open(request, timeout):
+            body = json.dumps({
+                "error": {"error_code": 5, "error_msg": "invalid access token"}
+            }).encode("utf-8")
+            raise HTTPError(request.full_url, 401, "Unauthorized", {}, BytesIO(body))
+
+        with self.assertRaisesRegex(VkAdapterError, "недействителен, истёк") as caught:
+            verify_vk_connection(token=token, opener=fake_open)
+        self.assertNotIn(token, str(caught.exception))
+
+    def test_http_403_has_permission_diagnostic(self):
+        def fake_open(request, timeout):
+            raise HTTPError(request.full_url, 403, "Forbidden", {}, BytesIO(b"{}"))
+
+        with self.assertRaisesRegex(VkAdapterError, "недостаточно прав"):
+            verify_vk_connection(token="private-vk-token", opener=fake_open)
