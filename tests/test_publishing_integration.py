@@ -324,6 +324,53 @@ class PublishingIntegrationTests(unittest.TestCase):
                 publish_vk_draft_job(self.db, job)
             send_again.assert_not_called()
 
+    def test_vk_success_is_not_reported_as_unconfirmed_when_queue_write_fails(self):
+        from publishing.integrated_ui import VkAdapterError
+
+        create_jobs(
+            self.db, platforms=["vk"], title="VK persistence test",
+            caption="Post body", status="draft",
+        )
+        job = list_jobs(self.db)[0]
+        with (
+            patch(
+                "publishing.integrated_ui.publish_vk_community_post",
+                return_value={"group_id": "456", "post_id": 991, "url": "https://vk.com/wall-456_991"},
+            ) as send,
+            patch("publishing.integrated_ui.mark_published", side_effect=RuntimeError("database write failed")),
+            patch("publishing.integrated_ui.mark_failed") as mark_failed,
+        ):
+            with self.assertRaisesRegex(VkAdapterError, "VK подтвердил публикацию №991"):
+                publish_vk_draft_job(self.db, job)
+
+        send.assert_called_once()
+        self.assertEqual(mark_failed.call_args.kwargs["error_code"], "VK_PUBLISHED_STATE_SAVE_FAILED")
+        self.assertIn("Не отправляйте этот пост повторно", mark_failed.call_args.kwargs["safe_error_message"])
+
+    def test_telegram_success_is_not_reported_as_unconfirmed_when_queue_write_fails(self):
+        from publishing.telegram import TelegramAdapterError
+
+        create_jobs(
+            self.db, platforms=["telegram"], title="Telegram persistence test",
+            caption="Message body", status="draft",
+        )
+        job = list_jobs(self.db)[0]
+        with (
+            patch("publishing.integrated_ui.is_telegram_configured", return_value=True),
+            patch(
+                "publishing.integrated_ui.publish_telegram_job",
+                return_value={"message_id": 654, "chat_id": -100123},
+            ) as send,
+            patch("publishing.integrated_ui.mark_published", side_effect=RuntimeError("database write failed")),
+            patch("publishing.integrated_ui.mark_failed") as mark_failed,
+        ):
+            with self.assertRaisesRegex(TelegramAdapterError, "Telegram подтвердил отправку сообщения 654"):
+                publish_telegram_draft_job(self.db, job)
+
+        send.assert_called_once()
+        self.assertEqual(mark_failed.call_args.kwargs["error_code"], "TELEGRAM_PUBLISHED_STATE_SAVE_FAILED")
+        self.assertIn("Не отправляйте сообщение повторно", mark_failed.call_args.kwargs["safe_error_message"])
+
     def test_manual_vk_publish_requires_user_media_authorization_for_attachments(self):
         with patch("publishing.integrated_ui.publish_vk_community_post") as send:
             with self.assertRaisesRegex(ValueError, "отдельную авторизацию VK"):
