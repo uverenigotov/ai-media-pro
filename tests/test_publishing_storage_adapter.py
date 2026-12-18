@@ -107,7 +107,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             YandexDiskBridge._safe_remote_path("disk:/Другие документы/private.mp4")
 
     def test_remote_file_info_uses_download_link_operation(self):
-        os.environ["PUBLISHING_YANDEX_DISK_BRIDGE_API_KEY"] = "test-key"
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
         payload = {
             "ok": True,
             "filename": "LG 42 лайт меньше.mp4",
@@ -128,7 +128,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         })
 
     def test_remote_file_download_uses_download_link_operation(self):
-        os.environ["PUBLISHING_YANDEX_DISK_BRIDGE_API_KEY"] = "test-key"
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
         payload = {
             "ok": True,
             "filename": "LG 42 лайт меньше.mp4",
