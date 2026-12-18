@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 from publishing.media_store import _secret_value
 from publishing.telegram import _secret_value as telegram_secret_value
+from social_connector.vk import _secret_value as vk_secret_value
+from social_connector.vk_token_store import _secret_value as vk_store_secret_value
 
 
 class PublishingSecretPrecedenceTests(unittest.TestCase):
@@ -80,3 +82,34 @@ class PublishingSecretPrecedenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_vk_streamlit_secret_takes_precedence_over_stale_environment_value(self):
+        fake_streamlit = types.SimpleNamespace(
+            secrets={"SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN": "current-vk-secret"}
+        )
+        with patch.dict(
+            os.environ,
+            {"SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN": "stale-vk-secret"},
+            clear=False,
+        ), patch.dict(sys.modules, {"streamlit": fake_streamlit}):
+            self.assertEqual(
+                vk_secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN"),
+                "current-vk-secret",
+            )
+            self.assertEqual(
+                vk_store_secret_value("SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN"),
+                "current-vk-secret",
+            )
+
+    def test_vk_environment_is_fallback_when_streamlit_secret_is_missing(self):
+        fake_streamlit = types.SimpleNamespace(secrets={})
+        with patch.dict(
+            os.environ,
+            {"SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY": "environment-fallback"},
+            clear=False,
+        ), patch.dict(sys.modules, {"streamlit": fake_streamlit}):
+            self.assertEqual(
+                vk_store_secret_value("SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY"),
+                "environment-fallback",
+            )
