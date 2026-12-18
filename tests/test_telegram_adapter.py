@@ -409,5 +409,23 @@ class TelegramAdapterTests(unittest.TestCase):
             )
 
 
+    def test_channel_creator_is_allowed_to_publish(self):
+        payloads = iter([
+            {"ok": True, "result": {"id": 55, "username": "publishing_bot"}},
+            {"ok": True, "result": {"id": -100123, "type": "channel", "title": "AI MEDIA PRO"}},
+            {"ok": True, "result": {"status": "creator", "user": {"id": 55}}},
+        ])
+
+        def fake_open(request, timeout):
+            return FakeResponse(next(payloads))
+
+        result = verify_telegram_connection(
+            token="publishing-test-token",
+            chat_id="-100123",
+            opener=fake_open,
+        )
+        self.assertTrue(result["can_publish"])
+
+
 if __name__ == "__main__":
     unittest.main()
