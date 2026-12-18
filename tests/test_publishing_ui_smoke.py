@@ -223,6 +223,8 @@ class PublishingUiSmokeTests(unittest.TestCase):
                 "publishing.integrated_ui.check_connection",
                 return_value={
                     "total": 16,
+                    "files_count": 16,
+                    "folders_count": 0,
                     "upload_link_checked": True,
                     "download_link_checked": True,
                     "upload_bytes_sent": False,
@@ -249,7 +251,7 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         storage_check.assert_called_once()
-        self.assertTrue(any("Папка доступна · файлов: 16." in item.value for item in app.success))
+        self.assertTrue(any("Папка доступна · элементов: 16 (файлов в выборке: 16, папок: 0)." in item.value for item in app.success))
         self.assertTrue(any("ссылка загрузки: успешно" in item.value for item in app.caption))
         self.assertTrue(any("ссылка скачивания: успешно" in item.value for item in app.caption))
         self.assertTrue(any("PUT не выполнялась" in item.value for item in app.info))
