@@ -301,5 +301,59 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(self.media_dir.parent.is_dir())
 
 
+    def test_metricool_live_analytics_tool_arguments_match_current_schema(self):
+        from datetime import date
+        from types import SimpleNamespace
+        from publishing.integrated_ui import _metricool_readonly_arguments
+
+        brand = {"id": 8575783, "timezone": "Europe/Moscow"}
+        available_metrics_tool = SimpleNamespace(input_schema={
+            "properties": {
+                "network": {"type": "string", "enum": ["googleBusinessProfile", "facebook"]},
+            },
+            "required": [],
+        })
+        available_args = _metricool_readonly_arguments(
+            available_metrics_tool, brand=brand, network="gmb",
+            start_date=date(2026, 12, 1), end_date=date(2026, 12, 7),
+        )
+        self.assertEqual(available_args, {"network": "googleBusinessProfile"})
+
+        analytics_tool = SimpleNamespace(input_schema={
+            "properties": {
+                "brandId": {"type": "string"},
+                "metrics": {"type": "array", "items": {"type": "string"}},
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+            },
+            "required": ["brandId", "metrics", "from", "to"],
+        })
+        analytics_args = _metricool_readonly_arguments(
+            analytics_tool, brand=brand, network="gmb",
+            start_date=date(2026, 12, 1), end_date=date(2026, 12, 7),
+            metrics=["GMEV12", "GMPO10"], timezone_name="Europe/Moscow",
+        )
+        self.assertEqual(analytics_args["brandId"], "8575783")
+        self.assertEqual(analytics_args["metrics"], ["GMEV12", "GMPO10"])
+        self.assertEqual(analytics_args["from"], "2026-12-01T00:00:00+03:00")
+        self.assertEqual(analytics_args["to"], "2026-12-07T23:59:59+03:00")
+
+    def test_metricool_metric_catalog_uses_field_ids_and_skips_deprecated_metrics(self):
+        from publishing.integrated_ui import _metricool_metric_choices
+
+        payload = [
+            {"fieldId": "GMEV12", "metricLabel": "GBP Evolution > Reviews Rating", "description": "Average rating"},
+            {"fieldId": "GMEV13", "metricLabel": "GBP Evolution > Reviews Count", "description": "Number of reviews"},
+            {"fieldId": "GMEV01", "metricLabel": "Deprecated: old metric", "description": "Do not use"},
+        ]
+        choices = _metricool_metric_choices(payload)
+        self.assertEqual(
+            choices,
+            {
+                "GBP Evolution > Reviews Rating · GMEV12": "GMEV12",
+                "GBP Evolution > Reviews Count · GMEV13": "GMEV13",
+            },
+        )
+
 if __name__ == "__main__":
     unittest.main()
