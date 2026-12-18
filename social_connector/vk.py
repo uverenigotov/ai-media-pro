@@ -492,6 +492,18 @@ def poll_vk_community_longpoll_once(
         send = opener or urlopen
         with send(request, timeout=wait + 10) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code == 401:
+            detail = "VK отклонил запрос Long Poll (HTTP 401)."
+        elif exc.code == 403:
+            detail = "VK запретил доступ к Long Poll (HTTP 403). Проверьте права сообщества."
+        elif exc.code == 429:
+            detail = "VK ограничил запросы Long Poll (HTTP 429). Повторите позже."
+        elif exc.code >= 500:
+            detail = f"Сервис Long Poll временно недоступен (HTTP {exc.code})."
+        else:
+            detail = f"Сервер Long Poll вернул HTTP {exc.code}."
+        raise VkAdapterError(detail) from exc
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError(
             "Не удалось получить события Long Poll. Проверьте соединение и повторите проверку."
@@ -682,6 +694,16 @@ def _oauth_post(
         send = opener or urlopen
         with send(request, timeout=20) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code in {401, 403}:
+            detail = "VK ID отклонил авторизацию или обмен токена. Проверьте настройки приложения и начните вход заново."
+        elif exc.code == 429:
+            detail = "VK ID временно ограничил запросы. Повторите вход позже."
+        elif exc.code >= 500:
+            detail = f"Сервис VK ID временно недоступен (HTTP {exc.code}). Повторите вход позже."
+        else:
+            detail = f"VK ID вернул HTTP {exc.code} при обмене токена. Проверьте настройки приложения."
+        raise VkAdapterError(detail) from exc
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError("VK ID не ответил на запрос авторизации. Повторите вход позже.") from exc
     if not isinstance(payload, dict):
@@ -796,6 +818,16 @@ def vk_id_user_info(
         send = opener or urlopen
         with send(request, timeout=15) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code in {401, 403}:
+            detail = "VK ID не разрешил чтение профиля. Проверьте пользовательскую авторизацию."
+        elif exc.code == 429:
+            detail = "VK ID временно ограничил запросы профиля. Повторите позже."
+        elif exc.code >= 500:
+            detail = f"Сервис VK ID временно недоступен (HTTP {exc.code})."
+        else:
+            detail = f"VK ID вернул HTTP {exc.code} при чтении профиля."
+        raise VkAdapterError(detail) from exc
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError("Не удалось получить профиль VK ID. Повторите проверку позже.") from exc
     if not isinstance(payload, dict) or payload.get("error"):
