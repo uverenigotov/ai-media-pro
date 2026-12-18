@@ -219,7 +219,15 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         with (
             patch("publishing.integrated_ui.get_storage_provider", return_value="yandex_disk"),
-            patch("publishing.integrated_ui.check_connection", return_value={"total": 16}) as storage_check,
+            patch(
+                "publishing.integrated_ui.check_connection",
+                return_value={
+                    "total": 16,
+                    "upload_link_checked": True,
+                    "download_link_checked": True,
+                    "upload_bytes_sent": False,
+                },
+            ) as storage_check,
             patch(
                 "publishing.integrated_ui.initialize_queue",
                 side_effect=RuntimeError("simulated queue initialization failure"),
@@ -241,7 +249,10 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         storage_check.assert_called_once()
-        self.assertTrue(any("Хранилище доступно · файлов: 16." in item.value for item in app.success))
+        self.assertTrue(any("Папка доступна · файлов: 16." in item.value for item in app.success))
+        self.assertTrue(any("ссылка загрузки: успешно" in item.value for item in app.caption))
+        self.assertTrue(any("ссылка скачивания: успешно" in item.value for item in app.caption))
+        self.assertTrue(any("PUT не выполнялась" in item.value for item in app.info))
 
     def test_schedule_controls_appear_immediately_when_mode_changes(self):
         from streamlit.testing.v1 import AppTest
