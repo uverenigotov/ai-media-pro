@@ -6,6 +6,7 @@ from pathlib import Path
 from publishing.metricool_store import (
     complete_gbp_schedule,
     get_gbp_schedule,
+    mark_gbp_schedule_failed,
     mark_gbp_schedule_unknown,
     reserve_gbp_schedule,
 )
@@ -44,6 +45,22 @@ class MetricoolStoreTests(unittest.TestCase):
             self.assertFalse(reserved_third)
             self.assertEqual(existing_third["status"], "scheduled")
             self.assertEqual(existing_third["request_fingerprint"], "fingerprint-1")
+
+    def test_explicit_provider_failure_is_recorded_separately_and_blocks_same_job_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = str(Path(directory) / "publishing.sqlite3")
+            reserve_gbp_schedule(
+                db_path, "job-failed", "fingerprint-failed", "2026-12-13T00:35:00+00:00"
+            )
+            mark_gbp_schedule_failed(db_path, "job-failed", "Metricool rejected: INVALID_ARGUMENT.")
+            stored = get_gbp_schedule(db_path, "job-failed")
+            self.assertEqual(stored["status"], "failed")
+            self.assertEqual(stored["safe_error_message"], "Metricool rejected: INVALID_ARGUMENT.")
+            reserved, existing = reserve_gbp_schedule(
+                db_path, "job-failed", "fingerprint-failed", "2026-12-13T00:35:00+00:00"
+            )
+            self.assertFalse(reserved)
+            self.assertEqual(existing["status"], "failed")
 
     def test_unknown_result_blocks_duplicate_retry(self):
         with tempfile.TemporaryDirectory() as directory:
