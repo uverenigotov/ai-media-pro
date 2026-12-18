@@ -35,7 +35,7 @@ The deployed Cloud Function supports four actions:
 - `download_link` — return a temporary HTTPS download URL for any supported file size.
 - `upload_link` — return a short-lived signed URL for direct HTTP PUT.
 
-The Bridge itself stores `YANDEX_DISK_TOKEN` and `BRIDGE_API_KEY) as Yandex Cloud environment variables. The Publisher sends `X-API-Key) only to the Bridge; the key is never forwarded to signed Yandex URLs.
+The Bridge itself stores `YANDEX_DISK_TOKEN` and `BRIDGE_API_KEY` as Yandex Cloud environment variables. The Publisher sends `X-API-Key` only to the Bridge; the key is never forwarded to signed Yandex URLs.
 
 ## Non-destructive diagnostics
 
@@ -63,7 +63,7 @@ The database stores publication records and media metadata. It does not store si
 
 ## Bridge source maintenance
 
-The source file is `cloud_functions/yandex_disk_bridge/index.py`. It now includes `list`, `get`, `download_link`, and `upload_link), matching the deployed user's supplied function contract. Updating the GitHub source does not deploy the Cloud Function. Do not redeploy or modify Yandex Cloud environment variables without explicit approval.
+The source file is `cloud_functions/yandex_disk_bridge/index.py`. It now includes `list`, `get`, `download_link`, and `upload_link`, matching the deployed user's supplied function contract. Updating the GitHub source does not deploy the Cloud Function. Do not redeploy or modify Yandex Cloud environment variables without explicit approval.
 
 The Bridge has no delete/move/copy action. No automatic remote cleanup is enabled.
 
