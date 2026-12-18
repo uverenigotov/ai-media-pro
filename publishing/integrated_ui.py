@@ -2175,10 +2175,19 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     if delivery else JOB_LABELS.get(job["status"], job["status"])
                 )
                 st.write(status)
+                confirmed_but_unrecorded = bool(
+                    delivery
+                    and delivery.get("last_error_code") in {
+                        "VK_PUBLISHED_STATE_SAVE_FAILED",
+                        "TELEGRAM_PUBLISHED_STATE_SAVE_FAILED",
+                    }
+                )
                 if delivery:
                     st.caption(f"Попытки отправки: {delivery['attempts']}")
                     if delivery.get("safe_error_message"):
                         st.caption(delivery["safe_error_message"])
+                    if confirmed_but_unrecorded:
+                        st.error("Площадка подтвердила отправку, но очередь не сохранила обычный статус. Повторная отправка заблокирована.")
                     if delivery.get("remote_url"):
                         st.link_button("Открыть публикацию VK", delivery["remote_url"])
                 if (
@@ -2186,10 +2195,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     and (
                         (job.get("status") == "draft" and delivery is None)
                         or (job.get("status") == "planned" and (delivery is None or delivery.get("status") == "pending"))
-                        or (delivery and delivery.get("status") == "failed")
+                        or (delivery and delivery.get("status") == "failed" and not confirmed_but_unrecorded)
                     )
                 ):
-                    retry_mode = bool(delivery and delivery.get("status") == "failed")
+                    retry_mode = bool(delivery and delivery.get("status") == "failed" and not confirmed_but_unrecorded)
                     if not is_vk_community_configured():
                         st.caption("Отправка недоступна: не настроен токен сообщества VK.")
                     elif job.get("media_key") and not _vk_media_token_available(st.session_state.get(vk_oauth_key) or get_vk_id_tokens()):
@@ -2245,10 +2254,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     and (
                         (job.get("status") == "draft" and delivery is None)
                         or (job.get("status") == "planned" and (delivery is None or delivery.get("status") == "pending"))
-                        or (delivery and delivery.get("status") == "failed")
+                        or (delivery and delivery.get("status") == "failed" and not confirmed_but_unrecorded)
                     )
                 ):
-                    retry_mode = bool(delivery and delivery.get("status") == "failed")
+                    retry_mode = bool(delivery and delivery.get("status") == "failed" and not confirmed_but_unrecorded)
                     if not is_telegram_configured():
                         st.caption("Отправка недоступна: Telegram Publishing не подключён.")
                     else:
