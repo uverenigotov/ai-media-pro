@@ -63,6 +63,10 @@ def run_telegram_worker(
             # delivery attempt and removed when the context exits.
             with media_context as media_path:
                 remote = publish_job(job, media_path)
+            if not isinstance(remote, dict) or not remote.get("message_id"):
+                raise TelegramAdapterError(
+                    "Telegram не вернул ID подтверждённого сообщения. Проверьте канал перед повторной отправкой."
+                )
         except (TelegramAdapterError, StorageAdapterError, OSError, ValueError) as exc:
             safe_message = (
                 str(exc) if isinstance(exc, (TelegramAdapterError, StorageAdapterError))
