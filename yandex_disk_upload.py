@@ -15,7 +15,7 @@ from yandex_disk_bridge import (
     _safe_filename,
 )
 
-YANDEX_UPLOAD_HOST_SUFFIXES = (".yandex.net", ".yandex.ru", ".yandex.com")
+YANDEX_UPLOAD_HOST_SUFFIXES = (".yandex.net", ".yandex.ru")
 
 
 def upload_file_to_yandex_disk(
@@ -69,7 +69,10 @@ def upload_file_to_yandex_disk(
         raise YandexDiskBridgeError("Яндекс Диск не подтвердил подготовку загрузки.")
     if payload.get("method") != "PUT":
         raise YandexDiskBridgeError("Мост вернул неподдерживаемый метод загрузки.")
-    if payload.get("path") != relative_path:
+    returned_path = payload.get("path")
+    # The deployed Bridge contract returns method + upload_url only. If a
+    # future Bridge echoes the path, still verify it rather than trusting it.
+    if returned_path not in (None, relative_path):
         raise YandexDiskBridgeError("Путь в ответе моста не совпадает с запрошенным.")
 
     upload_url = payload.get("upload_url")
@@ -92,6 +95,17 @@ def upload_file_to_yandex_disk(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            final_url = response.geturl() if hasattr(response, "geturl") else upload_url
+            final = urlparse(final_url or "")
+            final_host = (final.hostname or "").lower()
+            if (
+                final.scheme != "https"
+                or not any(final_host.endswith(suffix) for suffix in YANDEX_UPLOAD_HOST_SUFFIXES)
+                or final.username
+                or final.password
+                or final.fragment
+            ):
+                raise YandexDiskBridgeError("Сервер загрузки перенаправил запрос на небезопасный адрес.")
             status = int(response.status)
     except urllib.error.HTTPError as exc:
         if exc.code == 409 and not overwrite:
@@ -111,7 +125,7 @@ def upload_file_to_yandex_disk(
             f"Не удалось передать файл на Яндекс Диск: {exc.reason}"
         ) from exc
 
-    if status not in (201, 202):
+    if status not in (200, 201, 202):
         raise YandexDiskBridgeError(
             f"Яндекс Диск вернул неожиданный статус загрузки: HTTP {status}."
         )
