@@ -1,0 +1,149 @@
+"""Contract tests for the deployable Yandex Cloud Disk Bridge source."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+BRIDGE_PATH = Path(__file__).resolve().parents[1] / "cloud_functions" / "yandex_disk_bridge" / "index.py"
+SPEC = importlib.util.spec_from_file_location("aimp_yandex_disk_cloud_function", BRIDGE_PATH)
+bridge = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(bridge)
+
+
+class YandexDiskCloudFunctionTests(unittest.TestCase):
+    def invoke(self, action, payload=None):
+        data = {"action": action, **(payload or {})}
+        event = {
+            "httpMethod": "POST",
+            "headers": {"X-API-Key": "bridge-test-key"},
+            "body": json.dumps(data),
+        }
+        response = bridge.handler(event, None)
+        return response["statusCode"], json.loads(response["body"])
+
+    def setUp(self):
+        self.env = patch.dict(os.environ, {
+            "YANDEX_DISK_TOKEN": "disk-test-token",
+            "BRIDGE_API_KEY": "bridge-test-key",
+        })
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_upload_link_returns_only_a_yandex_signed_put_url(self):
+        captured = []
+
+        def disk_request(url, token):
+            captured.append((url, token))
+            return json.dumps({
+                "href": "https://uploader.disk.yandex.net/signed-token",
+                "method": "PUT",
+            }).encode()
+
+        with patch.object(bridge, "disk_request", side_effect=disk_request):
+            status, body = self.invoke("upload_link", {
+                "path": "publishing_test.png",
+                "content_type": "image/png",
+                "overwrite": False,
+            })
+
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["method"], "PUT")
+        self.assertEqual(body["upload_url"], "https://uploader.disk.yandex.net/signed-token")
+        self.assertIn("/upload?", captured[0][0])
+        self.assertIn("disk%3A%2F%D0%A1%D0%BA%D1%80%D0%B8%D0%BD%D1%8B%2Fpublishing_test.png", captured[0][0])
+        self.assertEqual(captured[0][1], "disk-test-token")
+
+    def test_download_link_returns_signed_url_for_small_and_large_files(self):
+        calls = []
+
+        def disk_request(url, token):
+            calls.append(url)
+            if "resources/download?" not in url:
+                return json.dumps({
+                    "type": "file",
+                    "mime_type": "image/png",
+                    "size": 1024,
+                    "modified": "2026-12-18T00:00:00Z",
+                }).encode()
+            return json.dumps({"href": "https://downloader.disk.yandex.ru/signed-file"}).encode()
+
+        with patch.object(bridge, "disk_request", side_effect=disk_request):
+            status, body = self.invoke("download_link", {"path": "small.png"})
+
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertFalse(body["inline"])
+        self.assertEqual(body["size"], 1024)
+        self.assertEqual(body["download_url"], "https://downloader.disk.yandex.ru/signed-file")
+        self.assertEqual(len(calls), 2)
+
+    def test_upload_link_rejects_mime_extension_mismatch_before_yandex_call(self):
+        with patch.object(bridge, "disk_request") as disk_request:
+            status, body = self.invoke("upload_link", {
+                "path": "wrong.png",
+                "content_type": "image/jpeg",
+            })
+        self.assertEqual(status, 400)
+        self.assertFalse(body["ok"])
+        disk_request.assert_not_called()
+
+    def test_upload_link_rejects_untrusted_signed_host(self):
+        with patch.object(
+            bridge,
+            "disk_request",
+            return_value=json.dumps({
+                "href": "https://attacker.example/upload",
+                "method": "PUT",
+            }).encode(),
+        ):
+            status, body = self.invoke("upload_link", {
+                "path": "publishing_test.png",
+                "content_type": "image/png",
+            })
+        self.assertEqual(status, 502)
+        self.assertFalse(body["ok"])
+
+    def test_download_link_rejects_untrusted_signed_host(self):
+        def disk_request(url, token):
+            if "resources/download?" not in url:
+                return json.dumps({
+                    "type": "file", "mime_type": "image/png", "size": 1024,
+                }).encode()
+            return json.dumps({"href": "https://attacker.example/file"}).encode()
+
+        with patch.object(bridge, "disk_request", side_effect=disk_request):
+            status, body = self.invoke("download_link", {"path": "small.png"})
+        self.assertEqual(status, 502)
+        self.assertFalse(body["ok"])
+
+    def test_upload_link_rejects_path_traversal(self):
+        with patch.object(bridge, "disk_request") as disk_request:
+            status, body = self.invoke("upload_link", {
+                "path": "../outside.png",
+                "content_type": "image/png",
+            })
+        self.assertEqual(status, 400)
+        disk_request.assert_not_called()
+
+    def test_bridge_requires_its_own_api_key(self):
+        event = {
+            "httpMethod": "POST",
+            "headers": {},
+            "body": json.dumps({"action": "list"}),
+        }
+        response = bridge.handler(event, None)
+        self.assertEqual(response["statusCode"], 403)
+        self.assertFalse(json.loads(response["body"])["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
