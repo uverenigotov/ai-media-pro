@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 import tempfile
+import urllib.error
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -14,6 +15,7 @@ from publishing.media_store import (
     StorageAdapterError,
     UploadConfirmationTimeout,
     YandexDiskBridge,
+    _bridge_request,
     _put_signed_url,
     check_connection,
     materialize_media,
@@ -95,6 +97,36 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         saved = save_upload(BytesIO(PNG), "cover.png", self.root)
         self.assertEqual(saved["storage_provider"], "local")
         self.assertEqual(resolve_media_path(self.root, saved["stored_name"]).read_bytes(), PNG)
+
+    def test_bridge_http_error_exposes_safe_stage_and_upstream_diagnostics(self):
+        self._enable_remote()
+        payload = {
+            "ok": False,
+            "error": "Ошибка Яндекс Диска",
+            "upstream_status": 404,
+            "upstream_error": "DiskNotFoundError; Folder not found",
+            "diagnostic_id": "abc123def456",
+            "stage": "upload_link",
+        }
+        error = urllib.error.HTTPError(
+            "https://functions.yandexcloud.net/bridge",
+            502,
+            "Bad Gateway",
+            {},
+            BytesIO(__import__("json").dumps(payload).encode("utf-8")),
+        )
+        with patch("publishing.media_store.urlopen", side_effect=error):
+            with self.assertRaises(BridgeRequestError) as raised:
+                _bridge_request({"action": "upload_link", "path": "publishing_test.png"})
+
+        exc = raised.exception
+        self.assertEqual(exc.http_status, 502)
+        self.assertEqual(exc.upstream_status, 404)
+        self.assertEqual(exc.diagnostic_id, "abc123def456")
+        self.assertEqual(exc.stage, "upload_link")
+        self.assertIn("DiskNotFoundError", str(exc))
+        self.assertIn("ID диагностики: abc123def456", str(exc))
+
 
     def test_signed_put_streams_data_without_bridge_api_key(self):
         with patch("publishing.media_store.http.client.HTTPSConnection", FakeHTTPSConnection):
