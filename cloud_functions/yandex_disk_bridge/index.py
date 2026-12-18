@@ -244,9 +244,9 @@ def _safe_upstream_error(error):
         if value is None:
             continue
         text = str(value).strip()
-        text = re.sub(r"https?://\\S+", "[URL скрыт]", text)
-        text = re.sub(r"(?i)\\b(?:oauth|bearer)\\s+\\S+", "[секрет скрыт]", text)
-        text = re.sub(r"(?i)(access_token|refresh_token|token|key)=([^&\\s]+)", r"\\1=[секрет скрыт]", text)
+        text = re.sub(r"https?://\S+", "[URL скрыт]", text)
+        text = re.sub(r"(?i)\b(?:oauth|bearer)\s+\S+", "[секрет скрыт]", text)
+        text = re.sub(r"(?i)(access_token|refresh_token|token|key)=([^&\s]+)", r"\1=[секрет скрыт]", text)
         if text and text not in parts:
             parts.append(text[:240])
     return "; ".join(parts)[:500]
