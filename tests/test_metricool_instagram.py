@@ -123,6 +123,14 @@ class MetricoolInstagramTests(unittest.TestCase):
                 media_kind="image",
             )
 
+    def test_validates_real_png_image(self):
+        from io import BytesIO
+        from PIL import Image
+
+        stream = BytesIO()
+        Image.new("RGB", (320, 320), (20, 40, 60)).save(stream, format="PNG")
+        self.assertEqual(validate_instagram_media(stream.getvalue(), "image/png"), "image")
+
     def test_validates_instagram_media_mime(self):
         with self.assertRaisesRegex(ValueError, "поддерживаются"):
             validate_instagram_media(b"image bytes", "image/gif")
