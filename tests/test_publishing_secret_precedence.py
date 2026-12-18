@@ -79,11 +79,6 @@ class PublishingSecretPrecedenceTests(unittest.TestCase):
                 "-100123",
             )
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_vk_streamlit_secret_takes_precedence_over_stale_environment_value(self):
         fake_streamlit = types.SimpleNamespace(
             secrets={"SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN": "current-vk-secret"}
@@ -113,3 +108,6 @@ if __name__ == "__main__":
                 vk_store_secret_value("SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY"),
                 "environment-fallback",
             )
+
+if __name__ == "__main__":
+    unittest.main()
