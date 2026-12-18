@@ -89,7 +89,14 @@ def get_request_data(event):
             body = json.loads(body)
         except (ValueError, TypeError):
             return {}
-    return body if isinstance(body, dict) else {}
+    if isinstance(body, dict):
+        return body
+    # Keep direct invocation tests compatible with the deployed function.
+    allowed_keys = {
+        "action", "path", "filename", "content_type", "api_key",
+        "offset", "limit", "overwrite",
+    }
+    return {key: event[key] for key in allowed_keys if key in event}
 
 
 def get_header(event, name):
@@ -240,7 +247,7 @@ def handler(event, context):
             return json_response(500, {"ok": False, "error": "Не настроены переменные окружения"})
 
         data = get_request_data(event)
-        supplied_key = get_header(event, "X-API-Key") or data.get("api_key")
+        supplied_key = get_header(event, "X-API-Key") or data.get("api_key") or event.get("api_key")
         if not supplied_key or not hmac.compare_digest(
             str(supplied_key).encode("utf-8"), api_key.encode("utf-8")
         ):
