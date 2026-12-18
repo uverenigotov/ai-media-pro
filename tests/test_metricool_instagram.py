@@ -44,7 +44,7 @@ class MetricoolInstagramTests(unittest.TestCase):
             find_instagram_brand([
                 self.brand,
                 {"id": 2, "label": "Second", "networksData": {"instagramData": "x"}},
-            ])
+            ], preferred_name="Missing")
 
     def test_requires_matching_brand_timezone(self):
         self.assertEqual(validate_instagram_brand_timezone(self.brand, "Europe/Moscow"), "Europe/Moscow")
