@@ -736,13 +736,26 @@ def _metricool_readonly_arguments(
         raise MetricoolMCPError("Metricool не вернул схему параметров аналитического инструмента.")
     brand_id = brand_identifier(brand)
     timezone_value = str(timezone_name or brand.get("timezone") or "Europe/Moscow")
+    try:
+        zone = ZoneInfo(timezone_value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise MetricoolMCPError("Metricool вернул некорректный часовой пояс бренда.") from None
+    start_iso = datetime.combine(start_date, time.min, tzinfo=zone).isoformat()
+    end_iso = datetime.combine(end_date, time.max.replace(microsecond=0), tzinfo=zone).isoformat()
+    network_key = str(network or "").casefold()
+    metricool_network = {
+        "gmb": "googleBusinessProfile",
+        "google_business_profile": "googleBusinessProfile",
+        "googlebusinessprofile": "googleBusinessProfile",
+    }.get(network_key, network)
     values = {
         "blogid": brand_id, "brandid": brand_id,
-        "start": start_date.isoformat(), "startdate": start_date.isoformat(),
-        "initdate": start_date.isoformat(), "from": start_date.isoformat(), "fromdate": start_date.isoformat(),
-        "end": end_date.isoformat(), "enddate": end_date.isoformat(), "todate": end_date.isoformat(), "to": end_date.isoformat(),
-        "timezone": quote(timezone_value, safe=""), "timezonename": quote(timezone_value, safe=""),
-        "network": network, "provider": network, "socialnetwork": network,
+        "start": start_iso, "startdate": start_iso, "initdate": start_iso,
+        "from": start_iso, "fromdate": start_iso,
+        "end": end_iso, "enddate": end_iso, "todate": end_iso, "to": end_iso,
+        "timezone": timezone_value, "timezonename": timezone_value,
+        "network": metricool_network, "provider": metricool_network,
+        "socialnetwork": network,
         "metric": list(metrics or []), "metrics": list(metrics or []),
     }
     arguments: dict[str, Any] = {}
@@ -772,7 +785,6 @@ def _metricool_readonly_arguments(
         )
     return arguments
 
-
 def _metricool_result_payload(result: dict[str, Any]) -> Any:
     """Decode MCP text content when it contains JSON; otherwise preserve the text."""
     structured = result.get("structuredContent")
@@ -794,25 +806,31 @@ def _metricool_result_payload(result: dict[str, Any]) -> Any:
 
 
 def _metricool_metric_choices(payload: Any) -> dict[str, str]:
-    """Return user-facing subject/metric labels mapped to Metricool metric IDs."""
-    root = payload.get("metrics", payload) if isinstance(payload, dict) else payload
+    """Return user-facing Metricool metric labels mapped to their field IDs."""
     choices: dict[str, str] = {}
-    def visit(value: Any, prefix: str = "") -> None:
+
+    def visit(value: Any) -> None:
         if isinstance(value, dict):
-            for key, nested in value.items():
-                visit(nested, f"{prefix} · {key}" if prefix else str(key))
+            field_id = value.get("fieldId") or value.get("field_id")
+            label = value.get("metricLabel") or value.get("label") or value.get("name")
+            description = str(value.get("description") or "")
+            if field_id and label:
+                label_text = str(label).strip()
+                if label_text.casefold().startswith("deprecated") or "do not use" in description.casefold():
+                    return
+                choices[f"{label_text} · {field_id}"] = str(field_id)
+                return
+            for nested in value.values():
+                visit(nested)
         elif isinstance(value, (list, tuple)):
             for nested in value:
-                if isinstance(nested, str):
-                    label = f"{prefix} · {nested}" if prefix else nested
-                    choices[label] = nested
-                else:
-                    visit(nested, prefix)
-        elif isinstance(value, str):
-            choices[prefix or value] = value
-    visit(root)
-    return choices
+                visit(nested)
+        elif isinstance(value, str) and value.strip():
+            # Backward compatibility with older servers that returned metric names as strings.
+            choices.setdefault(value.strip(), value.strip())
 
+    visit(payload)
+    return choices
 
 def render_metricool_analytics_panel(default_timezone: str) -> None:
     """Read-only Metricool analytics using only tools discovered from the live MCP schema."""
@@ -824,28 +842,30 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
             return
         catalog_key = "publishing_metricool_readonly_catalog"
         brands_key = "publishing_metricool_analytics_brands"
+        if st.button("Обновить инструменты и бренды Metricool", key="publishing_metricool_load_analytics"):
+            try:
+                st.session_state[catalog_key] = client.list_tools()
+                st.session_state[brands_key] = client.parse_brands(client.get_brands())
+            except MetricoolMCPError as exc:
+                st.error(f"Не удалось получить инструменты/бренды Metricool: {exc}")
         if not st.session_state.get(catalog_key) or not st.session_state.get(brands_key):
-            if st.button("Загрузить бренды и возможности аналитики", key="publishing_metricool_load_analytics"):
-                try:
-                    st.session_state[catalog_key] = client.list_tools()
-                    st.session_state[brands_key] = client.parse_brands(client.get_brands())
-                except MetricoolMCPError as exc:
-                    st.error(f"Не удалось получить инструменты/бренды Metricool: {exc}")
-            else:
-                st.caption("Нажмите кнопку, чтобы безопасно прочитать список брендов и доступных read-only инструментов.")
-                return
+            st.caption("Нажмите кнопку, чтобы безопасно прочитать бренды и актуальный список read-only инструментов.")
+            return
         tools = st.session_state.get(catalog_key) or []
         brands = st.session_state.get(brands_key) or []
         if not brands:
             st.warning("Metricool не вернул доступные бренды.")
             return
-        metrics_tool = _metricool_find_tool(tools, "get_metrics")
-        analytics_tool = _metricool_find_tool(tools, "get_analytics")
-        best_time_tool = _metricool_find_tool(tools, "get_best_time_to_post")
-        scheduled_posts_tool = _metricool_find_tool(tools, "get_scheduled_posts")
+        metrics_tool = _metricool_find_tool(tools, "getAnalyticsAvailableMetrics", "get_metrics")
+        analytics_tool = _metricool_find_tool(tools, "getAnalyticsDataByMetrics", "get_analytics")
+        best_time_tool = _metricool_find_tool(tools, "getBestTimeToPostByNetwork", "get_best_time_to_post")
+        scheduled_posts_tool = _metricool_find_tool(tools, "getScheduledPosts", "get_scheduled_posts")
         if not metrics_tool or not analytics_tool:
-            st.warning("В текущем списке инструментов Metricool не найдены get_metrics и get_analytics.")
-            st.write([tool.name for tool in tools])
+            st.warning(
+                "В Metricool не найдены getAnalyticsAvailableMetrics и/или "
+                "getAnalyticsDataByMetrics. Обновите список инструментов и проверьте доступы."
+            )
+            st.caption("Обнаруженные инструменты: " + ", ".join(tool.name for tool in tools))
             return
         brand_labels = [str(b.get("label") or b.get("name") or brand_identifier(b)) for b in brands]
         selected_brand_label = st.selectbox("Бренд Metricool", options=brand_labels, key="publishing_metricool_analytics_brand")
@@ -924,7 +944,7 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
             st.caption(f"{result_record.get('brand')} · {result_record.get('network')} · {result_record.get('start')} — {result_record.get('end')}")
             payload = result_record.get("payload")
             st.json(payload) if isinstance(payload, (dict, list)) else st.write(payload)
-        if best_time_tool:
+        if best_time_tool and selected_network in {"facebook", "instagram", "linkedin", "youtube", "tiktok", "twitter"}:
             st.markdown("#### ⏱ Лучшее время публикации")
             if st.button("Получить рекомендации по времени", key="publishing_metricool_best_time"):
                 try:
@@ -936,6 +956,8 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
                     st.json(payload) if isinstance(payload, (dict, list)) else st.write(payload)
                 except (MetricoolMCPError, ValueError, TypeError) as exc:
                     st.error(f"Metricool не вернул рекомендации по времени: {exc}")
+        elif best_time_tool:
+            st.caption("Metricool не предоставляет рекомендации по времени для этой площадки.")
 
         if scheduled_posts_tool:
             st.markdown("#### 📅 Запланированные публикации в Metricool")
