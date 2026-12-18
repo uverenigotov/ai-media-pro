@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,6 +38,39 @@ class YandexDiskCloudFunctionTests(unittest.TestCase):
 
     def tearDown(self):
         self.env.stop()
+
+    def test_yandex_http_error_is_logged_and_returned_with_safe_diagnostics(self):
+        upstream = {
+            "error": "DiskNotFoundError",
+            "message": "Folder not found at https://disk.yandex.net/private?token=secret",
+            "description": "OAuth hidden-secret",
+        }
+        error = urllib.error.HTTPError(
+            "https://cloud-api.yandex.net/v1/disk/resources",
+            404,
+            "Not Found",
+            {},
+            io.BytesIO(json.dumps(upstream).encode("utf-8")),
+        )
+        with patch.object(bridge, "disk_request", side_effect=error), patch(
+            "builtins.print"
+        ) as log:
+            status, body = self.invoke("list", {"path": ""})
+
+        self.assertEqual(status, 502)
+        self.assertEqual(body["upstream_status"], 404)
+        self.assertEqual(body["stage"], "list")
+        self.assertTrue(body["diagnostic_id"])
+        self.assertIn("DiskNotFoundError", body["upstream_error"])
+        self.assertNotIn("token=secret", body["upstream_error"])
+        self.assertNotIn("hidden-secret", body["upstream_error"])
+        logged = " ".join(str(call.args[0]) for call in log.call_args_list)
+        self.assertIn("yandex_disk_bridge_error", logged)
+        self.assertIn(body["diagnostic_id"], logged)
+        self.assertNotIn("disk-test-token", logged)
+        self.assertNotIn("bridge-test-key", logged)
+        self.assertNotIn("token=secret", logged)
+
 
     def test_upload_link_returns_only_a_yandex_signed_put_url(self):
         captured = []
