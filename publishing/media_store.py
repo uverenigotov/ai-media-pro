@@ -123,10 +123,16 @@ class BridgeRequestError(StorageAdapterError):
         *,
         http_status: int | None = None,
         upstream_status: int | None = None,
+        diagnostic_id: str | None = None,
+        stage: str | None = None,
+        upstream_error: str | None = None,
     ):
         super().__init__(message)
         self.http_status = http_status
         self.upstream_status = upstream_status
+        self.diagnostic_id = diagnostic_id
+        self.stage = stage
+        self.upstream_error = upstream_error
 
 
 class UploadConfirmationTimeout(StorageAdapterError):
@@ -235,21 +241,61 @@ def _bridge_request(payload: dict[str, Any], *, opener=None) -> dict[str, Any]:
             error_data = json.loads(exc.read().decode("utf-8"))
         except Exception:
             error_data = {}
-        upstream_status = error_data.get("status") if isinstance(error_data, dict) else None
-        message = "Yandex Disk Bridge отклонил запрос. Проверьте настройки доступа и путь файла."
+        if not isinstance(error_data, dict):
+            error_data = {}
+        upstream_status = error_data.get("upstream_status", error_data.get("status"))
+        upstream_error = str(error_data.get("upstream_error") or "").strip()[:500] or None
+        diagnostic_id = str(error_data.get("diagnostic_id") or "").strip()[:64] or None
+        stage = str(error_data.get("stage") or "").strip()[:64] or None
         if exc.code in {401, 403}:
             message = "Yandex Disk Bridge не подтвердил ключ доступа. Проверьте Secret Publishing."
+        else:
+            details = ["Yandex Disk Bridge отклонил запрос."]
+            if stage:
+                details.append(f"Этап: {stage}.")
+            if str(upstream_status).isdigit():
+                details.append(f"Код Яндекс Диска: {int(upstream_status)}.")
+            if upstream_error:
+                details.append(f"Ответ Яндекс Диска: {upstream_error}.")
+            if diagnostic_id:
+                details.append(f"ID диагностики: {diagnostic_id}.")
+            message = " ".join(details)
         raise BridgeRequestError(
             message,
             http_status=exc.code,
             upstream_status=int(upstream_status) if str(upstream_status).isdigit() else None,
+            diagnostic_id=diagnostic_id,
+            stage=stage,
+            upstream_error=upstream_error,
         ) from exc
     except (URLError, TimeoutError, OSError, ValueError) as exc:
         raise BridgeRequestError(
             "Не удалось связаться с Yandex Disk Bridge. Проверьте доступность сервиса."
         ) from exc
-    if not isinstance(result, dict) or result.get("ok") is not True:
+    if not isinstance(result, dict):
         raise BridgeRequestError("Yandex Disk Bridge вернул некорректный ответ.")
+    if result.get("ok") is not True:
+        stage = str(result.get("stage") or "").strip()[:64] or None
+        diagnostic_id = str(result.get("diagnostic_id") or "").strip()[:64] or None
+        upstream_status = result.get("upstream_status", result.get("status"))
+        upstream_error = str(result.get("upstream_error") or "").strip()[:500] or None
+        details = [str(result.get("error") or "Yandex Disk Bridge отклонил запрос.")[:240]]
+        if stage:
+            details.append(f"Этап: {stage}.")
+        if str(upstream_status).isdigit():
+            details.append(f"Код Яндекс Диска: {int(upstream_status)}.")
+        if upstream_error:
+            details.append(f"Ответ Яндекс Диска: {upstream_error}.")
+        if diagnostic_id:
+            details.append(f"ID диагностики: {diagnostic_id}.")
+        raise BridgeRequestError(
+            " ".join(details),
+            http_status=None,
+            upstream_status=int(upstream_status) if str(upstream_status).isdigit() else None,
+            diagnostic_id=diagnostic_id,
+            stage=stage,
+            upstream_error=upstream_error,
+        )
     return result
 
 
