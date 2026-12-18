@@ -409,6 +409,27 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             )
         self.assertEqual(result.read_bytes(), PNG)
 
+    def test_remote_download_http_error_exposes_status_without_signed_url(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        response = {
+            "ok": True,
+            "size": len(PNG),
+            "inline": False,
+            "download_url": "https://downloader.disk.yandex.ru/signed?secret=DO_NOT_EXPOSE",
+        }
+        error = urllib.error.HTTPError(
+            response["download_url"], 403, "Forbidden", {}, BytesIO(b"")
+        )
+        with patch("publishing.media_store._bridge_request", return_value=response), patch(
+            "publishing.media_store.urlopen", side_effect=error
+        ):
+            with self.assertRaises(StorageAdapterError) as raised:
+                YandexDiskBridge().download_file("file.png", self.root / "denied.png")
+        message = str(raised.exception)
+        self.assertIn("HTTP 403", message)
+        self.assertNotIn("DO_NOT_EXPOSE", message)
+        self.assertNotIn("downloader.disk.yandex.ru", message)
+
     def test_remote_download_rejects_bad_checksum(self):
         os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
         response = {
