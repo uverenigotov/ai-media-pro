@@ -357,6 +357,22 @@ class MetricoolGbpTests(unittest.TestCase):
         )
         self.assertIs(find_scheduling_tool([current_tool]), current_tool)
 
+    def test_rejects_explicit_provider_error_even_when_metricool_returns_post_id(self):
+        import json
+        from publishing.metricool_gbp import MetricoolProviderRejected
+
+        result = {
+            "content": [{
+                "type": "text",
+                "text": json.dumps({
+                    "id": 467538769,
+                    "providers": [{"network": "gmb", "status": "ERROR", "detailedStatus": "INVALID_ARGUMENT"}],
+                }),
+            }]
+        }
+        with self.assertRaisesRegex(MetricoolProviderRejected, "INVALID_ARGUMENT"):
+            parse_schedule_result(result)
+
     def test_extracts_metricool_planner_url(self):
         result = parse_schedule_result({
             "content": [{
