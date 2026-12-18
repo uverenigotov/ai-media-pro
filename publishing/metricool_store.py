@@ -227,6 +227,100 @@ def consume_oauth_pending(state: str) -> dict[str, Any] | None:
     return payload
 
 
+def reserve_instagram_schedule(
+    db_path: str,
+    job_id: str,
+    request_fingerprint: str,
+    scheduled_at_utc: str,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Reserve one Instagram Metricool write; uncertain submissions are never retried."""
+    with connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS metricool_instagram_deliveries (
+                job_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                scheduled_at_utc TEXT NOT NULL,
+                metricool_post_id TEXT,
+                planner_url TEXT,
+                safe_error_message TEXT,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        inserted = conn.execute(
+            """INSERT INTO metricool_instagram_deliveries
+               (job_id, status, request_fingerprint, scheduled_at_utc, updated_at)
+               VALUES (?, 'submitting', ?, ?, CURRENT_TIMESTAMP)
+               ON CONFLICT(job_id) DO NOTHING""",
+            (job_id, request_fingerprint, scheduled_at_utc),
+        )
+        if int(getattr(inserted, "rowcount", 0) or 0) == 1:
+            return True, None
+        existing = conn.execute(
+            "SELECT * FROM metricool_instagram_deliveries WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        return False, dict(existing) if existing else None
+
+
+def get_instagram_schedule(db_path: str, job_id: str) -> dict[str, Any] | None:
+    with connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS metricool_instagram_deliveries (
+                job_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                scheduled_at_utc TEXT NOT NULL,
+                metricool_post_id TEXT,
+                planner_url TEXT,
+                safe_error_message TEXT,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        row = conn.execute(
+            "SELECT * FROM metricool_instagram_deliveries WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def complete_instagram_schedule(
+    db_path: str,
+    job_id: str,
+    *,
+    metricool_post_id: str = "",
+    planner_url: str = "",
+) -> None:
+    with connect(db_path) as conn:
+        conn.execute(
+            """UPDATE metricool_instagram_deliveries
+               SET status='scheduled', metricool_post_id=?, planner_url=?,
+                   safe_error_message=NULL, updated_at=CURRENT_TIMESTAMP
+               WHERE job_id=? AND status='submitting'""",
+            (metricool_post_id, planner_url, job_id),
+        )
+
+
+def mark_instagram_schedule_failed(db_path: str, job_id: str, safe_message: str) -> None:
+    with connect(db_path) as conn:
+        conn.execute(
+            """UPDATE metricool_instagram_deliveries
+               SET status='failed', safe_error_message=?, updated_at=CURRENT_TIMESTAMP
+               WHERE job_id=? AND status='submitting'""",
+            (safe_message[:500], job_id),
+        )
+
+
+def mark_instagram_schedule_unknown(db_path: str, job_id: str, safe_message: str) -> None:
+    with connect(db_path) as conn:
+        conn.execute(
+            """UPDATE metricool_instagram_deliveries
+               SET status='unknown', safe_error_message=?, updated_at=CURRENT_TIMESTAMP
+               WHERE job_id=? AND status='submitting'""",
+            (safe_message[:500], job_id),
+        )
+
+
 def reserve_gbp_schedule(
     db_path: str,
     job_id: str,

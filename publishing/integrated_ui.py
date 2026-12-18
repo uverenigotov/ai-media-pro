@@ -68,10 +68,19 @@ from publishing.metricool_gbp import (
     validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
     validate_gbp_brand_timezone, MetricoolProviderRejected,
 )
+from publishing.metricool_instagram import (
+    build_instagram_schedule_arguments, find_instagram_brand,
+    validate_instagram_brand_timezone, validate_instagram_media,
+)
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
     is_persistent_token_storage_configured, mark_gbp_schedule_failed, mark_gbp_schedule_unknown,
     reserve_gbp_schedule, save_oauth_pending,
+)
+from publishing.metricool_store import (
+    complete_instagram_schedule, get_instagram_schedule,
+    mark_instagram_schedule_failed, mark_instagram_schedule_unknown,
+    reserve_instagram_schedule,
 )
 from publishing.metricool_oauth import (
     MetricoolOAuthError, begin_authorization,
@@ -1271,6 +1280,229 @@ def render_metricool_gbp_job_controls(
             )
 
 
+def render_metricool_instagram_job_controls(
+    db_path: str | Path,
+    job: dict[str, Any],
+    default_timezone: str,
+    media_dir: str | Path,
+) -> None:
+    """Offer duplicate-safe, Instagram-only scheduling through the existing Metricool OAuth."""
+    if str(job.get("platform") or "") != "instagram":
+        return
+
+    job_id = str(job.get("job_id") or "")
+    if not job_id:
+        return
+    record = get_instagram_schedule(str(db_path), job_id)
+    if record:
+        status = str(record.get("status") or "unknown")
+        if status == "scheduled":
+            st.success("Запланировано в Metricool · Instagram.")
+            if record.get("planner_url"):
+                st.link_button("Открыть публикацию в Metricool", str(record["planner_url"]))
+            elif record.get("metricool_post_id"):
+                st.caption(f"ID публикации Metricool: {record['metricool_post_id']}")
+            return
+        if status == "submitting":
+            st.warning(
+                "Metricool начал обработку этого задания, но подтверждение ещё не сохранено. "
+                "Повторная отправка заблокирована во избежание дубля. Проверьте календарь Metricool."
+            )
+            return
+        if status == "failed":
+            st.error(
+                "Metricool явно отклонил публикацию Instagram. Повторная отправка этого задания "
+                "заблокирована; исправьте данные и создайте новое задание."
+            )
+            if record.get("safe_error_message"):
+                st.caption(str(record["safe_error_message"]))
+            return
+        st.warning(
+            "Результат обращения к Metricool не подтверждён. Повторная отправка заблокирована, "
+            "пока вы не проверите календарь Metricool."
+        )
+        if record.get("safe_error_message"):
+            st.caption(str(record["safe_error_message"]))
+        return
+
+    if str(job.get("status") or "") != "planned":
+        st.caption("Для отправки в Instagram сначала сохраните задание как запланированное.")
+        return
+
+    media_record = None
+    if job.get("media_key"):
+        media_record = next(
+            (
+                item for item in list_media(db_path)
+                if str(item.get("media_key")) == str(job.get("media_key"))
+            ),
+            None,
+        )
+    if not media_record:
+        st.warning("Для публикации Instagram добавьте изображение или видео.")
+        return
+
+    media_mime = str(media_record.get("mime_type") or "").lower()
+    media_size = int(media_record.get("size_bytes") or 0)
+    if media_size <= 0 or media_size > 100 * 1024 * 1024:
+        st.warning("Файл Instagram должен быть ненулевого размера и не превышать 100 МБ.")
+        return
+    if media_mime not in {"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"}:
+        st.warning("Для Instagram поддерживаются JPG, PNG, WEBP, MP4 и MOV.")
+        return
+
+    post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
+    scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
+    if not scheduled_at_utc:
+        st.caption("У задания не указаны дата и время публикации.")
+        return
+    try:
+        scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+        if scheduled_moment.tzinfo is None:
+            raise ValueError("Время публикации не содержит часовой пояс.")
+        if scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            st.error("Время публикации Instagram уже прошло. Создайте новое задание на будущее.")
+            return
+    except ValueError as exc:
+        st.error(f"Некорректная дата и время для Metricool: {exc}")
+        return
+
+    try:
+        tokens = st.session_state.get("publishing_metricool_oauth_tokens") or load_tokens()
+    except MetricoolOAuthError as exc:
+        st.caption(f"Metricool: {exc}")
+        return
+    direct_secret_client = MetricoolMCPClient()
+    using_secret_token = not tokens and direct_secret_client.configured
+    if not tokens and not using_secret_token:
+        st.caption("Для отправки Instagram из Publisher требуется авторизация Metricool.")
+        return
+    if get_database_provider() != "neon_postgresql":
+        st.warning(
+            "Планирование Instagram заблокировано: для защиты от повторов требуется "
+            "постоянная база Neon PostgreSQL. Черновики и остальные функции не затрагиваются."
+        )
+        return
+    if tokens and not is_persistent_token_storage_configured():
+        st.warning(
+            "OAuth Metricool доступен в текущей сессии, но постоянное зашифрованное хранение "
+            "не подтверждено. Добавьте METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets."
+        )
+        return
+
+    st.caption(
+        "Будет создана только одна публикация Instagram. Facebook отдельно не отправляется: "
+        "при включённом кросспостинге Meta он получит копию из Instagram."
+    )
+    with st.expander("Предпросмотр Instagram", expanded=True):
+        st.text(post_text or "Без подписи")
+        st.caption(
+            f"{'Видео (Reel)' if media_mime.startswith('video/') else 'Изображение (публикация ленты)'}: "
+            f"{media_record.get('original_name') or 'медиа'} · {media_mime} · "
+            f"{media_size / (1024 * 1024):.2f} МБ"
+        )
+        try:
+            with materialize_media(media_dir, media_record) as preview_path:
+                if media_mime.startswith("video/"):
+                    st.video(str(preview_path))
+                else:
+                    st.image(str(preview_path), use_container_width=True)
+        except (OSError, StorageAdapterError):
+            st.caption("Предпросмотр файла сейчас недоступен.")
+        st.caption(
+            f"Время UTC: {scheduled_at_utc} · часовой пояс задания: "
+            f"{job.get('timezone_name') or default_timezone}"
+        )
+
+    if st.button(
+        "📅 Запланировать Instagram через Metricool",
+        key=f"metricool_instagram_confirm_button_{job_id}",
+        type="primary",
+    ):
+        reserved = False
+        try:
+            scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+            if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
+            client = _metricool_client_for_publishing()
+            brands = client.parse_brands(client.get_brands())
+            brand = find_instagram_brand(brands)
+            timezone_name = str(job.get("timezone_name") or default_timezone)
+            validate_instagram_brand_timezone(brand, timezone_name)
+            schedule_tool = find_scheduling_tool(client.list_tools())
+            with materialize_media(media_dir, media_record) as media_path:
+                media_bytes = media_path.read_bytes()
+            media_kind = validate_instagram_media(media_bytes, media_mime)
+            media_url = get_metricool_media_url(media_dir, media_record)
+            arguments = build_instagram_schedule_arguments(
+                schedule_tool,
+                brand,
+                scheduled_at_utc=scheduled_at_utc,
+                timezone_name=timezone_name,
+                text=post_text,
+                media_url=media_url,
+                media_kind=media_kind,
+            )
+            fingerprint = request_fingerprint(
+                job_id,
+                brand_identifier(brand),
+                scheduled_at_utc,
+                post_text,
+                str(media_record.get("sha256") or ""),
+            )
+            scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+            if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Время публикации прошло во время подготовки запроса. Создайте новое задание.")
+            reserved, existing = reserve_instagram_schedule(
+                str(db_path), job_id, fingerprint, scheduled_at_utc
+            )
+            if not reserved:
+                st.warning("Для этого задания уже существует запись отправки. Новая публикация не создавалась.")
+                if existing and existing.get("planner_url"):
+                    st.link_button("Открыть запись Metricool", str(existing["planner_url"]))
+            else:
+                result = client.schedule_post(schedule_tool.name, arguments)
+                details = parse_schedule_result(result)
+                complete_instagram_schedule(
+                    str(db_path),
+                    job_id,
+                    metricool_post_id=details.get("post_id", ""),
+                    planner_url=details.get("planner_url", ""),
+                )
+                st.success(
+                    "Публикация создана в календаре Metricool только для Instagram. "
+                    "Facebook получит её через настроенный кросспостинг Meta."
+                )
+                if details.get("planner_url"):
+                    st.link_button("Открыть запланированную публикацию в Metricool", details["planner_url"])
+                elif details.get("post_id"):
+                    st.caption(f"ID публикации Metricool: {details['post_id']}")
+        except MetricoolProviderRejected as exc:
+            if reserved:
+                try:
+                    mark_instagram_schedule_failed(str(db_path), job_id, str(exc))
+                except Exception:
+                    pass
+            st.error(
+                f"Metricool отклонил публикацию Instagram: {exc}. "
+                "Публикация не считается созданной; проверьте данные и создайте новое задание."
+            )
+        except (MetricoolMCPError, MetricoolOAuthError, ValueError, OSError, RuntimeError) as exc:
+            if reserved:
+                try:
+                    mark_instagram_schedule_unknown(
+                        str(db_path),
+                        job_id,
+                        "Metricool не подтвердил результат. Проверьте календарь Metricool перед повтором.",
+                    )
+                except Exception:
+                    pass
+            st.error(
+                f"Не удалось подтвердить создание публикации Instagram в Metricool: {exc}. "
+                "Перед повторными действиями проверьте календарь Metricool."
+            )
+
+
 def _safe_database_error(exc: Exception) -> str:
     """Return useful database diagnostics without exposing credentials."""
     message = str(exc).strip()
@@ -1366,7 +1598,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     render_metricool_connection_panel()
     render_metricool_analytics_panel(default_zone)
     st.caption(
-        "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool одним действием · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
+        "Instagram: планирование через Metricool · Facebook получает копию из Instagram при включённом кросспостинге Meta · VK: ручная отправка · Google Business Profile: Metricool · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
     vk_oauth_key = "social_connector_vk_id_tokens"
@@ -1793,6 +2025,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         if _clean_text(source_post.get("channel")) in PLATFORM_LABELS else [],
         key=f"pub_platforms_{post_key}",
     )
+    if "Instagram" in selected_platforms:
+        st.caption("Для Instagram создавайте задание только на Instagram. Facebook отдельно не выбирайте: он получает копию из Instagram через кросспостинг Meta.")
 
     assets = [
         asset for asset in list_media_assets(main_db_file)
@@ -2337,6 +2571,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 st.error(str(exc))
 
 
+                render_metricool_instagram_job_controls(db_path, job, default_zone, media_dir)
                 render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
