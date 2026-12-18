@@ -9,7 +9,7 @@ import secrets
 import time
 import threading
 from typing import Any, Callable
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -21,14 +21,45 @@ class VkAdapterError(RuntimeError):
 
 
 def _secret_value(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if value:
-        return value
+    """Read Streamlit Secrets first; use environment variables only as fallback."""
     try:
         import streamlit as st
-        return str(st.secrets.get(name, "")).strip()
+        value = st.secrets.get(name)
+        if value is not None:
+            value = str(value).strip()
+            if value:
+                return value
     except Exception:
-        return ""
+        # Outside Streamlit, or when no secrets.toml is configured.
+        pass
+    return os.getenv(name, "").strip()
+
+
+def _http_error_code(exc: HTTPError) -> int | None:
+    """Read only the numeric VK error code from an HTTP error response."""
+    try:
+        payload = json.loads(exc.read().decode("utf-8"))
+        error = payload.get("error") if isinstance(payload, dict) else None
+        raw_code = error.get("error_code") if isinstance(error, dict) else None
+        return int(raw_code) if raw_code is not None else None
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def _api_error_message(code: int | None, http_status: int | None = None) -> str:
+    if code == 5 or http_status == 401:
+        return "VK отклонил токен: он недействителен, истёк или не принят для этого метода."
+    if code in {7, 15} or http_status == 403:
+        return "VK не разрешил запрос: у токена недостаточно прав или нет доступа к объекту."
+    if code == 27:
+        return "VK запретил этот метод для данного типа токена. Для операции может потребоваться пользовательская авторизация."
+    if code == 29 or http_status == 429:
+        return "VK ограничил частоту запросов. Повторите проверку позже."
+    if http_status is not None and http_status >= 500:
+        return "Сервис VK временно недоступен. Повторите запрос позже."
+    if http_status is not None:
+        return f"VK API вернул HTTP {http_status}. Проверьте настройки приложения и повторите запрос."
+    return "VK не подтвердил подключение. Проверьте токен, версию API и права доступа."
 
 
 def is_vk_configured() -> bool:
@@ -60,6 +91,9 @@ def _api_call(
         send = opener or urlopen
         with send(request, timeout=15) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        code = _http_error_code(exc)
+        raise VkAdapterError(_api_error_message(code, exc.code)) from exc
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError(
             "Не удалось связаться с VK API. Проверьте соединение и настройки приложения."
@@ -70,21 +104,14 @@ def _api_call(
     error = payload.get("error")
     if isinstance(error, dict):
         code = error.get("error_code")
-        if code == 5:
-            message = "VK отклонил токен: он недействителен или истёк."
-        elif code in {7, 15}:
-            message = "VK не разрешил проверку: у токена недостаточно прав или нет доступа к объекту."
-        elif code == 27:
-            message = "VK запретил этот метод для данного типа токена. Для операции может потребоваться пользовательская авторизация."
-        elif code == 29:
-            message = "VK ограничил частоту запросов. Повторите проверку позже."
-        else:
-            message = "VK не подтвердил подключение. Проверьте токен, версию API и права доступа."
-        raise VkAdapterError(message)
+        try:
+            code = int(code) if code is not None else None
+        except (TypeError, ValueError):
+            code = None
+        raise VkAdapterError(_api_error_message(code))
     if "response" not in payload:
         raise VkAdapterError("VK API не вернул данные для проверки подключения.")
     return payload["response"]
-
 
 def _first_object(value: Any) -> dict[str, Any] | None:
     if isinstance(value, list):
