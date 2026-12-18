@@ -11,6 +11,8 @@ import hmac
 import urllib.parse
 import urllib.request
 import urllib.error
+import re
+import uuid
 
 YANDEX_API = "https://cloud-api.yandex.net/v1/disk/resources"
 FOLDER = "disk:/Скрины"
@@ -227,6 +229,45 @@ def safe_relative_path(value):
     return "/".join(parts)
 
 
+def _safe_upstream_error(error):
+    """Extract only short, non-secret Yandex error fields; never log raw bodies."""
+    try:
+        raw = error.read(8192).decode("utf-8", errors="replace")
+        payload = json.loads(raw)
+    except Exception:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    parts = []
+    for key in ("error", "message", "description"):
+        value = payload.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        text = re.sub(r"https?://\\S+", "[URL скрыт]", text)
+        text = re.sub(r"(?i)\\b(?:oauth|bearer)\\s+\\S+", "[секрет скрыт]", text)
+        text = re.sub(r"(?i)(access_token|refresh_token|token|key)=([^&\\s]+)", r"\\1=[секрет скрыт]", text)
+        if text and text not in parts:
+            parts.append(text[:240])
+    return "; ".join(parts)[:500]
+
+
+def _log_bridge_failure(diagnostic_id, request_id, stage, action, error_type,
+                        upstream_status=None, upstream_error=""):
+    # Deliberately omit request bodies, paths, headers, tokens and signed URLs.
+    record = {
+        "event": "yandex_disk_bridge_error",
+        "diagnostic_id": diagnostic_id,
+        "request_id": request_id,
+        "stage": stage,
+        "action": action,
+        "exception_type": error_type,
+        "upstream_status": upstream_status,
+        "upstream_error": upstream_error or None,
+    }
+    print(json.dumps(record, ensure_ascii=False))
+
+
 def handler(event, context):
     event = normalize_event(event)
     method = get_request_method(event)
@@ -240,6 +281,13 @@ def handler(event, context):
     if method and method != "POST":
         return json_response(405, {"ok": False, "error": "Разрешён только POST"})
 
+    diagnostic_id = uuid.uuid4().hex[:12]
+    request_id = getattr(context, "request_id", None) or (
+        (event.get("requestContext") or {}).get("requestId")
+        if isinstance(event, dict) else None
+    )
+    action = "unknown"
+    stage = "request_validation"
     try:
         token = os.environ.get("YANDEX_DISK_TOKEN")
         api_key = os.environ.get("BRIDGE_API_KEY")
@@ -255,6 +303,7 @@ def handler(event, context):
 
         action = data.get("action", "list")
         if action == "list":
+            stage = "list"
             try:
                 offset = max(0, int(data.get("offset", 0)))
                 limit = max(1, min(int(data.get("limit", 100)), 1000))
@@ -292,12 +341,15 @@ def handler(event, context):
             })
 
         if action == "download_link":
+            stage = "download_link"
             return handle_download_link(data, token)
 
         if action == "upload_link":
+            stage = "upload_link"
             return handle_upload_link(data, token)
 
         if action == "get":
+            stage = "get_metadata"
             filename = data.get("filename") or data.get("path")
             relative_path = safe_relative_path(filename)
             if not relative_path:
@@ -316,6 +368,7 @@ def handler(event, context):
             size = int(metadata.get("size") or 0)
             if size > MAX_FILE_SIZE:
                 return json_response(413, {"ok": False, "error": "Файл превышает лимит 500 МБ"})
+            stage = "get_download_link"
             download_url = get_download_link(path, token)
             if not download_url:
                 return json_response(502, {"ok": False, "error": "Не получена ссылка скачивания"})
@@ -326,6 +379,7 @@ def handler(event, context):
             if size > MAX_INLINE_SIZE:
                 common.update({"inline": False, "download_url": download_url})
                 return json_response(200, common)
+            stage = "download_content"
             request = urllib.request.Request(download_url)
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 file_data = response.read(MAX_INLINE_SIZE + 1)
@@ -340,6 +394,26 @@ def handler(event, context):
 
         return json_response(400, {"ok": False, "error": "Неизвестное действие"})
     except urllib.error.HTTPError as error:
-        return json_response(502, {"ok": False, "error": "Ошибка Яндекс Диска", "status": error.code})
-    except Exception:
-        return json_response(500, {"ok": False, "error": "Внутренняя ошибка моста"})
+        upstream_error = _safe_upstream_error(error)
+        _log_bridge_failure(
+            diagnostic_id, request_id, stage, str(action), type(error).__name__,
+            upstream_status=error.code, upstream_error=upstream_error,
+        )
+        return json_response(502, {
+            "ok": False,
+            "error": "Ошибка Яндекс Диска",
+            "upstream_status": error.code,
+            "upstream_error": upstream_error or None,
+            "diagnostic_id": diagnostic_id,
+            "stage": stage,
+        })
+    except Exception as error:
+        _log_bridge_failure(
+            diagnostic_id, request_id, stage, str(action), type(error).__name__,
+        )
+        return json_response(500, {
+            "ok": False,
+            "error": "Внутренняя ошибка моста",
+            "diagnostic_id": diagnostic_id,
+            "stage": stage,
+        })
