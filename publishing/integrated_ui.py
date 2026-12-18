@@ -1223,8 +1223,18 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 try:
                     storage_status = check_connection(media_dir)
                     st.success(
-                        f"Хранилище доступно · файлов: {storage_status.get('total', 0)}."
+                        f"Папка доступна · файлов: {storage_status.get('total', 0)}."
                     )
+                    st.caption(
+                        "Проверка списка: успешно · "
+                        "ссылка загрузки: " + ("успешно" if storage_status.get("upload_link_checked") else "не проверена") +
+                        " · ссылка скачивания: " + ("успешно" if storage_status.get("download_link_checked") else "нет подходящего файла для проверки")
+                    )
+                    if storage_status.get("upload_bytes_sent") is False:
+                        st.info(
+                            "Проверены права и получение временных ссылок. Передача файла методом PUT "
+                            "не выполнялась; реальная загрузка проверяется при добавлении медиа."
+                        )
                 except (ValueError, OSError) as exc:
                     st.error(f"Не удалось проверить хранилище: {exc}")
 
