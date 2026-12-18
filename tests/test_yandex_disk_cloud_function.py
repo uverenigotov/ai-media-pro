@@ -134,6 +134,26 @@ class YandexDiskCloudFunctionTests(unittest.TestCase):
         self.assertEqual(status, 400)
         disk_request.assert_not_called()
 
+    def test_direct_cloud_function_event_shape_remains_supported(self):
+        def disk_request(url, token):
+            self.assertEqual(token, "disk-test-token")
+            return json.dumps({
+                "_embedded": {"items": [], "total": 0},
+            }).encode()
+
+        event = {
+            "httpMethod": "POST",
+            "api_key": "bridge-test-key",
+            "action": "list",
+            "path": "",
+            "limit": 10,
+            "offset": 0,
+        }
+        with patch.object(bridge, "disk_request", side_effect=disk_request):
+            response = bridge.handler(event, None)
+        self.assertEqual(response["statusCode"], 200)
+        self.assertTrue(json.loads(response["body"])["ok"])
+
     def test_bridge_requires_its_own_api_key(self):
         event = {
             "httpMethod": "POST",
