@@ -1598,7 +1598,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     render_metricool_connection_panel()
     render_metricool_analytics_panel(default_zone)
     st.caption(
-        "Instagram: планирование через Metricool · Facebook получает копию из Instagram при включённом кросспостинге Meta · VK: ручная отправка · Google Business Profile: Metricool · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
+        "Instagram: планирование через Metricool · Facebook получает копию из Instagram при включённом кросспостинге Meta · VK: ручная отправка текстовых черновиков · Google Business Profile: Metricool · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
     vk_oauth_key = "social_connector_vk_id_tokens"
