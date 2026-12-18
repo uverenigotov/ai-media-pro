@@ -377,7 +377,7 @@ def publish_vk_draft_job(
     media_dir: str | Path | None = None,
     user_token: str | None = None,
 ) -> dict[str, Any]:
-    """Publish a confirmed VK draft; upload media with user auth, post as the community."""
+    """Publish a confirmed VK draft; distinguish API delivery from queue persistence."""
     if str(job.get("platform") or "") != "vk":
         raise ValueError("Эта операция предназначена только для публикаций VK.")
     if job.get("media_key") and not user_token:
@@ -391,9 +391,10 @@ def publish_vk_draft_job(
     if not message:
         raise ValueError("Добавьте заголовок или текст публикации.")
     worker_id = "manual-vk-" + uuid4().hex
-    claimed = claim_draft_job_for_manual_delivery(
+    claim_draft_job_for_manual_delivery(
         db_path, str(job["job_id"]), worker_id=worker_id
     )
+    posting_started = False
     try:
         attachments: list[str] = []
         if job.get("media_key"):
@@ -431,42 +432,67 @@ def publish_vk_draft_job(
         }
         if attachments:
             post_args["attachments"] = attachments
+        posting_started = True
         result = publish_vk_community_post(**post_args)
-        remote_url = str(result["url"])
+    except Exception as exc:
+        if posting_started:
+            error_code = "VK_DELIVERY_UNCONFIRMED"
+            safe_message = (
+                "VK не подтвердил результат отправки. Проверьте стену сообщества "
+                "перед любыми повторными действиями."
+            )
+        else:
+            error_code = "VK_PREPARATION_FAILED"
+            safe_message = (
+                str(exc) if isinstance(exc, (VkAdapterError, StorageAdapterError, ValueError))
+                else "Не удалось подготовить вложение или параметры публикации VK."
+            )
+        try:
+            mark_failed(
+                db_path,
+                str(job["job_id"]),
+                worker_id=worker_id,
+                error_code=error_code,
+                safe_error_message=safe_message,
+                retryable=False,
+            )
+        except Exception:
+            # Keep the original delivery/preparation diagnostic. The job remains
+            # claimed if the database is unavailable; never trigger a blind resend.
+            pass
+        if isinstance(exc, (VkAdapterError, ValueError)) and not posting_started:
+            raise
+        raise VkAdapterError(safe_message) from exc
+
+    remote_url = str(result["url"])
+    remote_post_id = str(result["post_id"])
+    try:
         mark_published(
             db_path,
             str(job["job_id"]),
             worker_id=worker_id,
-            remote_post_id=str(result["post_id"]),
+            remote_post_id=remote_post_id,
             remote_url=remote_url,
         )
-        return result
-    except VkAdapterError as exc:
-        mark_failed(
-            db_path,
-            str(job["job_id"]),
-            worker_id=worker_id,
-            error_code="VK_API_REJECTED",
-            safe_error_message=str(exc),
-            retryable=False,
-        )
-        raise
     except Exception as exc:
-        mark_failed(
-            db_path,
-            str(job["job_id"]),
-            worker_id=worker_id,
-            error_code="VK_DELIVERY_UNCONFIRMED",
-            safe_error_message=(
-                "VK не подтвердил результат отправки. Проверьте стену сообщества "
-                "перед любыми повторными действиями."
-            ),
-            retryable=False,
+        safe_message = (
+            f"VK подтвердил публикацию №{remote_post_id} ({remote_url}), "
+            "но Publisher не смог сохранить подтверждение в очереди. "
+            "Не отправляйте этот пост повторно; проверьте стену VK и запись задания."
         )
-        raise VkAdapterError(
-            "VK не подтвердил результат отправки. Проверьте стену сообщества: "
-            "публикация могла пройти, даже если ответ API не дошёл. Повтор заблокирован."
-        ) from exc
+        try:
+            mark_failed(
+                db_path,
+                str(job["job_id"]),
+                worker_id=worker_id,
+                error_code="VK_PUBLISHED_STATE_SAVE_FAILED",
+                safe_error_message=safe_message,
+                retryable=False,
+            )
+        except Exception:
+            pass
+        raise VkAdapterError(safe_message) from exc
+    return result
 
 
 def publish_telegram_draft_job(
@@ -475,7 +501,7 @@ def publish_telegram_draft_job(
     *,
     media_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Publish a confirmed Telegram draft through the Telegram adapter."""
+    """Publish a confirmed Telegram draft and keep confirmed sends distinct from DB errors."""
     if str(job.get("platform") or "") != "telegram":
         raise ValueError("Эта операция предназначена только для публикаций Telegram.")
     if not is_telegram_configured():
@@ -507,31 +533,53 @@ def publish_telegram_draft_job(
         else:
             with media_context as media_path:
                 remote = publish_telegram_job(job, media_path)
-
-        mark_published(
-            db_path,
-            str(job["job_id"]),
-            worker_id=worker_id,
-            remote_post_id=str(remote.get("message_id") or ""),
-        )
-        return remote
     except Exception as exc:
         safe_message = (
             str(exc) if isinstance(exc, (TelegramAdapterError, StorageAdapterError))
             else "Telegram не подтвердил результат отправки. Проверьте канал и историю задания перед повтором."
         )
-        mark_failed(
-            db_path,
-            str(job["job_id"]),
-            worker_id=worker_id,
-            error_code="TELEGRAM_MANUAL_DELIVERY_UNCONFIRMED",
-            safe_error_message=safe_message,
-            retryable=False,
-        )
+        try:
+            mark_failed(
+                db_path,
+                str(job["job_id"]),
+                worker_id=worker_id,
+                error_code="TELEGRAM_MANUAL_DELIVERY_UNCONFIRMED",
+                safe_error_message=safe_message,
+                retryable=False,
+            )
+        except Exception:
+            pass
         if isinstance(exc, TelegramAdapterError):
             raise
         raise TelegramAdapterError(safe_message) from exc
 
+    message_id = str(remote.get("message_id") or "")
+    try:
+        mark_published(
+            db_path,
+            str(job["job_id"]),
+            worker_id=worker_id,
+            remote_post_id=message_id,
+        )
+    except Exception as exc:
+        safe_message = (
+            f"Telegram подтвердил отправку сообщения {message_id or '(ID не вернулся)'}, "
+            "но Publisher не смог сохранить подтверждение в очереди. "
+            "Не отправляйте сообщение повторно; проверьте Telegram и запись задания."
+        )
+        try:
+            mark_failed(
+                db_path,
+                str(job["job_id"]),
+                worker_id=worker_id,
+                error_code="TELEGRAM_PUBLISHED_STATE_SAVE_FAILED",
+                safe_error_message=safe_message,
+                retryable=False,
+            )
+        except Exception:
+            pass
+        raise TelegramAdapterError(safe_message) from exc
+    return remote
 
 def render_metricool_connection_panel() -> None:
     """Metricool OAuth connection and read-only brand diagnostics inside the Publisher."""
