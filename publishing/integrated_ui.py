@@ -66,11 +66,11 @@ from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
     validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
-    validate_gbp_brand_timezone,
+    validate_gbp_brand_timezone, MetricoolProviderRejected,
 )
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
-    is_persistent_token_storage_configured, mark_gbp_schedule_unknown,
+    is_persistent_token_storage_configured, mark_gbp_schedule_failed, mark_gbp_schedule_unknown,
     reserve_gbp_schedule, save_oauth_pending,
 )
 from publishing.metricool_oauth import (
@@ -1015,6 +1015,15 @@ def render_metricool_gbp_job_controls(
                 "Повторная отправка заблокирована во избежание дубля. Проверьте календарь Metricool."
             )
             return
+        if status == "failed":
+            st.error(
+                "Metricool вернул явный отказ для Google Business Profile. "
+                "Эта задача не считается опубликованной; повторная отправка той же задачи заблокирована."
+            )
+            if record.get("safe_error_message"):
+                st.caption(str(record["safe_error_message"]))
+            st.caption("Исправьте причину отказа и создайте новую задачу. История отказа сохранена.")
+            return
         st.warning(
             "Результат обращения к Metricool не подтверждён. Повторная отправка заблокирована, "
             "пока вы не проверите календарь Metricool вручную."
@@ -1236,6 +1245,16 @@ def render_metricool_gbp_job_controls(
                     )
                 elif details.get("post_id"):
                     st.caption(f"ID публикации Metricool: {details['post_id']}")
+        except MetricoolProviderRejected as exc:
+            if reserved:
+                try:
+                    mark_gbp_schedule_failed(str(db_path), job_id, str(exc))
+                except Exception:
+                    pass
+            st.error(
+                f"Metricool подтвердил отказ для Google Business Profile: {exc}. "
+                "Публикация не считается созданной; исправьте данные и создайте новую задачу."
+            )
         except (MetricoolMCPError, MetricoolOAuthError, ValueError, OSError, RuntimeError) as exc:
             if reserved:
                 try:
