@@ -434,6 +434,8 @@ def publish_vk_draft_job(
             post_args["attachments"] = attachments
         posting_started = True
         result = publish_vk_community_post(**post_args)
+        if not isinstance(result, dict) or not result.get("post_id") or not result.get("url"):
+            raise VkAdapterError("VK не вернул полный идентификатор и ссылку подтверждённой публикации.")
     except Exception as exc:
         if posting_started:
             error_code = "VK_DELIVERY_UNCONFIRMED"
@@ -533,6 +535,10 @@ def publish_telegram_draft_job(
         else:
             with media_context as media_path:
                 remote = publish_telegram_job(job, media_path)
+        if not isinstance(remote, dict) or not remote.get("message_id"):
+            raise TelegramAdapterError(
+                "Telegram не вернул ID подтверждённого сообщения. Проверьте канал перед повторной отправкой."
+            )
     except Exception as exc:
         safe_message = (
             str(exc) if isinstance(exc, (TelegramAdapterError, StorageAdapterError))
