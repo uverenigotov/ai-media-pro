@@ -1000,6 +1000,8 @@ def render_metricool_gbp_job_controls(
     job: dict[str, Any],
     default_timezone: str,
     media_dir: str | Path,
+    *,
+    submit_now: bool = False,
 ) -> None:
     """Offer one-click Metricool scheduling for GBP text, image and gallery-only video jobs."""
     if str(job.get("platform") or "") != "google_business_profile":
@@ -1170,7 +1172,7 @@ def render_metricool_gbp_job_controls(
             f"Время UTC: {scheduled_at_utc} · часовой пояс: "
             f"{job.get('timezone_name') or default_timezone}"
         )
-    if st.button(
+    if submit_now or st.button(
         "📅 Запланировать в Metricool",
         key=f"metricool_gbp_confirm_button_{job_id}",
         type="primary",
@@ -1285,6 +1287,8 @@ def render_metricool_instagram_job_controls(
     job: dict[str, Any],
     default_timezone: str,
     media_dir: str | Path,
+    *,
+    submit_now: bool = False,
 ) -> None:
     """Offer duplicate-safe, Instagram-only scheduling through the existing Metricool OAuth."""
     if str(job.get("platform") or "") != "instagram":
@@ -1414,7 +1418,7 @@ def render_metricool_instagram_job_controls(
             f"{job.get('timezone_name') or default_timezone}"
         )
 
-    if st.button(
+    if submit_now or st.button(
         "📅 Запланировать Instagram через Metricool",
         key=f"metricool_instagram_confirm_button_{job_id}",
         type="primary",
@@ -2639,12 +2643,90 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             st.error(str(exc))
 
  
+    # The bulk action submits only integrations with a confirmed scheduling path.
+    # Telegram's planned jobs are already in the internal due-time queue; VK and
+    # other not-yet-scheduled adapters are reported rather than sent immediately.
+    pending_bulk_ids = st.session_state.pop("publishing_bulk_submit_ids", [])
+    if pending_bulk_ids:
+        st.markdown("#### Результаты групповой отправки")
+        jobs_by_id = {str(item["job_id"]): item for item in jobs}
+        bulk_results: list[dict[str, str]] = []
+        for selected_id in pending_bulk_ids:
+            selected_job = jobs_by_id.get(str(selected_id))
+            if not selected_job:
+                st.warning(f"Задание {selected_id}: не найдено, пропущено.")
+                continue
+            platform = str(selected_job.get("platform") or "")
+            delivery = get_delivery(db_path, str(selected_id))
+            if delivery and delivery.get("status") == "published":
+                st.info(f"{platform.upper()}: уже опубликовано — повтор не выполнялся.")
+                bulk_results.append({"job_id": str(selected_id), "status": "already_published"})
+                continue
+            if delivery and delivery.get("status") == "processing":
+                st.warning(f"{platform.upper()}: уже обрабатывается — пропущено.")
+                bulk_results.append({"job_id": str(selected_id), "status": "processing"})
+                continue
+            if platform == "instagram":
+                render_metricool_instagram_job_controls(
+                    db_path, selected_job, default_zone, media_dir, submit_now=True,
+                )
+                record = get_instagram_schedule(str(db_path), str(selected_id))
+                state = str((record or {}).get("status") or "not_scheduled")
+                bulk_results.append({"job_id": str(selected_id), "status": state})
+            elif platform == "google_business_profile":
+                render_metricool_gbp_job_controls(
+                    db_path, selected_job, default_zone, media_dir, submit_now=True,
+                )
+                record = get_gbp_schedule(str(db_path), str(selected_id))
+                state = str((record or {}).get("status") or "not_scheduled")
+                bulk_results.append({"job_id": str(selected_id), "status": state})
+            elif platform == "telegram":
+                if str(selected_job.get("status") or "") != "planned":
+                    st.info("Telegram: сначала задайте дату и время и сохраните задание как запланированное.")
+                    state = "needs_schedule"
+                elif delivery and delivery.get("status") == "pending":
+                    st.info(
+                        "Telegram: задание уже находится во внутренней очереди на выбранное время. "
+                        "Автоматическая отправка произойдёт только при работающем Telegram worker."
+                    )
+                    state = "queued"
+                else:
+                    st.warning(
+                        "Telegram: автоматическая очередь не подтверждена. "
+                        "Проверьте настройку и запуск отдельного Telegram worker."
+                    )
+                    state = "worker_required"
+                bulk_results.append({"job_id": str(selected_id), "status": state})
+            elif platform == "vk":
+                st.warning(
+                    "VK: запланированная автоматическая отправка пока не подключена. "
+                    "Не отправляю раньше выбранного времени; используйте отдельную кнопку VK."
+                )
+                bulk_results.append({"job_id": str(selected_id), "status": "manual_vk"})
+            else:
+                st.info(
+                    f"{platform.upper()}: автоматическая отправка из общей кнопки пока не подключена."
+                )
+                bulk_results.append({"job_id": str(selected_id), "status": "unsupported"})
+        st.session_state["publishing_bulk_last_results"] = bulk_results
+
     st.markdown("#### Групповые действия")
     st.caption(
         f"Выбрано записей: {len(selected_job_ids)}. "
         "Выбор действует для записей, показанных в текущем списке (до 100)."
     )
     if selected_job_ids:
+        st.caption(
+            "Общая кнопка отправляет Instagram и Google Business Profile в расписание Metricool. "
+            "Telegram остаётся во внутренней очереди до времени публикации; VK пока требует отдельной отправки."
+        )
+        if st.button(
+            f"📤 Отправить все выбранные ({len(selected_job_ids)})",
+            key="publishing_bulk_submit_button",
+            type="primary",
+        ):
+            st.session_state["publishing_bulk_submit_ids"] = list(selected_job_ids)
+            st.rerun()
         st.warning(
             "Будут удалены выбранные записи и их локальная история. "
             "Уже опубликованные сообщения в социальных сетях останутся."
