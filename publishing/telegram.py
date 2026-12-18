@@ -186,7 +186,7 @@ def verify_telegram_connection(
     chat_type = chat.get("type")
     if chat_type == "channel":
         # Channels require an administrator with the explicit post permission.
-        allowed = status == "administrator" and member.get("can_post_messages") is True
+        allowed = status == "creator" or (status == "administrator" and member.get("can_post_messages") is True)
     elif chat_type in {"group", "supergroup"}:
         # Ordinary members may send by default. Telegram exposes can_send_messages
         # only for restricted members, so requiring it for status=member is wrong.
