@@ -462,8 +462,19 @@ class YandexDiskBridge:
     @staticmethod
     def _safe_remote_path(path: str) -> str:
         clean = str(path or "").strip().strip("/")
+        # Normalize a full URI for the Bridge's configured folder. Stored
+        # media paths and API requests remain relative to "Скрины".
+        folder_uri_prefix = "disk:/Скрины/"
+        if clean.startswith(folder_uri_prefix):
+            clean = clean[len(folder_uri_prefix):]
         parts = PurePosixPath(clean).parts
-        if not clean or not parts or any(part in {"", ".", ".."} or "\\" in part for part in parts):
+        if (
+            not clean
+            or not parts
+            or any(part in {"", ".", ".."} or "\\" in part for part in parts)
+            or parts[0].lower().startswith("disk:")
+            or parts[0] == "Скрины"
+        ):
             raise StorageAdapterError("Некорректный путь удалённого медиа.")
         return "/".join(parts)
 
