@@ -58,12 +58,12 @@ The account-level connection key is `gbpData`; do not confuse it with the post p
 
 The existing Publisher uses the live MCP tool catalog and exposes the read-only analytics tools when the connected Metricool account provides them:
 
-- `get_metrics` — list the metrics available for a selected connected network;
-- `get_analytics` — retrieve the selected metrics for a brand and date range;
-- `get_best_time_to_post` — retrieve posting-time recommendations when the server exposes the tool;
-- `get_scheduled_posts` — inspect the remote Metricool calendar for the selected date range.
+- `getAnalyticsAvailableMetrics` — list metric definitions for a network; each usable metric is selected by its `fieldId` and shown with its `metricLabel`;
+- `getAnalyticsDataByMetrics` — retrieve selected field IDs for a brand and ISO 8601 date-time range;
+- `getBestTimeToPostByNetwork` — retrieve posting-time recommendations for supported networks (Facebook, Instagram, LinkedIn, YouTube, TikTok and X/Twitter); it is not available for Google Business Profile or Pinterest;
+- `getScheduledPosts` — inspect the remote Metricool calendar for a brand and date range.
 
-The UI builds arguments from each discovered tool's input schema, requires the user to select metrics before requesting analytics, and uses `get_scheduled_posts` only for a read-only calendar check. It does not call scheduling, update, publish, or delete tools from the analytics panel. Results are displayed as returned by Metricool; no synthetic values are calculated.
+The UI discovers exact tool names and builds arguments from each live input schema. The available-metrics call receives the Metricool network identifier (Google Business Profile uses `googleBusinessProfile`, although the Publisher internally calls it `gmb`). The analytics call sends `brandId`, selected `fieldId` values, and timezone-aware `from`/`to` timestamps. Deprecated metrics are excluded from the selector. The calendar check is read-only. The analytics panel does not call scheduling, update, publish, or delete tools. Results are displayed as returned by Metricool; no synthetic values are calculated.
 
 ## Preservation boundary
 
