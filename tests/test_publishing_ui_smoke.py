@@ -283,6 +283,39 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any(item.label == "Дата публикации" for item in app.date_input))
         self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
 
+    def test_bulk_submit_button_appears_for_selected_jobs_and_reports_draft_safely(self):
+        from streamlit.testing.v1 import AppTest
+        from publishing.store import create_jobs
+
+        job_ids = create_jobs(
+            self.db_path,
+            platforms=["telegram"],
+            title="Bulk draft",
+            caption="Draft caption",
+            status="draft",
+        )
+        app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+
+        selection = next(
+            item for item in app.checkbox
+            if item.key == f"bulk_select_job_{job_ids[0]}"
+        )
+        selection.set_value(True)
+        app.run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        bulk_button = next(
+            item for item in app.button
+            if item.label == "📤 Отправить все выбранные (1)"
+        )
+        bulk_button.click().run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertTrue(any(
+            "сначала задайте дату и время" in item.value.lower()
+            for item in app.info
+        ))
+
     def test_ui_renders_manual_vk_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
 
