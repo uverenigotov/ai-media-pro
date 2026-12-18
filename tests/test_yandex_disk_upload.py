@@ -24,8 +24,6 @@ class YandexDiskUploadTests(unittest.TestCase):
         post_bridge.return_value = {
             "ok": True,
             "action": "upload_link",
-            "path": "Кампания/обложка.png",
-            "content_type": "image/png",
             "method": "PUT",
             "upload_url": "https://uploader.disk.yandex.net/signed-token",
             "overwrite": False,
