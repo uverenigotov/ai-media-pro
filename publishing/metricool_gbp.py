@@ -431,9 +431,14 @@ def find_scheduling_tool(tools: list[MCPTool]) -> MCPTool:
     )
 
 
+class MetricoolProviderRejected(MetricoolMCPError):
+    """Metricool explicitly rejected the Google Business Profile provider request."""
+
+
 def parse_schedule_result(result: Mapping[str, Any]) -> dict[str, str]:
-    """Extract Metricool's planner URL and remote ID without assuming one response wrapper."""
+    """Extract planner details and reject explicit provider-level failures."""
     found: dict[str, str] = {}
+    provider_errors: list[str] = []
 
     def visit(value: Any) -> None:
         if isinstance(value, Mapping):
@@ -445,6 +450,19 @@ def parse_schedule_result(result: Mapping[str, Any]) -> dict[str, str]:
                 elif normalized in {"postid", "id", "uuid"} and item is not None:
                     if not found.get("post_id"):
                         found["post_id"] = str(item)
+                elif normalized in {"providers", "providerresults"} and isinstance(item, list):
+                    for provider in item:
+                        if not isinstance(provider, Mapping):
+                            continue
+                        status = str(provider.get("status") or "").strip().casefold()
+                        if status in {"error", "failed", "rejected"}:
+                            detail = str(
+                                provider.get("detailedStatus")
+                                or provider.get("errorCode")
+                                or provider.get("status")
+                                or "ERROR"
+                            ).strip()
+                            provider_errors.append(detail[:100])
                 visit(item)
         elif isinstance(value, list):
             for item in value:
@@ -457,6 +475,11 @@ def parse_schedule_result(result: Mapping[str, Any]) -> dict[str, str]:
             visit(decoded)
 
     visit(result)
+    if provider_errors:
+        details = ", ".join(dict.fromkeys(provider_errors))
+        raise MetricoolProviderRejected(
+            "Metricool отклонил публикацию Google Business Profile: " + details
+        )
     return found
 
 
