@@ -140,6 +140,28 @@ class UploadConfirmationTimeout(StorageAdapterError):
         )
 
 
+def _validated_yandex_signed_url(url: str, purpose: str) -> Any:
+    """Accept only HTTPS signed URLs issued on a Yandex-owned host."""
+    parsed = urlsplit(str(url or ""))
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = -1
+    if (
+        parsed.scheme != "https"
+        or not host.endswith((".yandex.ru", ".yandex.net"))
+        or parsed.username
+        or parsed.password
+        or parsed.fragment
+        or port not in (None, 443)
+    ):
+        raise StorageAdapterError(
+            f"Bridge вернул небезопасную временную ссылку {purpose}. Операция остановлена."
+        )
+    return parsed
+
+
 def _secret_value(name: str, default: str = "") -> str:
     """Read Streamlit Cloud Secrets first; use environment variables as fallback.
 
@@ -233,9 +255,7 @@ def _bridge_request(payload: dict[str, Any], *, opener=None) -> dict[str, Any]:
 
 def _put_signed_url(upload_url: str, source: BinaryIO, size: int, mime_type: str) -> int:
     """Stream bytes directly to Yandex Disk; never send the Bridge API key here."""
-    parsed = urlsplit(upload_url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise StorageAdapterError("Bridge вернул некорректную временную ссылку загрузки.")
+    parsed = _validated_yandex_signed_url(upload_url, "загрузки")
     connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=120)
     target = parsed.path or "/"
     if parsed.query:
@@ -324,12 +344,54 @@ class YandexDiskBridge:
     """Client for the existing Bridge API: list, get and upload_link + direct PUT."""
 
     def check_connection(self) -> dict[str, Any]:
-        result = _bridge_request({"action": "list", "path": "", "limit": 1, "offset": 0})
+        """Run non-destructive Bridge preflight checks; never upload file bytes."""
+        result = _bridge_request({"action": "list", "path": "", "limit": 100, "offset": 0})
+        files = result.get("files") if isinstance(result.get("files"), list) else []
+        supported = {
+            "image/jpeg", "image/png", "image/webp", "image/gif",
+            "video/mp4", "video/quicktime", "video/x-msvideo",
+        }
+        candidate = None
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            mime = str(item.get("type") or item.get("mime_type") or "").lower()
+            if not mime:
+                mime = mimetypes.guess_type(name)[0] or ""
+            if mime in supported and str(item.get("path") or name).strip():
+                candidate = item
+                break
+
+        download_link_checked = False
+        if candidate is not None:
+            candidate_path = str(candidate.get("path") or candidate.get("name"))
+            download = _bridge_request({"action": "download_link", "path": candidate_path})
+            _validated_yandex_signed_url(str(download.get("download_url") or ""), "скачивания")
+            download_link_checked = True
+
+        # Yandex returns a signed upload URL before any bytes are PUT. This
+        # checks upload authorization without creating a file in the user's Disk.
+        probe_path = f"publishing_healthcheck_{uuid.uuid4().hex}.png"
+        upload = _bridge_request({
+            "action": "upload_link",
+            "path": probe_path,
+            "content_type": "image/png",
+            "overwrite": False,
+        })
+        if str(upload.get("method") or "").upper() != "PUT":
+            raise StorageAdapterError("Bridge не подтвердил метод PUT для загрузки.")
+        _validated_yandex_signed_url(str(upload.get("upload_url") or ""), "загрузки")
+
         return {
             "ok": True,
             "provider": "yandex_disk",
             "folder": result.get("folder", "Скрины"),
             "total": int(result.get("total", 0)),
+            "list_checked": True,
+            "download_link_checked": download_link_checked,
+            "upload_link_checked": True,
+            "upload_bytes_sent": False,
         }
 
     def list_files(self, path: str = "", *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
@@ -360,32 +422,17 @@ class YandexDiskBridge:
     def get_temporary_download_url(self, path: str) -> str:
         """Return a short-lived, signed Yandex download URL without publishing the file."""
         path = self._safe_remote_path(path)
-        try:
-            # New Bridge versions can return a signed URL directly for any file size.
-            result = _bridge_request({"action": "download_link", "path": path})
-        except BridgeRequestError:
-            # Backward compatibility: the current deployed Bridge only returns
-            # download_url for files larger than its inline threshold.
-            result = _bridge_request({"action": "get", "path": path})
+        # The deployed Bridge explicitly supports download_link for files of
+        # every size. Do not mask auth/network/provider errors with a fallback
+        # to get(), which may return Base64 and hide the original failure.
+        result = _bridge_request({"action": "download_link", "path": path})
         if result.get("inline") is True or result.get("content_base64"):
             raise StorageAdapterError(
-                "Этот файл меньше или равен 3 МиБ: текущий Yandex Disk Bridge возвращает его "
-                "в Base64, а Metricool требует HTTPS-ссылку. Для таких фото нужно расширить "
-                "Bridge, чтобы он возвращал временную ссылку без публикации файла."
+                "Bridge вернул содержимое файла вместо временной ссылки. "
+                "Для Metricool требуется прямая HTTPS-ссылка."
             )
         download_url = str(result.get("download_url") or "")
-        parsed = urlsplit(download_url)
-        host = (parsed.hostname or "").lower()
-        if (
-            parsed.scheme != "https"
-            or not host
-            or not host.endswith((".yandex.ru", ".yandex.net"))
-            or parsed.username
-            or parsed.password
-        ):
-            raise StorageAdapterError(
-                "Yandex Disk Bridge не вернул безопасную временную HTTPS-ссылку на файл."
-            )
+        _validated_yandex_signed_url(download_url, "скачивания")
         return download_url
 
     def upload_stream(
@@ -499,21 +546,25 @@ class YandexDiskBridge:
                 digest.update(data)
                 written = len(data)
             else:
-                download_url = result.get("download_url")
-                parsed = urlsplit(str(download_url or ""))
-                if parsed.scheme != "https" or not parsed.netloc:
-                    raise StorageAdapterError("Bridge не вернул корректную временную ссылку скачивания.")
+                download_url = str(result.get("download_url") or "")
+                _validated_yandex_signed_url(download_url, "скачивания")
                 try:
-                    with urlopen(Request(str(download_url)), timeout=120) as response, temporary.open("xb") as stream:
-                        while True:
-                            chunk = response.read(CHUNK_SIZE)
-                            if not chunk:
-                                break
-                            written += len(chunk)
-                            if written > DEFAULT_MAX_BYTES:
-                                raise StorageAdapterError("Файл превышает допустимый размер 500 МБ.")
-                            digest.update(chunk)
-                            stream.write(chunk)
+                    with urlopen(Request(download_url), timeout=120) as response:
+                        # urllib follows redirects; validate the final destination too.
+                        final_url = response.geturl() if hasattr(response, "geturl") else download_url
+                        _validated_yandex_signed_url(final_url, "скачивания")
+                        with temporary.open("xb") as stream:
+                            while True:
+                                chunk = response.read(CHUNK_SIZE)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                if written > DEFAULT_MAX_BYTES:
+                                    raise StorageAdapterError("Файл превышает допустимый размер 500 МБ.")
+                                digest.update(chunk)
+                                stream.write(chunk)
+                except StorageAdapterError:
+                    raise
                 except (URLError, TimeoutError, OSError) as exc:
                     raise StorageAdapterError("Не удалось скачать файл по временной ссылке Bridge.") from exc
             if expected_size and written != expected_size:
