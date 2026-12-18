@@ -301,6 +301,17 @@ def complete_gbp_schedule(
         )
 
 
+def mark_gbp_schedule_failed(db_path: str, job_id: str, safe_message: str) -> None:
+    """Record an explicit provider rejection separately from an uncertain result."""
+    with connect(db_path) as conn:
+        conn.execute(
+            """UPDATE metricool_gbp_deliveries
+               SET status='failed', safe_error_message=?, updated_at=CURRENT_TIMESTAMP
+               WHERE job_id=? AND status='submitting'""",
+            (safe_message[:500], job_id),
+        )
+
+
 def mark_gbp_schedule_unknown(db_path: str, job_id: str, safe_message: str) -> None:
     with connect(db_path) as conn:
         conn.execute(
