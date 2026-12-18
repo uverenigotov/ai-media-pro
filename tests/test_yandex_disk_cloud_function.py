@@ -98,7 +98,7 @@ class YandexDiskCloudFunctionTests(unittest.TestCase):
         self.assertEqual(body["filename"], "клип.mp4")
         self.assertEqual(len(calls), 2)
         self.assertIn(
-            "path=disk%3A%2F%D0%A1%D0%BA%D1%80%D0%BD%D1%8B%2F%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B%2F%D0%BA%D0%BB%D0%B8%D0%BF.mp4",
+            "path=disk%3A%2F%D0%A1%D0%BA%D1%80%D0%B8%D0%BD%D1%8B%2F%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B%2F%D0%BA%D0%BB%D0%B8%D0%BF.mp4",
             calls[0],
         )
         self.assertNotIn("Скрины/disk:", calls[0])
