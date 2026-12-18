@@ -632,8 +632,24 @@ class YandexDiskBridge:
                                 stream.write(chunk)
                 except StorageAdapterError:
                     raise
-                except (URLError, TimeoutError, OSError) as exc:
-                    raise StorageAdapterError("Не удалось скачать файл по временной ссылке Bridge.") from exc
+                except HTTPError as exc:
+                    # Report only the HTTP status. Never expose the signed URL,
+                    # query string, response headers, or temporary credentials.
+                    raise StorageAdapterError(
+                        f"Не удалось скачать файл по временной ссылке Bridge (HTTP {exc.code}). "
+                        "Ссылка могла истечь либо Яндекс Диск отклонил запрос."
+                    ) from exc
+                except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+                    # Keep diagnostics useful without leaking the signed URL.
+                    reason = getattr(exc, "reason", None)
+                    detail = type(reason).__name__ if reason is not None else type(exc).__name__
+                    error_number = getattr(reason, "errno", None) or getattr(exc, "errno", None)
+                    diagnostic = detail
+                    if error_number is not None:
+                        diagnostic += f"; errno={error_number}"
+                    raise StorageAdapterError(
+                        f"Не удалось скачать файл по временной ссылке Bridge. Диагностика: {diagnostic}."
+                    ) from exc
             if expected_size and written != expected_size:
                 raise StorageAdapterError("Размер скачанного файла не совпадает с данными Bridge.")
             if expected_sha256 and digest.hexdigest() != expected_sha256:
