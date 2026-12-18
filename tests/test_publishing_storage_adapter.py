@@ -106,7 +106,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         with self.assertRaises(StorageAdapterError):
             YandexDiskBridge._safe_remote_path("disk:/Другие документы/private.mp4")
 
-    def test_remote_file_info_uses_download_link_operation(self):
+    def test_remote_file_info_uses_get_operation(self):
         os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
         payload = {
             "ok": True,
@@ -123,11 +123,11 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         self.assertEqual(info["content_type"], "video/mp4")
         self.assertEqual(info["size"], 12345)
         request.assert_called_once_with({
-            "action": "download_link",
+            "action": "get",
             "path": "LG 42 лайт меньше.mp4",
         })
 
-    def test_remote_file_download_uses_download_link_operation(self):
+    def test_remote_file_download_uses_get_operation(self):
         os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
         payload = {
             "ok": True,
@@ -147,7 +147,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             )
         self.assertEqual(result.read_bytes(), PNG)
         request.assert_called_once_with({
-            "action": "download_link",
+            "action": "get",
             "path": "LG 42 лайт меньше.mp4",
         })
 
