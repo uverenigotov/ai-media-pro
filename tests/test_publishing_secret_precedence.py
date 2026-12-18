@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from publishing.media_store import _secret_value
+from publishing.telegram import _secret_value as telegram_secret_value
 
 
 class PublishingSecretPrecedenceTests(unittest.TestCase):
@@ -48,6 +49,33 @@ class PublishingSecretPrecedenceTests(unittest.TestCase):
                     _secret_value("PUBLISHING_STORAGE_PROVIDER", "local"),
                     "local",
                 )
+
+
+    def test_telegram_secret_takes_precedence_over_stale_environment_value(self):
+        fake_streamlit = types.SimpleNamespace(
+            secrets={"PUBLISHING_TELEGRAM_BOT_TOKEN": "streamlit-token"}
+        )
+        with patch.dict(
+            os.environ,
+            {"PUBLISHING_TELEGRAM_BOT_TOKEN": "stale-environment-token"},
+            clear=False,
+        ), patch.dict(sys.modules, {"streamlit": fake_streamlit}):
+            self.assertEqual(
+                telegram_secret_value("PUBLISHING_TELEGRAM_BOT_TOKEN"),
+                "streamlit-token",
+            )
+
+    def test_telegram_environment_is_fallback_when_streamlit_secret_missing(self):
+        fake_streamlit = types.SimpleNamespace(secrets={})
+        with patch.dict(
+            os.environ,
+            {"PUBLISHING_TELEGRAM_CHAT_ID": "-100123"},
+            clear=False,
+        ), patch.dict(sys.modules, {"streamlit": fake_streamlit}):
+            self.assertEqual(
+                telegram_secret_value("PUBLISHING_TELEGRAM_CHAT_ID"),
+                "-100123",
+            )
 
 
 if __name__ == "__main__":
