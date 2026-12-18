@@ -87,6 +87,36 @@ class TelegramWorkerTests(unittest.TestCase):
         self.assertEqual(delivery["status"], "failed")
         self.assertEqual(delivery["attempts"], 1)
 
+    def test_worker_distinguishes_confirmed_send_from_queue_persistence_failure(self):
+        job_id = create_jobs(
+            self.db,
+            platforms=["telegram"],
+            title="Confirmed but not recorded",
+            status="planned",
+            scheduled_at_utc="2026-12-01T10:00:00+00:00",
+        )[0]
+        initialize_queue(self.db)
+        now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+
+        with (
+            patch(
+                "publishing.worker.publish_job",
+                return_value={"message_id": 779, "chat_id": -100123456},
+            ) as send,
+            patch("publishing.worker.mark_published", side_effect=RuntimeError("simulated DB write failure")),
+        ):
+            results = run_telegram_worker(
+                self.db, self.media_dir, worker_id="test-worker", now=now
+            )
+
+        send.assert_called_once()
+        self.assertEqual(results[0]["status"], "published_state_unrecorded")
+        self.assertEqual(results[0]["remote_post_id"], "779")
+        delivery = get_delivery(self.db, job_id)
+        self.assertEqual(delivery["status"], "failed")
+        self.assertEqual(delivery["last_error_code"], "TELEGRAM_PUBLISHED_STATE_SAVE_FAILED")
+        self.assertIn("Не отправляйте сообщение повторно", delivery["safe_error_message"])
+
     def test_telegram_worker_does_not_release_another_platforms_expired_lease(self):
         ids = create_jobs(
             self.db,
