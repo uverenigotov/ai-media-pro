@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time as _time
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
@@ -1175,6 +1176,22 @@ def render_metricool_gbp_job_controls(
             )
 
 
+def _safe_database_error(exc: Exception) -> str:
+    """Return useful database diagnostics without exposing credentials."""
+    message = str(exc).strip()
+    message = re.sub(
+        r"(?i)postgres(?:ql)?://[^\s'\"<>]+",
+        "postgresql://[данные подключения скрыты]",
+        message,
+    )
+    message = re.sub(
+        r"(?i)(password|passfile|user|dbname)=([^,\s]+)",
+        r"\1=[скрыто]",
+        message,
+    )
+    return f"{type(exc).__name__}: {message[:350]}" if message else type(exc).__name__
+
+
 def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_df) -> None:
     root = Path(app_dir).resolve()
     db_path = Path(os.getenv("PUBLISHING_DB_PATH", root / "data" / "publishing.sqlite3"))
@@ -1182,15 +1199,38 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     default_zone = os.getenv("PUBLISHING_TIMEZONE", "Europe/Moscow")
 
     st.subheader("📣 Публикации и Рассылка")
-    try:
-        test_database_connection(db_path)
-        initialize(db_path)
-        initialize_queue(db_path)
-    except DatabaseConnectionError:
-        st.error("Не удалось подключиться к хранилищу публикаций. Проверьте настройки подключения.")
+
+    # Keep both diagnostics visible even when schema/queue initialization fails.
+    # The database check is read-only (SELECT 1) and never sends publications.
+    database_connected = False
+    with st.expander("Проверка базы данных"):
+        try:
+            database_status = test_database_connection(db_path)
+            database_connected = True
+            if database_status.get("provider") == "neon_postgresql":
+                st.success("База публикаций доступна · Neon PostgreSQL · SELECT 1 подтверждён.")
+            else:
+                st.success("База публикаций доступна · локальная SQLite · SELECT 1 подтверждён.")
+        except DatabaseConnectionError as exc:
+            st.error("Не удалось проверить подключение к базе публикаций.")
+            st.caption(f"Диагностика: {_safe_database_error(exc)}")
+
+
+    if not database_connected:
         return
-    except Exception:
-        st.error("Не удалось подготовить публикации. Проверьте доступность хранилища.")
+
+    initialization_stage = "создание структуры публикаций"
+    try:
+        initialize(db_path)
+        initialization_stage = "инициализация очереди публикаций"
+        initialize_queue(db_path)
+    except DatabaseConnectionError as exc:
+        st.error(f"Подключение к базе прервалось на этапе: {initialization_stage}.")
+        st.caption(f"Диагностика: {_safe_database_error(exc)}")
+        return
+    except Exception as exc:
+        st.error(f"Не удалось завершить этап: {initialization_stage}.")
+        st.caption(f"Диагностика: {_safe_database_error(exc)}")
         return
 
     st.caption("Единый раздел AI MEDIA PRO · подготовка постов, расписание и очередь по площадкам")
