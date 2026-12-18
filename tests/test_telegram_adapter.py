@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import io
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from publishing.telegram import (
@@ -333,6 +335,78 @@ class TelegramAdapterTests(unittest.TestCase):
             )
         self.assertNotIn("private details", str(caught.exception))
         self.assertNotIn("publishing-test-token", str(caught.exception))
+
+
+    def test_http_401_during_connection_check_is_reported_as_token_error(self):
+        def fake_open(request, timeout):
+            raise HTTPError(
+                request.full_url, 401, "Unauthorized", {},
+                io.BytesIO(json.dumps({
+                    "ok": False, "error_code": 401, "description": "Unauthorized"
+                }).encode("utf-8")),
+            )
+
+        with self.assertRaisesRegex(TelegramAdapterError, "отклонил токен") as caught:
+            verify_telegram_connection(
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
+        self.assertNotIn("publishing-test-token", str(caught.exception))
+
+    def test_http_403_during_publish_is_reported_as_access_error(self):
+        def fake_open(request, timeout):
+            raise HTTPError(
+                request.full_url, 403, "Forbidden", {},
+                io.BytesIO(json.dumps({
+                    "ok": False, "error_code": 403, "description": "Forbidden"
+                }).encode("utf-8")),
+            )
+
+        with self.assertRaisesRegex(TelegramAdapterError, "нет доступа"):
+            publish_job(
+                {"title": "Test"},
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
+
+    def test_group_member_is_allowed_without_can_send_messages_field(self):
+        payloads = iter([
+            {"ok": True, "result": {"id": 55, "username": "publishing_bot"}},
+            {"ok": True, "result": {"id": -100123, "type": "supergroup", "title": "AI MEDIA PRO"}},
+            {"ok": True, "result": {"status": "member", "user": {"id": 55}}},
+        ])
+
+        def fake_open(request, timeout):
+            return FakeResponse(next(payloads))
+
+        result = verify_telegram_connection(
+            token="publishing-test-token",
+            chat_id="-100123",
+            opener=fake_open,
+        )
+        self.assertTrue(result["can_publish"])
+        self.assertEqual(result["chat_type"], "supergroup")
+
+    def test_restricted_group_member_requires_explicit_send_permission(self):
+        payloads = iter([
+            {"ok": True, "result": {"id": 55, "username": "publishing_bot"}},
+            {"ok": True, "result": {"id": -100123, "type": "group", "title": "AI MEDIA PRO"}},
+            {"ok": True, "result": {
+                "status": "restricted", "is_member": True, "can_send_messages": False
+            }},
+        ])
+
+        def fake_open(request, timeout):
+            return FakeResponse(next(payloads))
+
+        with self.assertRaisesRegex(TelegramAdapterError, "права публикации"):
+            verify_telegram_connection(
+                token="publishing-test-token",
+                chat_id="-100123",
+                opener=fake_open,
+            )
 
 
 if __name__ == "__main__":
