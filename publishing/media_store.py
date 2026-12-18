@@ -449,10 +449,9 @@ class YandexDiskBridge:
 
     def get_file_info(self, path: str) -> dict[str, Any]:
         path = self._safe_remote_path(path)
-        # Use the Bridge operation already covered by its non-destructive
-        # download-link preflight. It returns metadata and a short-lived URL,
-        # without routing Publisher through the legacy "get" action.
-        result = _bridge_request({"action": "download_link", "path": path})
+        # Keep the deployed Bridge's established "get" contract. It returns
+        # metadata plus either inline bytes or a signed URL, depending on size.
+        result = _bridge_request({"action": "get", "path": path})
         return {
             "provider": "yandex_disk",
             "path": path,
@@ -590,9 +589,9 @@ class YandexDiskBridge:
         expected_sha256: str | None = None,
     ) -> Path:
         path = self._safe_remote_path(path)
-        # download_link supports files of every size and avoids the separate
-        # legacy "get" action that was failing at get_metadata in Publisher.
-        result = _bridge_request({"action": "download_link", "path": path})
+        # Use the deployed Bridge's established "get" contract. It returns
+        # inline bytes for small files and a signed URL for larger files.
+        result = _bridge_request({"action": "get", "path": path})
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.downloading")
