@@ -54,6 +54,8 @@ Metricool's provider value is `gmb`. Use `gmbData.type = "publication"` for a re
 
 The account-level connection key is `gbpData`; do not confuse it with the post provider value `gmb`.
 
+When Metricool returns an explicit provider status of `ERROR`, `FAILED`, or `REJECTED` (for example `INVALID_ARGUMENT`), Publisher records a confirmed failure rather than showing the post as scheduled. Transport timeouts and ambiguous responses remain `unknown` and block automatic retries.
+
 ## Read-only analytics inside Publisher
 
 The existing Publisher uses the live MCP tool catalog and exposes the read-only analytics tools when the connected Metricool account provides them:
