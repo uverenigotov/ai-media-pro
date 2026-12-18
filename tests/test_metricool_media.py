@@ -24,20 +24,21 @@ class TemporaryYandexLinkTests(unittest.TestCase):
             self.assertEqual(YandexDiskBridge().get_temporary_download_url("image.jpg"), signed)
         bridge.assert_called_once_with({"action": "download_link", "path": "image.jpg"})
 
-    def test_rejects_inline_small_file_without_temporary_url(self):
+    def test_rejects_inline_payload_when_metricool_requires_a_signed_url(self):
         with patch(
             "publishing.media_store._bridge_request",
-            side_effect=[
-                BridgeRequestError("Unknown action"),
-                {"inline": True, "content_base64": "aGVsbG8="},
-            ],
+            return_value={"inline": True, "content_base64": "aGVsbG8="},
         ) as bridge:
-            with self.assertRaisesRegex(StorageAdapterError, "равен 3 МиБ"):
+            with self.assertRaisesRegex(StorageAdapterError, "вместо временной ссылки"):
                 YandexDiskBridge().get_temporary_download_url("small.jpg")
-        self.assertEqual(
-            [call.args[0]["action"] for call in bridge.call_args_list],
-            ["download_link", "get"],
-        )
+        bridge.assert_called_once_with({"action": "download_link", "path": "small.jpg"})
+
+    def test_download_link_failure_is_not_masked_by_legacy_get_fallback(self):
+        failure = BridgeRequestError("Bridge authorization failed", http_status=403)
+        with patch("publishing.media_store._bridge_request", side_effect=failure) as bridge:
+            with self.assertRaisesRegex(BridgeRequestError, "authorization failed"):
+                YandexDiskBridge().get_temporary_download_url("image.jpg")
+        bridge.assert_called_once_with({"action": "download_link", "path": "image.jpg"})
 
     def test_rejects_non_yandex_download_host(self):
         with patch(
@@ -124,18 +125,7 @@ class TemporaryYandexLinkTests(unittest.TestCase):
         self.assertEqual(media["mime_type"], "video/mp4")
         self.assertEqual(media["sha256"], hashlib.sha256(mp4).hexdigest())
 
-    def test_legacy_bridge_falls_back_to_get_for_large_files(self):
-        signed = "https://downloader.disk.yandex.ru/disk/opaque-token"
-        with patch(
-            "publishing.media_store._bridge_request",
-            side_effect=[BridgeRequestError("Unknown action"), {"download_url": signed}],
-        ) as bridge:
-            result = get_temporary_download_url(REMOTE_PREFIX + "publishing_abcd.jpg")
-        self.assertEqual(result, signed)
-        self.assertEqual(
-            [call.args[0]["action"] for call in bridge.call_args_list],
-            ["download_link", "get"],
-        )
+
 
 
 if __name__ == "__main__":
