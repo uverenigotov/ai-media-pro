@@ -363,11 +363,6 @@ class VkAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(VkAdapterError, "SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN"):
             start_vk_community_longpoll_session(token="")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_http_401_is_reported_as_auth_error_without_leaking_credentials(self):
         token = "private-vk-token"
 
@@ -387,3 +382,6 @@ if __name__ == "__main__":
 
         with self.assertRaisesRegex(VkAdapterError, "недостаточно прав"):
             verify_vk_connection(token="private-vk-token", opener=fake_open)
+
+if __name__ == "__main__":
+    unittest.main()
