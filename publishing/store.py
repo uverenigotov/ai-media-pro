@@ -222,14 +222,33 @@ def initialize(db_path: str | Path) -> None:
 
 
 def register_media(db_path: str | Path, media: dict[str, Any]) -> str:
-    """Register media and return the canonical key (deduplicated by SHA-256)."""
+    """Register media and return the canonical key (deduplicated by SHA-256).
+
+    When the same bytes are re-imported from Yandex Disk, refresh an existing
+    Yandex-backed record to the newly verified remote path. This prevents jobs
+    from retaining a stale Disk path after a file was moved or re-imported.
+    Local records are never replaced by temporary remote copies.
+    """
     with connect(db_path) as conn:
         existing = conn.execute(
-            "SELECT media_key FROM publishing_media WHERE sha256=?",
+            "SELECT media_key, stored_name FROM publishing_media WHERE sha256=?",
             (media["sha256"],),
         ).fetchone()
         if existing:
-            return str(existing["media_key"])
+            existing_key = str(existing["media_key"])
+            existing_name = str(existing["stored_name"] or "")
+            incoming_name = str(media.get("stored_name") or "")
+            if existing_name.startswith("yandex_disk:") and incoming_name.startswith("yandex_disk:"):
+                conn.execute(
+                    """UPDATE publishing_media
+                       SET original_name=?, stored_name=?, mime_type=?, size_bytes=?
+                       WHERE media_key=?""",
+                    (
+                        media["original_name"], incoming_name, media["mime_type"],
+                        int(media["size_bytes"]), existing_key,
+                    ),
+                )
+            return existing_key
         media_key = str(media["media_key"])
         conn.execute(
             """INSERT INTO publishing_media
