@@ -89,6 +89,17 @@ class MetricoolInstagramTests(unittest.TestCase):
         }])
         self.assertEqual([p["network"] for p in info["providers"]], ["instagram"])
 
+    def test_refuses_unsupported_instagram_media_kind(self):
+        with self.assertRaisesRegex(ValueError, "неизвестный тип медиа"):
+            build_instagram_schedule_arguments(
+                self.tool, self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Тест",
+                media_url="https://example.com/image.jpg",
+                media_kind="gif",
+            )
+
     def test_refuses_non_https_media(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             build_instagram_schedule_arguments(
