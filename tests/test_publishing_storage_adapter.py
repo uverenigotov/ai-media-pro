@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import tempfile
 import urllib.error
@@ -113,7 +114,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             502,
             "Bad Gateway",
             {},
-            BytesIO(__import__("json").dumps(payload).encode("utf-8")),
+            BytesIO(json.dumps(payload).encode("utf-8")),
         )
         with patch("publishing.media_store.urlopen", side_effect=error):
             with self.assertRaises(BridgeRequestError) as raised:
