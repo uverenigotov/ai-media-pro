@@ -1200,10 +1200,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
     st.subheader("📣 Публикации и Рассылка")
 
-    # Keep both diagnostics visible even when schema/queue initialization fails.
+    # Keep both diagnostics together and visible before schema/queue initialization.
     # The database check is read-only (SELECT 1) and never sends publications.
     database_connected = False
-    with st.expander("Проверка базы данных"):
+    with st.expander("Проверка подключений", expanded=False):
+        st.markdown("**База данных публикаций**")
         try:
             database_status = test_database_connection(db_path)
             database_connected = True
@@ -1215,8 +1216,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error("Не удалось проверить подключение к базе публикаций.")
             st.caption(f"Диагностика: {_safe_database_error(exc)}")
 
-    if get_storage_provider() == "yandex_disk":
-        with st.expander("Проверка хранилища файлов"):
+        if get_storage_provider() == "yandex_disk":
+            st.divider()
+            st.markdown("**Хранилище файлов · Яндекс Диск**")
             if st.button("Проверить подключение", key="publishing_storage_check"):
                 try:
                     storage_status = check_connection(media_dir)
