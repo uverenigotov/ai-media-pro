@@ -69,11 +69,6 @@ class VkMediaAuthTransportTests(unittest.TestCase):
 
         self.assertEqual(len(requests), 1)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_http_403_from_media_api_is_actionable_and_does_not_retry(self):
         calls = []
 
@@ -82,7 +77,7 @@ if __name__ == "__main__":
             body = json.dumps({"error": {"error_code": 15, "error_msg": "access denied"}}).encode()
             raise HTTPError(request.full_url, 403, "Forbidden", {}, BytesIO(body))
 
-        with self.assertRaisesRegex(VkAdapterError, "доступ пользовательского токена|недостаточно прав") as caught:
+        with self.assertRaisesRegex(VkAdapterError, "запретил подготовку загрузки медиа") as caught:
             _api_call(
                 "photos.getWallUploadServer",
                 {"group_id": "123"},
@@ -108,3 +103,6 @@ if __name__ == "__main__":
                 opener=opener,
             )
         self.assertNotIn("private-upload-key", str(caught.exception))
+
+if __name__ == "__main__":
+    unittest.main()
