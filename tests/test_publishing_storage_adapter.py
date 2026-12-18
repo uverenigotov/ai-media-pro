@@ -106,6 +106,51 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         with self.assertRaises(StorageAdapterError):
             YandexDiskBridge._safe_remote_path("disk:/Другие документы/private.mp4")
 
+    def test_remote_file_info_uses_download_link_operation(self):
+        os.environ["PUBLISHING_YANDEX_DISK_BRIDGE_API_KEY"] = "test-key"
+        payload = {
+            "ok": True,
+            "filename": "LG 42 лайт меньше.mp4",
+            "content_type": "video/mp4",
+            "size": 12345,
+            "modified": "2026-12-18T00:00:00Z",
+            "inline": False,
+            "download_url": "https://downloader.disk.yandex.ru/signed",
+        }
+        with patch("publishing.media_store._bridge_request", return_value=payload) as request:
+            info = YandexDiskBridge().get_file_info("LG 42 лайт меньше.mp4")
+        self.assertEqual(info["filename"], payload["filename"])
+        self.assertEqual(info["content_type"], "video/mp4")
+        self.assertEqual(info["size"], 12345)
+        request.assert_called_once_with({
+            "action": "download_link",
+            "path": "LG 42 лайт меньше.mp4",
+        })
+
+    def test_remote_file_download_uses_download_link_operation(self):
+        os.environ["PUBLISHING_YANDEX_DISK_BRIDGE_API_KEY"] = "test-key"
+        payload = {
+            "ok": True,
+            "filename": "LG 42 лайт меньше.mp4",
+            "content_type": "video/mp4",
+            "size": len(PNG),
+            "inline": False,
+            "download_url": "https://downloader.disk.yandex.ru/signed",
+        }
+        target = self.root / "selected-video.mp4"
+        with patch("publishing.media_store._bridge_request", return_value=payload) as request, patch(
+            "publishing.media_store.urlopen", return_value=BytesIO(PNG)
+        ):
+            result = YandexDiskBridge().download_file(
+                "LG 42 лайт меньше.mp4",
+                target,
+            )
+        self.assertEqual(result.read_bytes(), PNG)
+        request.assert_called_once_with({
+            "action": "download_link",
+            "path": "LG 42 лайт меньше.mp4",
+        })
+
     def test_local_provider_remains_default_and_compatible(self):
         saved = save_upload(BytesIO(PNG), "cover.png", self.root)
         self.assertEqual(saved["storage_provider"], "local")
