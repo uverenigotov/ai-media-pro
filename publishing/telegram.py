@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from publishing.store import PUBLISHING_DEFAULT_HASHTAGS, ensure_publishing_hashtags
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -24,15 +24,92 @@ class TelegramAdapterError(RuntimeError):
 
 
 def _secret_value(name: str) -> str:
-    """Read a dedicated secret from the process environment or Streamlit Secrets."""
-    value = os.getenv(name, "").strip()
-    if value:
-        return value
+    """Read Streamlit Secrets first, then use environment variables as fallback.
+
+    Streamlit Cloud Secrets are the source of truth for deployed Publishing
+    configuration. This also keeps Telegram consistent with media_store.
+    """
     try:
         import streamlit as st
-        return str(st.secrets.get(name, "")).strip()
+
+        value = st.secrets.get(name)
+        if value is not None:
+            value = str(value).strip()
+            if value:
+                return value
     except Exception:
-        return ""
+        # Outside Streamlit, or when no secrets.toml is configured.
+        pass
+
+    return os.getenv(name, "").strip()
+
+
+def _telegram_error_message(error_code: int | None, *, checking: bool) -> str:
+    """Map Telegram API errors to safe, actionable messages without leaking details."""
+    prefix = "Проверка Telegram: " if checking else "Публикация Telegram: "
+    if error_code == 400:
+        detail = "Telegram отклонил параметры запроса. Проверьте chat ID и настройки чата."
+    elif error_code == 401:
+        detail = "Telegram отклонил токен Publishing-бота. Проверьте секрет PUBLISHING_TELEGRAM_BOT_TOKEN."
+    elif error_code == 403:
+        detail = "У Publishing-бота нет доступа к выбранному чату или каналу."
+    elif error_code == 404:
+        detail = "Метод Telegram API или указанный чат не найден. Проверьте настройки подключения."
+    elif error_code == 429:
+        detail = "Telegram временно ограничил запросы. Повторите проверку позже."
+    elif error_code is not None and error_code >= 500:
+        detail = "Сервис Telegram временно недоступен. Повторите попытку позже."
+    else:
+        detail = "Telegram не подтвердил запрос. Проверьте подключение и журнал диагностики."
+    return prefix + detail
+
+
+def _read_api_response(response: Any, *, checking: bool) -> dict[str, Any]:
+    """Decode a successful Telegram HTTP response and validate its Bot API envelope."""
+    try:
+        payload = json.loads(response.read().decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
+        action = "проверки" if checking else "публикации"
+        raise TelegramAdapterError(
+            f"Telegram вернул некорректный ответ при {action} подключения."
+        ) from exc
+    if not isinstance(payload, dict):
+        raise TelegramAdapterError("Telegram вернул ответ неожиданного формата.")
+    if not payload.get("ok"):
+        raise TelegramAdapterError(
+            _telegram_error_message(payload.get("error_code"), checking=checking)
+        )
+    return payload
+
+
+def _open_api_request(
+    request: Request,
+    *,
+    timeout: int,
+    opener: Callable[..., Any] | None,
+    checking: bool,
+) -> dict[str, Any]:
+    """Perform a Bot API request while preserving HTTP status diagnostics."""
+    try:
+        with (opener or urlopen)(request, timeout=timeout) as response:
+            return _read_api_response(response, checking=checking)
+    except HTTPError as exc:
+        # HTTPError subclasses URLError: catch it first and inspect Telegram's
+        # JSON response rather than collapsing 401/403/429 into a network error.
+        try:
+            payload = json.loads(exc.read().decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, OSError):
+            payload = {}
+        code = payload.get("error_code") if isinstance(payload, dict) else None
+        raise TelegramAdapterError(
+            _telegram_error_message(code or exc.code, checking=checking)
+        ) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        action = "проверить" if checking else "подтвердить"
+        noun = "подключение" if checking else "публикацию"
+        raise TelegramAdapterError(
+            f"Не удалось {action} {noun} через Telegram API. Проверьте сетевое соединение Streamlit."
+        ) from exc
 
 
 def is_telegram_configured() -> bool:
@@ -74,22 +151,9 @@ def _api_get(method: str, token: str, params: dict[str, Any],
         f"https://api.telegram.org/bot{token}/{method}?{query}",
         method="GET",
     )
-    try:
-        with (opener or urlopen)(request, timeout=15) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (OSError, URLError, TimeoutError, ValueError) as exc:
-        raise TelegramAdapterError(
-            "Не удалось проверить Telegram API. Проверьте соединение и настройки."
-        ) from exc
-    if not isinstance(payload, dict) or not payload.get("ok"):
-        error_code = payload.get("error_code") if isinstance(payload, dict) else None
-        if error_code == 401:
-            message = "Telegram отклонил токен Publishing-бота."
-        elif error_code == 403:
-            message = "Бот не имеет доступа к выбранному каналу или чату."
-        else:
-            message = "Telegram не подтвердил проверку подключения. Проверьте chat ID и права бота."
-        raise TelegramAdapterError(message)
+    payload = _open_api_request(
+        request, timeout=15, opener=opener, checking=True
+    )
     result = payload.get("result")
     if not isinstance(result, dict):
         raise TelegramAdapterError("Telegram вернул некорректный ответ при проверке подключения.")
@@ -119,12 +183,23 @@ def verify_telegram_connection(
         opener,
     )
     status = member.get("status")
-    if chat.get("type") == "channel":
+    chat_type = chat.get("type")
+    if chat_type == "channel":
+        # Channels require an administrator with the explicit post permission.
         allowed = status == "administrator" and member.get("can_post_messages") is True
-    else:
-        allowed = status in {"administrator", "creator"} or (
-            status == "member" and member.get("can_send_messages") is True
+    elif chat_type in {"group", "supergroup"}:
+        # Ordinary members may send by default. Telegram exposes can_send_messages
+        # only for restricted members, so requiring it for status=member is wrong.
+        allowed = (
+            status in {"administrator", "creator", "member"}
+            or (
+                status == "restricted"
+                and member.get("is_member") is True
+                and member.get("can_send_messages") is True
+            )
         )
+    else:
+        allowed = False
     if not allowed:
         raise TelegramAdapterError(
             "Бот найден, но не имеет подтверждённого права публикации в выбранном канале/чате."
@@ -270,25 +345,9 @@ def publish_job(
         method="POST",
     )
     send = opener or urlopen
-    try:
-        with send(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (OSError, URLError, TimeoutError, ValueError) as exc:
-        raise TelegramAdapterError(
-            "Не удалось получить подтверждение от Telegram. Проверьте соединение и журнал доставки."
-        ) from exc
-
-    if not isinstance(payload, dict) or not payload.get("ok"):
-        error_code = payload.get("error_code") if isinstance(payload, dict) else None
-        if error_code == 401:
-            message = "Telegram отклонил авторизацию бота. Проверьте Publishing-токен."
-        elif error_code == 403:
-            message = "У бота нет доступа к выбранному чату или каналу."
-        elif error_code == 400:
-            message = "Telegram отклонил параметры публикации. Проверьте чат и формат содержимого."
-        else:
-            message = "Telegram не подтвердил публикацию. Проверьте настройки и журнал доставки."
-        raise TelegramAdapterError(message)
+    payload = _open_api_request(
+        request, timeout=timeout, opener=send, checking=False
+    )
 
     result = payload.get("result") or {}
     return {
