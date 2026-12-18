@@ -89,7 +89,6 @@ class YandexDiskBridgeTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 2)
 
     @patch("urllib.request.urlopen")
-    @patch("urllib.request.urlopen")
     def test_rejects_non_yandex_download_url(self, urlopen):
         payload = {
             "ok": True, "filename": "image.png", "content_type": "image/png",
@@ -101,6 +100,7 @@ class YandexDiskBridgeTests(unittest.TestCase):
             get_file_from_yandex_disk("image.png", api_key="test-key")
         urlopen.assert_called_once()
 
+    @patch("urllib.request.urlopen")
     def test_rejects_unsupported_mime(self, urlopen):
         urlopen.return_value = response({"ok": True, "filename": "unknown.bin",
                                          "content_type": "application/octet-stream",
