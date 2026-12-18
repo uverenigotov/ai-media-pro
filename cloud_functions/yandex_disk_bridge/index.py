@@ -221,20 +221,10 @@ def safe_relative_path(value):
     if not isinstance(value, str):
         return None
     clean = value.strip().strip("/")
-    # The Bridge owns FOLDER ("disk:/Скрины"). Accept either the relative
-    # paths returned by list(), or a full URI for that exact folder. Strip
-    # only our configured folder prefix; never reinterpret another Disk path.
-    folder_uri_prefix = FOLDER.rstrip("/") + "/"
-    if clean.startswith(folder_uri_prefix):
-        clean = clean[len(folder_uri_prefix):]
     if not clean:
         return ""
     parts = clean.split("/")
     if any(part in ("", ".", "..") or "\\" in part for part in parts):
-        return None
-    # Reject other absolute Disk URIs and folder-qualified paths. The API
-    # contract after normalization is always relative to FOLDER.
-    if parts[0].lower().startswith("disk:") or parts[0] == "Скрины":
         return None
     return "/".join(parts)
 
