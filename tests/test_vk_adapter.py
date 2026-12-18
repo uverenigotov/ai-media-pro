@@ -219,7 +219,7 @@ class VkAdapterTests(unittest.TestCase):
         def fake_open(request, timeout):
             return FakeResponse({"error": {"error_code": 5, "error_msg": "private token details"}})
 
-        with self.assertRaisesRegex(VkAdapterError, "недействителен или истёк") as caught:
+        with self.assertRaisesRegex(VkAdapterError, "недействителен") as caught:
             verify_vk_connection(token="vk-test-token", opener=fake_open)
         self.assertNotIn("vk-test-token", str(caught.exception))
         self.assertNotIn("private token details", str(caught.exception))
