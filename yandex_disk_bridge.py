@@ -44,6 +44,26 @@ class YandexDiskBridgeError(RuntimeError):
     """Raised when the bridge request or response is invalid."""
 
 
+def _validated_yandex_download_url(value: str) -> str:
+    """Only follow HTTPS download links hosted by Yandex Disk."""
+    parsed = urlparse(str(value or ""))
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = -1
+    if (
+        parsed.scheme != "https"
+        or not host.endswith((".yandex.ru", ".yandex.net"))
+        or parsed.username
+        or parsed.password
+        or parsed.fragment
+        or port not in (None, 443)
+    ):
+        raise YandexDiskBridgeError("Мост не вернул безопасную HTTPS-ссылку скачивания Яндекс Диска.")
+    return str(value)
+
+
 def _decode_bridge_response(raw: bytes) -> dict[str, Any]:
     try:
         envelope = json.loads(raw.decode("utf-8"))
@@ -186,12 +206,12 @@ def get_file_from_yandex_disk(filename: str, *, api_key: str,
         except (binascii.Error, ValueError) as exc:
             raise YandexDiskBridgeError("Мост вернул повреждённые Base64-данные.") from exc
     else:
-        download_url = payload.get("download_url")
-        parsed = urlparse(download_url or "")
-        if parsed.scheme != "https" or not parsed.netloc:
-            raise YandexDiskBridgeError("Мост не вернул безопасную HTTPS-ссылку скачивания.")
+        download_url = _validated_yandex_download_url(payload.get("download_url") or "")
         try:
             with urllib.request.urlopen(download_url, timeout=timeout) as response:
+                # urllib follows redirects; reject a redirect away from Yandex.
+                final_url = response.geturl() if hasattr(response, "geturl") else download_url
+                _validated_yandex_download_url(final_url)
                 data = response.read(max_file_bytes + 1)
         except urllib.error.HTTPError as exc:
             raise YandexDiskBridgeError(f"Не удалось скачать файл: HTTP {exc.code}.") from exc
