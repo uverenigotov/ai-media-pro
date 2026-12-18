@@ -99,7 +99,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
     def test_signed_put_streams_data_without_bridge_api_key(self):
         with patch("publishing.media_store.http.client.HTTPSConnection", FakeHTTPSConnection):
             status = _put_signed_url(
-                "https://upload.example/signed/path?token=temporary",
+                "https://uploader.disk.yandex.net/signed/path?token=temporary",
                 BytesIO(PNG),
                 len(PNG),
                 "image/png",
@@ -119,7 +119,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         with patch("publishing.media_store.http.client.HTTPSConnection", BrokenConnection):
             with self.assertRaises(StorageAdapterError) as raised:
                 _put_signed_url(
-                    "https://upload.example/signed/path?token=DO_NOT_EXPOSE",
+                    "https://uploader.disk.yandex.net/signed/path?token=DO_NOT_EXPOSE",
                     BytesIO(PNG),
                     len(PNG),
                     "image/png",
@@ -137,7 +137,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         def bridge(payload, **kwargs):
             captured.setdefault("payloads", []).append(payload)
             if payload["action"] == "upload_link":
-                return {"ok": True, "method": "PUT", "upload_url": "https://upload.example/signed"}
+                return {"ok": True, "method": "PUT", "upload_url": "https://uploader.disk.yandex.net/signed"}
             if payload["action"] == "get":
                 return {
                     "ok": True,
@@ -177,7 +177,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
                 return {
                     "ok": True,
                     "method": "PUT",
-                    "upload_url": "https://upload.example/signed",
+                    "upload_url": "https://uploader.disk.yandex.net/signed",
                 }
             if payload["action"] == "get":
                 return {
@@ -213,7 +213,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
                 return {
                     "ok": True,
                     "method": "PUT",
-                    "upload_url": "https://upload.example/signed",
+                    "upload_url": "https://uploader.disk.yandex.net/signed",
                 }
             if payload["action"] == "get":
                 return {
@@ -245,7 +245,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
                 return {
                     "ok": True,
                     "method": "PUT",
-                    "upload_url": "https://upload.example/signed",
+                    "upload_url": "https://uploader.disk.yandex.net/signed",
                 }
             if payload["action"] == "get":
                 return {
@@ -329,6 +329,21 @@ class PublishingStorageAdapterTests(unittest.TestCase):
                     "file.png", self.root / "bad.png", expected_sha256="bad"
                 )
 
+    def test_remote_download_rejects_untrusted_signed_url(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        response = {
+            "ok": True,
+            "size": len(PNG),
+            "inline": False,
+            "download_url": "https://attacker.example/file",
+        }
+        with patch("publishing.media_store._bridge_request", return_value=response), patch(
+            "publishing.media_store.urlopen"
+        ) as download:
+            with self.assertRaisesRegex(StorageAdapterError, "небезопасную"):
+                YandexDiskBridge().download_file("file.png", self.root / "unsafe.png")
+        download.assert_not_called()
+
     def test_materialize_remote_file_downloads_to_temporary_local_path(self):
         media = {
             "stored_name": "yandex_disk:publishing_test.png",
@@ -346,16 +361,81 @@ class PublishingStorageAdapterTests(unittest.TestCase):
                 self.assertTrue(path.is_file())
             self.assertFalse(path.exists())
 
-    def test_connection_check_uses_read_only_list_action(self):
+    def test_connection_check_preflights_list_download_and_upload_links_without_uploading(self):
         self._enable_remote()
-        with patch(
-            "publishing.media_store._bridge_request",
-            return_value={"ok": True, "folder": "Скрины", "total": 12},
-        ) as request:
+        calls = []
+
+        def bridge(payload, **kwargs):
+            calls.append(payload)
+            if payload["action"] == "list":
+                return {
+                    "ok": True, "folder": "Скрины", "total": 12,
+                    "files": [{"name": "existing.png", "path": "existing.png", "type": "image/png"}],
+                }
+            if payload["action"] == "download_link":
+                return {"ok": True, "download_url": "https://downloader.disk.yandex.ru/signed"}
+            if payload["action"] == "upload_link":
+                return {"ok": True, "method": "PUT", "upload_url": "https://uploader.disk.yandex.net/signed"}
+            raise AssertionError(payload)
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge), patch(
+            "publishing.media_store._put_signed_url"
+        ) as put:
             status = check_connection(self.root)
+
         self.assertEqual(status["provider"], "yandex_disk")
         self.assertEqual(status["total"], 12)
-        self.assertEqual(request.call_args.args[0]["action"], "list")
+        self.assertTrue(status["list_checked"])
+        self.assertTrue(status["download_link_checked"])
+        self.assertTrue(status["upload_link_checked"])
+        self.assertFalse(status["upload_bytes_sent"])
+        self.assertEqual([item["action"] for item in calls], ["list", "download_link", "upload_link"])
+        put.assert_not_called()
+
+    def test_connection_check_reports_download_link_skipped_when_folder_has_no_media(self):
+        self._enable_remote()
+
+        def bridge(payload, **kwargs):
+            if payload["action"] == "list":
+                return {"ok": True, "folder": "Скрины", "total": 0, "files": []}
+            if payload["action"] == "upload_link":
+                return {"ok": True, "method": "PUT", "upload_url": "https://uploader.disk.yandex.net/signed"}
+            raise AssertionError(payload)
+
+        with patch("publishing.media_store._bridge_request", side_effect=bridge) as request:
+            status = check_connection(self.root)
+
+        self.assertFalse(status["download_link_checked"])
+        self.assertTrue(status["upload_link_checked"])
+        self.assertEqual([call.args[0]["action"] for call in request.call_args_list], ["list", "upload_link"])
+
+    def test_signed_put_rejects_non_yandex_host_before_sending_bytes(self):
+        with patch("publishing.media_store.http.client.HTTPSConnection") as connection:
+            with self.assertRaisesRegex(StorageAdapterError, "небезопасную"):
+                _put_signed_url(
+                    "https://attacker.example/upload?token=secret",
+                    BytesIO(PNG), len(PNG), "image/png",
+                )
+        connection.assert_not_called()
+
+    def test_download_link_errors_are_not_hidden_by_legacy_get_fallback(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        failure = BridgeRequestError("auth rejected", http_status=403)
+        with patch("publishing.media_store._bridge_request", side_effect=failure) as request:
+            with self.assertRaisesRegex(BridgeRequestError, "auth rejected"):
+                YandexDiskBridge().get_temporary_download_url("existing.png")
+        request.assert_called_once_with({"action": "download_link", "path": "existing.png"})
+
+    def test_temporary_download_url_accepts_small_file_signed_link(self):
+        os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
+        with patch(
+            "publishing.media_store._bridge_request",
+            return_value={"ok": True, "inline": False, "size": len(PNG),
+                          "download_url": "https://downloader.disk.yandex.ru/signed"},
+        ) as request:
+            url = YandexDiskBridge().get_temporary_download_url("small.png")
+        self.assertEqual(url, "https://downloader.disk.yandex.ru/signed")
+        request.assert_called_once_with({"action": "download_link", "path": "small.png"})
 
     def test_local_traversal_protection_remains(self):
         with self.assertRaises(ValueError):
@@ -371,7 +451,7 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             "content_type": "video/mp4",
             "size": len(payload),
             "inline": False,
-            "download_url": "https://download.example/temporary-signed-url",
+            "download_url": "https://downloader.disk.yandex.ru/temporary-signed-url",
         }
         target = self.root / "large-video.mp4"
         with patch("publishing.media_store._bridge_request", return_value=response), patch(
