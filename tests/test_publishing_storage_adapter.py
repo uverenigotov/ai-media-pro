@@ -94,6 +94,18 @@ class PublishingStorageAdapterTests(unittest.TestCase):
         os.environ["PUBLISHING_STORAGE_PROVIDER"] = "yandex_disk"
         os.environ["PUBLISHING_YANDEX_BRIDGE_API_KEY"] = "test-key"
 
+    def test_remote_path_normalizes_full_uri_for_configured_screens_folder(self):
+        self.assertEqual(
+            YandexDiskBridge._safe_remote_path("disk:/Скрины/Проекты/клип.mp4"),
+            "Проекты/клип.mp4",
+        )
+        self.assertEqual(
+            YandexDiskBridge._safe_remote_path("Проекты/клип.mp4"),
+            "Проекты/клип.mp4",
+        )
+        with self.assertRaises(StorageAdapterError):
+            YandexDiskBridge._safe_remote_path("disk:/Другие документы/private.mp4")
+
     def test_local_provider_remains_default_and_compatible(self):
         saved = save_upload(BytesIO(PNG), "cover.png", self.root)
         self.assertEqual(saved["storage_provider"], "local")
