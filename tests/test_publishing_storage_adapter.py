@@ -103,6 +103,10 @@ class PublishingStorageAdapterTests(unittest.TestCase):
             YandexDiskBridge._safe_remote_path("Проекты/клип.mp4"),
             "Проекты/клип.mp4",
         )
+        self.assertEqual(
+            YandexDiskBridge._safe_remote_path("Скрины/Проекты/клип.mp4"),
+            "Проекты/клип.mp4",
+        )
         with self.assertRaises(StorageAdapterError):
             YandexDiskBridge._safe_remote_path("disk:/Другие документы/private.mp4")
 
