@@ -81,7 +81,7 @@ class YandexDiskBridgeTests(unittest.TestCase):
         payload = {"ok": True, "filename": "таблица.xlsx",
                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                    "size": len(workbook), "inline": False,
-                   "download_url": "https://download.example.test/signed-file"}
+                   "download_url": "https://downloader.disk.yandex.ru/signed-file"}
         urlopen.side_effect = [response(payload), FakeResponse(workbook)]
         data, metadata = get_file_from_yandex_disk("таблица.xlsx", api_key="test-key")
         self.assertEqual(data, workbook)
@@ -89,6 +89,18 @@ class YandexDiskBridgeTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 2)
 
     @patch("urllib.request.urlopen")
+    @patch("urllib.request.urlopen")
+    def test_rejects_non_yandex_download_url(self, urlopen):
+        payload = {
+            "ok": True, "filename": "image.png", "content_type": "image/png",
+            "size": len(PNG), "inline": False,
+            "download_url": "https://attacker.example/file",
+        }
+        urlopen.return_value = response(payload)
+        with self.assertRaisesRegex(YandexDiskBridgeError, "безопасную"):
+            get_file_from_yandex_disk("image.png", api_key="test-key")
+        urlopen.assert_called_once()
+
     def test_rejects_unsupported_mime(self, urlopen):
         urlopen.return_value = response({"ok": True, "filename": "unknown.bin",
                                          "content_type": "application/octet-stream",
