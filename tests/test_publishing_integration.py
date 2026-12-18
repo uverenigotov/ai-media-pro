@@ -144,6 +144,48 @@ class PublishingIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             save_upload(BytesIO(b"not-a-png"), "bad.png", self.media_dir)
 
+    def test_duplicate_yandex_import_refreshes_stale_remote_path(self):
+        first = {
+            "media_key": "first-key",
+            "original_name": "LG 42 лайт меньше.mp4",
+            "stored_name": "yandex_disk:old-folder/LG 42 лайт меньше.mp4",
+            "mime_type": "video/mp4",
+            "size_bytes": 1234,
+            "sha256": "same-video-sha256",
+        }
+        second = {
+            **first,
+            "media_key": "second-key",
+            "stored_name": "yandex_disk:LG 42 лайт меньше.mp4",
+        }
+        self.assertEqual(register_media(self.db, first), "first-key")
+        self.assertEqual(register_media(self.db, second), "first-key")
+        stored = list_media(self.db)
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0]["media_key"], "first-key")
+        self.assertEqual(stored[0]["stored_name"], second["stored_name"])
+        self.assertEqual(stored[0]["original_name"], second["original_name"])
+        self.assertEqual(stored[0]["size_bytes"], second["size_bytes"])
+
+    def test_duplicate_remote_import_does_not_replace_local_canonical_media(self):
+        local = {
+            "media_key": "local-key",
+            "original_name": "clip.mp4",
+            "stored_name": "local-clip.mp4",
+            "mime_type": "video/mp4",
+            "size_bytes": 1234,
+            "sha256": "same-local-video-sha256",
+        }
+        remote = {
+            **local,
+            "media_key": "remote-key",
+            "stored_name": "yandex_disk:clip.mp4",
+        }
+        self.assertEqual(register_media(self.db, local), "local-key")
+        self.assertEqual(register_media(self.db, remote), "local-key")
+        stored = list_media(self.db)
+        self.assertEqual(stored[0]["stored_name"], "local-clip.mp4")
+
     def test_private_media_store_accepts_gif_animation(self):
         gif_bytes = b"GIF89a" + b"gif-payload"
         saved = save_upload(BytesIO(gif_bytes), "gemini-animation.gif", self.media_dir)
