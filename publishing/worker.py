@@ -63,18 +63,6 @@ def run_telegram_worker(
             # delivery attempt and removed when the context exits.
             with media_context as media_path:
                 remote = publish_job(job, media_path)
-            mark_published(
-                db_path,
-                job["job_id"],
-                worker_id=owner,
-                remote_post_id=str(remote.get("message_id") or ""),
-                now=now,
-            )
-            results.append({
-                "job_id": job["job_id"],
-                "status": "published",
-                "remote_post_id": remote.get("message_id"),
-            })
         except (TelegramAdapterError, StorageAdapterError, OSError, ValueError) as exc:
             safe_message = (
                 str(exc) if isinstance(exc, (TelegramAdapterError, StorageAdapterError))
@@ -94,5 +82,47 @@ def run_telegram_worker(
                 "status": "failed",
                 "error": safe_message,
             })
+            continue
+
+        message_id = str(remote.get("message_id") or "")
+        try:
+            mark_published(
+                db_path,
+                job["job_id"],
+                worker_id=owner,
+                remote_post_id=message_id,
+                now=now,
+            )
+        except Exception as exc:
+            safe_message = (
+                f"Telegram подтвердил отправку сообщения {message_id or '(ID не вернулся)'}, "
+                "но Publisher не смог сохранить подтверждение в очереди. "
+                "Не отправляйте сообщение повторно; проверьте Telegram и запись задания."
+            )
+            try:
+                mark_failed(
+                    db_path,
+                    job["job_id"],
+                    worker_id=owner,
+                    error_code="TELEGRAM_PUBLISHED_STATE_SAVE_FAILED",
+                    safe_error_message=safe_message,
+                    retryable=False,
+                    now=now,
+                )
+            except Exception:
+                pass
+            results.append({
+                "job_id": job["job_id"],
+                "status": "published_state_unrecorded",
+                "remote_post_id": message_id or None,
+                "error": safe_message,
+            })
+            continue
+
+        results.append({
+            "job_id": job["job_id"],
+            "status": "published",
+            "remote_post_id": remote.get("message_id"),
+        })
 
     return results
