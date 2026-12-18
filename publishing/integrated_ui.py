@@ -1277,7 +1277,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 try:
                     storage_status = check_connection(media_dir)
                     st.success(
-                        f"Папка доступна · файлов: {storage_status.get('total', 0)}."
+                        f"Папка доступна · элементов: {storage_status.get('total', 0)} "
+                        f"(файлов в выборке: {storage_status.get('files_count', 0)}, "
+                        f"папок: {storage_status.get('folders_count', 0)})."
                     )
                     st.caption(
                         "Проверка списка: успешно · "
