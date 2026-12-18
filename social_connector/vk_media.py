@@ -60,6 +60,18 @@ def _api_call(
         # an upload or save operation.
         if isinstance(error, dict) and error.get("error_code") == 5:
             payload = send(token_in_body=True)
+    except HTTPError as exc:
+        if exc.code == 401:
+            detail = "VK отклонил пользовательский токен для загрузки медиа (HTTP 401). Повторите авторизацию VK ID."
+        elif exc.code == 403:
+            detail = "VK запретил подготовку загрузки медиа (HTTP 403). Проверьте доступ пользовательского токена к photos/video."
+        elif exc.code == 429:
+            detail = "VK ограничил запросы загрузки медиа (HTTP 429). Повторите позже."
+        elif exc.code >= 500:
+            detail = f"Сервис VK для загрузки медиа временно недоступен (HTTP {exc.code})."
+        else:
+            detail = f"VK вернул HTTP {exc.code} при подготовке загрузки медиа."
+        raise VkAdapterError(detail) from exc
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError("Не удалось выполнить запрос загрузки медиа в VK.") from exc
 
@@ -146,6 +158,18 @@ def _multipart_upload(
     try:
         with (opener or urlopen)(request, timeout=180) as response:
             payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code == 401:
+            detail = "Сервер загрузки VK отклонил запрос (HTTP 401)."
+        elif exc.code == 403:
+            detail = "Сервер загрузки VK запретил передачу файла (HTTP 403). Проверьте доступ и ссылку загрузки."
+        elif exc.code == 429:
+            detail = "Сервер загрузки VK ограничил запросы (HTTP 429). Повторите позже."
+        elif exc.code >= 500:
+            detail = f"Сервер загрузки VK временно недоступен (HTTP {exc.code})."
+        else:
+            detail = f"Сервер загрузки VK вернул HTTP {exc.code}."
+        raise VkAdapterError(detail) from exc
     except (OSError, URLError, TimeoutError, ValueError) as exc:
         raise VkAdapterError("VK не завершил загрузку файла. Проверьте соединение и статус медиа.") from exc
     if not isinstance(payload, dict) or payload.get("error"):
