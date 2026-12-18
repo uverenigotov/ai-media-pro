@@ -78,10 +78,18 @@ def upload_file_to_yandex_disk(
     upload_url = payload.get("upload_url")
     parsed = urlparse(upload_url or "")
     host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = -1
     if (
         parsed.scheme != "https"
         or not host
         or not any(host.endswith(suffix) for suffix in YANDEX_UPLOAD_HOST_SUFFIXES)
+        or parsed.username
+        or parsed.password
+        or parsed.fragment
+        or port not in (None, 443)
     ):
         raise YandexDiskBridgeError(
             "Мост не вернул безопасную временную ссылку загрузки Яндекс Диска."
@@ -98,12 +106,17 @@ def upload_file_to_yandex_disk(
             final_url = response.geturl() if hasattr(response, "geturl") else upload_url
             final = urlparse(final_url or "")
             final_host = (final.hostname or "").lower()
+            try:
+                final_port = final.port
+            except ValueError:
+                final_port = -1
             if (
                 final.scheme != "https"
                 or not any(final_host.endswith(suffix) for suffix in YANDEX_UPLOAD_HOST_SUFFIXES)
                 or final.username
                 or final.password
                 or final.fragment
+                or final_port not in (None, 443)
             ):
                 raise YandexDiskBridgeError("Сервер загрузки перенаправил запрос на небезопасный адрес.")
             status = int(response.status)
