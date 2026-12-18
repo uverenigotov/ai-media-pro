@@ -466,9 +466,13 @@ class YandexDiskBridge:
         clean = str(path or "").strip().strip("/")
         # Normalize a full URI for the Bridge's configured folder. Stored
         # media paths and API requests remain relative to "Скрины".
-        folder_uri_prefix = "disk:/Скрины/"
-        if clean.startswith(folder_uri_prefix):
-            clean = clean[len(folder_uri_prefix):]
+        # Accept the two path shapes that can be emitted by older list
+        # responses or copied from the Yandex Disk UI, but always store and
+        # send a path relative to the Bridge's configured "Скрины" folder.
+        for folder_prefix in ("disk:/Скрины/", "Скрины/"):
+            if clean.startswith(folder_prefix):
+                clean = clean[len(folder_prefix):]
+                break
         parts = PurePosixPath(clean).parts
         if (
             not clean
