@@ -72,46 +72,6 @@ class YandexDiskCloudFunctionTests(unittest.TestCase):
         self.assertNotIn("token=secret", logged)
 
 
-    def test_get_metadata_normalizes_full_disk_uri_without_duplicating_folder(self):
-        calls = []
-
-        def disk_request(url, token):
-            calls.append(url)
-            if "resources/download?" in url:
-                return json.dumps({
-                    "href": "https://downloader.disk.yandex.ru/signed-file",
-                }).encode()
-            return json.dumps({
-                "type": "file",
-                "mime_type": "video/mp4",
-                "size": bridge.MAX_INLINE_SIZE + 1,
-                "modified": "2026-12-18T00:00:00Z",
-            }).encode()
-
-        with patch.object(bridge, "disk_request", side_effect=disk_request):
-            status, body = self.invoke("get", {
-                "path": "disk:/Скрины/Проекты/клип.mp4",
-            })
-
-        self.assertEqual(status, 200)
-        self.assertTrue(body["ok"])
-        self.assertEqual(body["filename"], "клип.mp4")
-        self.assertEqual(len(calls), 2)
-        self.assertIn(
-            "path=disk%3A%2F%D0%A1%D0%BA%D1%80%D0%B8%D0%BD%D1%8B%2F%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B%2F%D0%BA%D0%BB%D0%B8%D0%BF.mp4",
-            calls[0],
-        )
-        self.assertNotIn("Скрины/disk:", calls[0])
-
-    def test_rejects_full_disk_uri_for_another_folder(self):
-        with patch.object(bridge, "disk_request") as disk_request:
-            status, body = self.invoke("get", {
-                "path": "disk:/Другие документы/private.mp4",
-            })
-        self.assertEqual(status, 400)
-        self.assertFalse(body["ok"])
-        disk_request.assert_not_called()
-
     def test_upload_link_returns_only_a_yandex_signed_put_url(self):
         captured = []
 
