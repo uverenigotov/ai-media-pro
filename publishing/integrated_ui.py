@@ -1483,8 +1483,11 @@ def render_metricool_instagram_job_controls(
                     mark_instagram_schedule_failed(str(db_path), job_id, str(exc))
                 except Exception:
                     pass
+            rejection_detail = str(exc).replace(
+                "Metricool отклонил публикацию Google Business Profile: ", ""
+            )
             st.error(
-                f"Metricool отклонил публикацию Instagram: {exc}. "
+                f"Metricool отклонил публикацию Instagram: {rejection_detail}. "
                 "Публикация не считается созданной; проверьте данные и создайте новое задание."
             )
         except (MetricoolMCPError, MetricoolOAuthError, ValueError, OSError, RuntimeError) as exc:
