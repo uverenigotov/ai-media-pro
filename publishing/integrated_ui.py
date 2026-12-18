@@ -1215,6 +1215,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error("Не удалось проверить подключение к базе публикаций.")
             st.caption(f"Диагностика: {_safe_database_error(exc)}")
 
+    if get_storage_provider() == "yandex_disk":
+        with st.expander("Проверка хранилища файлов"):
+            if st.button("Проверить подключение", key="publishing_storage_check"):
+                try:
+                    storage_status = check_connection(media_dir)
+                    st.success(
+                        f"Хранилище доступно · файлов: {storage_status.get('total', 0)}."
+                    )
+                except (ValueError, OSError) as exc:
+                    st.error(f"Не удалось проверить хранилище: {exc}")
 
     if not database_connected:
         return
@@ -1249,16 +1259,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     st.caption(
         "VK: ручная отправка текстовых черновиков · Google Business Profile: планирование через Metricool одним действием · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
-    if get_storage_provider() == "yandex_disk":
-        with st.expander("Проверка хранилища файлов"):
-            if st.button("Проверить подключение", key="publishing_storage_check"):
-                try:
-                    storage_status = check_connection(media_dir)
-                    st.success(
-                        f"Хранилище доступно · файлов: {storage_status.get('total', 0)}."
-                    )
-                except (ValueError, OSError) as exc:
-                    st.error(f"Не удалось проверить хранилище: {exc}")
     # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
     vk_oauth_key = "social_connector_vk_id_tokens"
     vk_pending_key = "social_connector_vk_id_pending"
