@@ -285,8 +285,9 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
     def test_bulk_submit_button_appears_for_selected_jobs_and_reports_draft_safely(self):
         from streamlit.testing.v1 import AppTest
-        from publishing.store import create_jobs
+        from publishing.store import create_jobs, initialize
 
+        initialize(self.db_path)
         job_ids = create_jobs(
             self.db_path,
             platforms=["telegram"],
