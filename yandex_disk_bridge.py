@@ -13,8 +13,10 @@ DEFAULT_BRIDGE_URL = "https://functions.yandexcloud.net/d4e2o08spvmfn60pl3dg"
 MAX_FILE_BYTES = 500 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-ALLOWED_FILE_TYPES = IMAGE_TYPES | {
-    "video/mp4", "video/quicktime", "video/x-msvideo",
+VIDEO_TYPES = {"video/mp4", "video/quicktime", "video/x-msvideo", "video/x-matroska", "video/webm"}
+AUDIO_TYPES = {"audio/mpeg", "audio/wav", "audio/x-wav", "audio/vnd.wave",
+               "audio/mp4", "audio/aac", "audio/ogg", "audio/flac"}
+ALLOWED_FILE_TYPES = IMAGE_TYPES | VIDEO_TYPES | AUDIO_TYPES | {
     "application/xml", "text/xml", "application/json", "text/csv",
     "application/vnd.ms-excel",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -25,7 +27,10 @@ ALLOWED_FILE_TYPES = IMAGE_TYPES | {
 EXTENSION_MIME_TYPES = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
     ".webp": "image/webp", ".gif": "image/gif",
-    ".mp4": "video/mp4", ".mov": "video/quicktime", ".avi": "video/x-msvideo",
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".avi": "video/x-msvideo", ".mkv": "video/x-matroska", ".webm": "video/webm",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+    ".aac": "audio/aac", ".ogg": "audio/ogg", ".flac": "audio/flac",
     ".xml": "application/xml", ".json": "application/json", ".csv": "text/csv",
     ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
