@@ -93,9 +93,6 @@ class YandexDiskUploadTests(unittest.TestCase):
             )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     @patch("yandex_disk_upload._post_bridge")
     def test_rejects_non_yandex_signed_upload_host(self, post_bridge):
         post_bridge.return_value = {
@@ -107,3 +104,6 @@ if __name__ == "__main__":
                 b"png", "image.png", content_type="image/png",
                 api_key="key", bridge_url="https://bridge.example.test",
             )
+
+if __name__ == "__main__":
+    unittest.main()
