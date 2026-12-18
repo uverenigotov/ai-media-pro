@@ -214,6 +214,35 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any("Подключение VK подтверждено" in item.value for item in app.success))
         self.assertTrue(any("публикация не выполнялась" in item.value for item in app.success))
 
+    def test_database_and_file_storage_diagnostics_remain_visible_on_queue_error(self):
+        from streamlit.testing.v1 import AppTest
+
+        with (
+            patch("publishing.integrated_ui.get_storage_provider", return_value="yandex_disk"),
+            patch("publishing.integrated_ui.check_connection", return_value={"total": 16}) as storage_check,
+            patch(
+                "publishing.integrated_ui.initialize_queue",
+                side_effect=RuntimeError("simulated queue initialization failure"),
+            ),
+        ):
+            app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+            self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+            self.assertTrue(any(
+                "База публикаций доступна · локальная SQLite · SELECT 1 подтверждён."
+                in item.value for item in app.success
+            ))
+            self.assertTrue(any(
+                "инициализация очереди публикаций" in item.value for item in app.error
+            ))
+            storage_button = next(
+                item for item in app.button if item.label == "Проверить подключение"
+            )
+            storage_button.click().run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        storage_check.assert_called_once()
+        self.assertTrue(any("Хранилище доступно · файлов: 16." in item.value for item in app.success))
+
     def test_schedule_controls_appear_immediately_when_mode_changes(self):
         from streamlit.testing.v1 import AppTest
 
