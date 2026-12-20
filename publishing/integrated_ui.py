@@ -2428,21 +2428,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     # Fast batch selector: choose many prepared jobs in one form submission,
     # avoiding a full Streamlit rerun after every individual checkbox click.
     jobs_by_id = {str(job["job_id"]): job for job in jobs}
-    current_selected_ids = [
-        job_id for job_id in selectable_job_ids
-        if st.session_state.get(f"bulk_select_job_{job_id}", False)
-    ]
-    # Synchronize only when the legacy checkboxes changed. Do not overwrite
-    # a just-submitted multiselect value before the form handler reads it.
-    previous_selection_snapshot = st.session_state.get(
-        "publishing_bulk_selection_snapshot"
-    )
-    if (
-        previous_selection_snapshot is None
-        or set(previous_selection_snapshot) != set(current_selected_ids)
-    ):
-        st.session_state["publishing_fast_bulk_selection_ids"] = current_selected_ids
-        st.session_state["publishing_bulk_selection_snapshot"] = current_selected_ids
+    # Keep the form's multiselect state independent from the legacy row checkboxes.
+    # Streamlit form values are applied on rerun; synchronizing here would reset
+    # the user's just-changed multiselect before the widget can read it.
     with st.form("publishing_fast_bulk_selection_form"):
         fast_selected_ids = st.multiselect(
             "Быстрый выбор публикаций для групповой отправки",
