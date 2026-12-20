@@ -700,10 +700,24 @@ def render_metricool_connection_panel() -> None:
             elif st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
                 st.session_state.pop(token_key, None)
                 st.session_state.pop(status_key, None)
+                st.session_state.pop("publishing_metricool_mcp_client", None)
+                st.session_state.pop("publishing_metricool_brands_cache", None)
                 clear_tokens()
                 st.success("Авторизация Metricool отключена в AI MEDIA PRO Publisher.")
                 st.rerun()
 
+
+
+def _cached_metricool_client(access_token: str) -> MetricoolMCPClient:
+    """Reuse the per-session MCP client so its initialized session and tool cache survive reruns."""
+    cache_key = "publishing_metricool_mcp_client"
+    cached = st.session_state.get(cache_key)
+    if isinstance(cached, MetricoolMCPClient) and cached.access_token == access_token:
+        return cached
+    client = MetricoolMCPClient(access_token=access_token)
+    st.session_state[cache_key] = client
+    st.session_state.pop("publishing_metricool_brands_cache", None)
+    return client
 
 
 def _metricool_client_for_publishing() -> MetricoolMCPClient:
@@ -712,7 +726,7 @@ def _metricool_client_for_publishing() -> MetricoolMCPClient:
     if not tokens:
         secret_client = MetricoolMCPClient()
         if secret_client.configured:
-            return secret_client
+            return _cached_metricool_client(secret_client.access_token)
         tokens = load_tokens()
     if not tokens:
         raise MetricoolOAuthError("Metricool не авторизован в AI MEDIA PRO Publisher.")
@@ -723,7 +737,29 @@ def _metricool_client_for_publishing() -> MetricoolMCPClient:
         st.session_state["publishing_metricool_oauth_status"] = (
             "saved" if persisted else "session_only"
         )
-    return MetricoolMCPClient(access_token=access_token)
+    return _cached_metricool_client(access_token)
+
+
+def _metricool_brands_for_publishing(
+    client: MetricoolMCPClient, *, force_refresh: bool = False
+) -> list[dict[str, Any]]:
+    """Reuse the brand list briefly; brand connections rarely change during one publishing session."""
+    cache_key = "publishing_metricool_brands_cache"
+    cached = st.session_state.get(cache_key)
+    if (
+        not force_refresh
+        and isinstance(cached, dict)
+        and cached.get("client") is client
+        and _time.monotonic() - float(cached.get("cached_at", 0)) < 90
+    ):
+        return list(cached.get("brands") or [])
+    brands = _metricool_brands_for_publishing(client)
+    st.session_state[cache_key] = {
+        "client": client,
+        "brands": brands,
+        "cached_at": _time.monotonic(),
+    }
+    return list(brands)
 
 
 
@@ -854,7 +890,7 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
         if st.button("Обновить инструменты и бренды Metricool", key="publishing_metricool_load_analytics"):
             try:
                 st.session_state[catalog_key] = client.list_tools()
-                st.session_state[brands_key] = client.parse_brands(client.get_brands())
+                st.session_state[brands_key] = _metricool_brands_for_publishing(client)
             except MetricoolMCPError as exc:
                 st.error(f"Не удалось получить инструменты/бренды Metricool: {exc}")
         if not st.session_state.get(catalog_key) or not st.session_state.get(brands_key):
@@ -1185,7 +1221,7 @@ def render_metricool_gbp_job_controls(
             if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
             client = _metricool_client_for_publishing()
-            brands = client.parse_brands(client.get_brands())
+            brands = _metricool_brands_for_publishing(client)
             brand = find_gbp_brand(brands)
             timezone_name = str(job.get("timezone_name") or default_timezone)
             validate_gbp_brand_timezone(brand, timezone_name)
@@ -1429,7 +1465,7 @@ def render_metricool_instagram_job_controls(
             if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
             client = _metricool_client_for_publishing()
-            brands = client.parse_brands(client.get_brands())
+            brands = _metricool_brands_for_publishing(client)
             brand = find_instagram_brand(brands)
             timezone_name = str(job.get("timezone_name") or default_timezone)
             validate_instagram_brand_timezone(brand, timezone_name)
