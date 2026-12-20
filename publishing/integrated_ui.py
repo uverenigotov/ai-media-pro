@@ -2430,6 +2430,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         job_id for job_id in selectable_job_ids
         if st.session_state.get(f"bulk_select_job_{job_id}", False)
     ]
+    # Keep the quick selector synchronized with the legacy per-row checkboxes.
+    st.session_state["publishing_fast_bulk_selection_ids"] = current_selected_ids
     with st.form("publishing_fast_bulk_selection_form"):
         fast_selected_ids = st.multiselect(
             "Быстрый выбор публикаций для групповой отправки",
