@@ -389,6 +389,33 @@ class PublishingUiSmokeTests(unittest.TestCase):
             },
         )
 
+    def test_fast_bulk_selector_applies_multiple_jobs_and_shows_top_send_button(self):
+        from streamlit.testing.v1 import AppTest
+        from publishing.store import create_jobs, initialize
+
+        initialize(self.db_path)
+        job_ids = create_jobs(
+            self.db_path,
+            platforms=["telegram", "google_business_profile"],
+            title="Fast batch draft",
+            caption="Batch caption",
+            status="draft",
+        )
+        app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+
+        app.multiselect(key="publishing_fast_bulk_selection_ids").set_value(job_ids)
+        next(
+            item for item in app.button
+            if item.label == "Применить быстрый выбор"
+        ).click().run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertTrue(any(
+            item.label == f"🚀 Отправить выбранное сейчас ({len(job_ids)})"
+            for item in app.button
+        ))
+
     def test_metricool_client_is_reused_between_streamlit_reruns(self):
         from publishing.integrated_ui import _cached_metricool_client
 
