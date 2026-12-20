@@ -2447,7 +2447,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         fast_selected_ids = st.multiselect(
             "Быстрый выбор публикаций для групповой отправки",
             options=selectable_job_ids,
-            default=current_selected_ids,
             format_func=lambda job_id: (
                 f"{jobs_by_id[job_id].get('title') or 'Без заголовка'} · "
                 f"{str(jobs_by_id[job_id].get('platform') or '').upper()} · "
