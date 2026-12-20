@@ -2461,7 +2461,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     if fast_selected_now:
         st.caption(f"Выбрано для отправки: {len(fast_selected_now)} публикаций.")
         if st.button(
-            f"🚀 Отправить выбранное сейчас ({len(fast_selected_now)})",
+            f"📤 Запустить выбранные задания ({len(fast_selected_now)})",
             key="publishing_bulk_submit_top",
             type="primary",
         ):
