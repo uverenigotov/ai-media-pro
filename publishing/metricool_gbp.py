@@ -219,7 +219,7 @@ def prepare_gbp_text(text: str, limit: int = 1500) -> str:
         line = line.strip()
         if not line or line in {"---", "—"}:
             continue
-        parts = re.split(r"(?<=[.!?])\\s+", line)
+        parts = re.split(r"(?<=[.!?])\s+", line)
         for part in parts:
             unit = part.strip()
             if unit:
@@ -228,7 +228,7 @@ def prepare_gbp_text(text: str, limit: int = 1500) -> str:
     if not raw_units:
         return ""
 
-    contact_pattern = re.compile(r"https?://|(?:\\+?\\d[\\d()\\s-]{7,}\\d)")
+    contact_pattern = re.compile(r"https?://|(?:\+?\d[\d()\s-]{7,}\d)")
     cta_pattern = re.compile(r"напиш|позвон|обращ|узнать|свяж|диагност|запиш", re.IGNORECASE)
     topic_pattern = re.compile(
         r"ремонт|телевиз|самсунг|подсвет|матриц|блок питания|материн|раз[ъе]м|"
