@@ -2455,13 +2455,23 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             key="publishing_fast_bulk_selection_ids",
             help="Можно выбрать несколько подготовленных публикаций сразу. Изменения применятся одной кнопкой.",
         )
-        apply_fast_selection = st.form_submit_button("Применить быстрый выбор")
-    if apply_fast_selection:
-        selected_set = set(fast_selected_ids)
-        for job_id in selectable_job_ids:
-            st.session_state[f"bulk_select_job_{job_id}"] = job_id in selected_set
-        st.session_state["publishing_bulk_selection_snapshot"] = list(fast_selected_ids)
-        st.rerun()
+        def _apply_fast_bulk_selection() -> None:
+            # Streamlit form callbacks run before the next script rerun, so the
+            # submitted multiselect value is read from session_state reliably.
+            selected_set = set(
+                st.session_state.get("publishing_fast_bulk_selection_ids") or []
+            )
+            selected_set.intersection_update(selectable_job_ids)
+            for job_id in selectable_job_ids:
+                st.session_state[f"bulk_select_job_{job_id}"] = job_id in selected_set
+            st.session_state["publishing_bulk_selection_snapshot"] = [
+                job_id for job_id in selectable_job_ids if job_id in selected_set
+            ]
+
+        st.form_submit_button(
+            "Применить быстрый выбор",
+            on_click=_apply_fast_bulk_selection,
+        )
 
     fast_selected_now = [
         job_id for job_id in selectable_job_ids
