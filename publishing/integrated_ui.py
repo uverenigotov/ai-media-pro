@@ -2432,8 +2432,17 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         job_id for job_id in selectable_job_ids
         if st.session_state.get(f"bulk_select_job_{job_id}", False)
     ]
-    # Keep the quick selector synchronized with the legacy per-row checkboxes.
-    st.session_state["publishing_fast_bulk_selection_ids"] = current_selected_ids
+    # Synchronize only when the legacy checkboxes changed. Do not overwrite
+    # a just-submitted multiselect value before the form handler reads it.
+    previous_selection_snapshot = st.session_state.get(
+        "publishing_bulk_selection_snapshot"
+    )
+    if (
+        previous_selection_snapshot is None
+        or set(previous_selection_snapshot) != set(current_selected_ids)
+    ):
+        st.session_state["publishing_fast_bulk_selection_ids"] = current_selected_ids
+        st.session_state["publishing_bulk_selection_snapshot"] = current_selected_ids
     with st.form("publishing_fast_bulk_selection_form"):
         fast_selected_ids = st.multiselect(
             "Быстрый выбор публикаций для групповой отправки",
@@ -2452,6 +2461,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         selected_set = set(fast_selected_ids)
         for job_id in selectable_job_ids:
             st.session_state[f"bulk_select_job_{job_id}"] = job_id in selected_set
+        st.session_state["publishing_bulk_selection_snapshot"] = list(fast_selected_ids)
         st.rerun()
 
     fast_selected_now = [
