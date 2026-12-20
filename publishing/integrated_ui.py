@@ -2423,6 +2423,47 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.session_state.pop("publishing_bulk_delete_confirm", None)
             st.rerun()
 
+    # Fast batch selector: choose many prepared jobs in one form submission,
+    # avoiding a full Streamlit rerun after every individual checkbox click.
+    jobs_by_id = {str(job["job_id"]): job for job in jobs}
+    current_selected_ids = [
+        job_id for job_id in selectable_job_ids
+        if st.session_state.get(f"bulk_select_job_{job_id}", False)
+    ]
+    with st.form("publishing_fast_bulk_selection_form"):
+        fast_selected_ids = st.multiselect(
+            "Быстрый выбор публикаций для групповой отправки",
+            options=selectable_job_ids,
+            default=current_selected_ids,
+            format_func=lambda job_id: (
+                f"{jobs_by_id[job_id].get('title') or 'Без заголовка'} · "
+                f"{str(jobs_by_id[job_id].get('platform') or '').upper()} · "
+                f"{job_id[:8]}"
+            ),
+            key="publishing_fast_bulk_selection_ids",
+            help="Можно выбрать несколько подготовленных публикаций сразу. Изменения применятся одной кнопкой.",
+        )
+        apply_fast_selection = st.form_submit_button("Применить быстрый выбор")
+    if apply_fast_selection:
+        selected_set = set(fast_selected_ids)
+        for job_id in selectable_job_ids:
+            st.session_state[f"bulk_select_job_{job_id}"] = job_id in selected_set
+        st.rerun()
+
+    fast_selected_now = [
+        job_id for job_id in selectable_job_ids
+        if st.session_state.get(f"bulk_select_job_{job_id}", False)
+    ]
+    if fast_selected_now:
+        st.caption(f"Выбрано для отправки: {len(fast_selected_now)} публикаций.")
+        if st.button(
+            f"🚀 Отправить выбранное сейчас ({len(fast_selected_now)})",
+            key="publishing_bulk_submit_top",
+            type="primary",
+        ):
+            st.session_state["publishing_bulk_submit_ids"] = list(fast_selected_now)
+            st.rerun()
+
     selected_job_ids: list[str] = []
     for job in jobs:
         delivery = deliveries_by_job.get(str(job["job_id"]))
