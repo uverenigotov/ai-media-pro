@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -60,6 +61,8 @@ class MetricoolMCPClient:
         self._session_id: str | None = None
         self._request_id = 0
         self._initialized = False
+        self._tools_cache: list[MCPTool] | None = None
+        self._tools_cached_at = 0.0
         if not self.endpoint.startswith("https://"):
             raise ValueError("Metricool MCP endpoint must use HTTPS.")
 
@@ -156,7 +159,23 @@ class MetricoolMCPClient:
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self._initialized = True
 
-    def list_tools(self) -> list[MCPTool]:
+    def list_tools(
+        self, *, force_refresh: bool = False, max_age_seconds: int = 300
+    ) -> list[MCPTool]:
+        """Return discovered tools, reusing the session cache for up to five minutes.
+
+        Call with force_refresh=True after an explicit reconnect or when the
+        Metricool server reports that a previously discovered tool is unavailable.
+        """
+        now = time.monotonic()
+        max_age = max(0, int(max_age_seconds))
+        if (
+            not force_refresh
+            and self._tools_cache is not None
+            and now - self._tools_cached_at < max_age
+        ):
+            return list(self._tools_cache)
+
         self.initialize()
         response = self._rpc("tools/list", {})
         result = response.get("result", {}) if response else {}
@@ -172,7 +191,9 @@ class MetricoolMCPClient:
                     input_schema=item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {},
                 )
             )
-        return tools
+        self._tools_cache = tools
+        self._tools_cached_at = now
+        return list(tools)
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if not name or not isinstance(arguments, Mapping):
