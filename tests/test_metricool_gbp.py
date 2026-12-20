@@ -60,10 +60,10 @@ class MetricoolGbpTests(unittest.TestCase):
 
     def test_gbp_text_is_automatically_shortened_and_keeps_contact_details(self):
         source = (
-            "Стоит ли ремонтировать телевизоры Samsung? Посмотрите на цены!!!\\n\\n"
+            "Стоит ли ремонтировать телевизоры Samsung? Посмотрите на цены!!!\n\n"
             + ("Подробное описание ремонта и преимуществ. " * 35)
-            + "\\n\\nЗапишитесь на диагностику и узнайте стоимость ремонта.\\n"
-            + "Телефон: +79298501993\\n"
+            + "\n\nЗапишитесь на диагностику и узнайте стоимость ремонта.\n"
+            + "Телефон: +79298501993\n"
             + "Сайт: https://armavirteleremont.github.io/remontledtv/"
         )
         shortened = prepare_gbp_text(source)
