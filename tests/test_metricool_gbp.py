@@ -11,6 +11,7 @@ from publishing.metricool_gbp import (
     find_scheduling_tool,
     parse_schedule_result,
     request_fingerprint,
+    prepare_gbp_text,
     validate_gbp_image_bytes,
     validate_gbp_video_bytes,
     validate_gbp_text,
@@ -56,6 +57,37 @@ class MetricoolGbpTests(unittest.TestCase):
     def test_gbp_text_limit_rejects_more_than_1500_utf16_units(self):
         with self.assertRaisesRegex(ValueError, "1500"):
             validate_gbp_text("a" * 1499 + "😀")
+
+    def test_gbp_text_is_automatically_shortened_and_keeps_contact_details(self):
+        source = (
+            "Стоит ли ремонтировать телевизоры Samsung? Посмотрите на цены!!!\n\n"
+            + ("Подробное описание ремонта и преимуществ. " * 35)
+            + "\n\nЗапишитесь на диагностику и узнайте стоимость ремонта.\n"
+            + "Телефон: +79298501993\n"
+            + "Сайт: https://armavirteleremont.github.io/remontledtv/"
+        )
+        shortened = prepare_gbp_text(source)
+        self.assertLessEqual(validate_gbp_text(shortened), 1500)
+        self.assertIn("Samsung", shortened)
+        self.assertIn("+79298501993", shortened)
+        self.assertIn("https://armavirteleremont.github.io/remontledtv/", shortened)
+        self.assertIn("диагностику", shortened)
+        self.assertEqual(source.count("Подробное описание"), 35)
+
+    def test_gbp_shortening_leaves_short_text_unchanged(self):
+        source = "Короткий пост о ремонте телевизоров. Телефон +79298501993"
+        self.assertEqual(prepare_gbp_text(source), source)
+
+    def test_schedule_arguments_use_shortened_gbp_text(self):
+        source = "Ремонт телевизоров. " * 100
+        args = build_gbp_schedule_arguments(
+            self.tool,
+            self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text=source,
+        )
+        self.assertLessEqual(validate_gbp_text(args["text"]), 1500)
 
     def test_requires_metricool_brand_timezone_match(self):
         brand = {**self.brand, "timezone": "Europe/Moscow"}

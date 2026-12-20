@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -203,10 +204,95 @@ def _media_values(schema: Mapping[str, Any], media_urls: list[str]) -> list[Any]
     raise MetricoolMCPError("Схема Metricool содержит неподдерживаемый формат media.")
 
 
+def _utf16_length(value: str) -> int:
+    return len(value.encode("utf-16-le")) // 2
+
+
+def prepare_gbp_text(text: str, limit: int = 1500) -> str:
+    """Create a concise GBP-specific version while retaining the message and contact details."""
+    value = str(text or "").strip()
+    if _utf16_length(value) <= limit:
+        return value
+
+    raw_units: list[tuple[int, str]] = []
+    for line in value.splitlines():
+        line = line.strip()
+        if not line or line in {"---", "—"}:
+            continue
+        parts = re.split(r"(?<=[.!?])\s+", line)
+        for part in parts:
+            unit = part.strip()
+            if unit:
+                raw_units.append((len(raw_units), unit))
+
+    if not raw_units:
+        return ""
+
+    contact_pattern = re.compile(r"https?://|(?:\+?\d[\d()\s-]{7,}\d)")
+    cta_pattern = re.compile(r"напиш|позвон|обращ|узнать|свяж|диагност|запиш", re.IGNORECASE)
+    topic_pattern = re.compile(
+        r"ремонт|телевиз|самсунг|подсвет|матриц|блок питания|материн|раз[ъе]м|"
+        r"диагност|стоимост|выгод|замен",
+        re.IGNORECASE,
+    )
+
+    ranked: list[tuple[int, int, str]] = []
+    for index, unit in raw_units:
+        score = 0
+        if index == 0:
+            score += 100
+        if contact_pattern.search(unit):
+            score += 120
+        if cta_pattern.search(unit):
+            score += 70
+        if topic_pattern.search(unit):
+            score += 35
+        if index < 4:
+            score += 25 - index
+        if unit.startswith(("#", "---")):
+            score -= 20
+        ranked.append((score, index, unit))
+
+    selected: dict[int, str] = {}
+    used = 0
+    for _score, index, unit in sorted(ranked, key=lambda item: (-item[0], item[1])):
+        separator = 1 if selected else 0
+        cost = _utf16_length(unit) + separator
+        if used + cost <= limit:
+            selected[index] = unit
+            used += cost
+            continue
+        remaining = limit - used - separator
+        if remaining <= 1 or index in selected:
+            continue
+        words = unit.split()
+        shortened = ""
+        for word in words:
+            candidate = (shortened + " " + word).strip()
+            if _utf16_length(candidate + "…") > remaining:
+                break
+            shortened = candidate
+        if shortened:
+            selected[index] = shortened.rstrip(" ,;:-") + "…"
+            used += _utf16_length(selected[index]) + separator
+
+    result = " ".join(selected[index] for index in sorted(selected)).strip()
+    if _utf16_length(result) > limit:
+        # Defensive final guard; cut only at a word boundary.
+        words = result.split()
+        result = ""
+        for word in words:
+            candidate = (result + " " + word).strip()
+            if _utf16_length(candidate) > limit:
+                break
+            result = candidate
+    return result
+
+
 def validate_gbp_text(text: str, limit: int = 1500) -> int:
     """Validate GBP publication text using UTF-16 code units, as in browser counters."""
     value = str(text or "")
-    length = len(value.encode("utf-16-le")) // 2
+    length = _utf16_length(value)
     if length > limit:
         raise ValueError(
             f"Текст Google Business Profile превышает лимит {limit} символов "
@@ -248,7 +334,7 @@ def build_gbp_schedule_arguments(
 
     # Metricool distinguishes a regular GBP Post from a standalone Photo.
     # A Post requires text and may include one image or video; Photo is media-only.
-    clean_text = str(text or "").strip()
+    clean_text = prepare_gbp_text(text)
     validate_gbp_text(clean_text)
     urls = [str(url).strip() for url in (media_urls or []) if str(url).strip()]
     for url in urls:
