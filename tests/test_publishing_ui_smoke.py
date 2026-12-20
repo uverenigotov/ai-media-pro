@@ -404,18 +404,22 @@ class PublishingUiSmokeTests(unittest.TestCase):
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
 
+        # Form widgets do not submit their edited values on a plain rerun.
+        # Set the multiselect and submit its form in the same AppTest cycle.
         app.multiselect(key="publishing_fast_bulk_selection_ids").set_value(job_ids)
-        app.run()
-        self.assertEqual(
-            app.multiselect(key="publishing_fast_bulk_selection_ids").value,
-            job_ids,
-        )
         next(
             item for item in app.button
             if item.label == "Применить быстрый выбор"
         ).click().run()
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertEqual(
+            [
+                job_id for job_id in job_ids
+                if app.session_state.get(f"bulk_select_job_{job_id}", False)
+            ],
+            job_ids,
+        )
         self.assertTrue(any(
             item.label == f"📤 Запустить выбранные задания ({len(job_ids)})"
             for item in app.button
