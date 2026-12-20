@@ -405,6 +405,11 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
 
         app.multiselect(key="publishing_fast_bulk_selection_ids").set_value(job_ids)
+        app.run()
+        self.assertEqual(
+            app.multiselect(key="publishing_fast_bulk_selection_ids").value,
+            job_ids,
+        )
         next(
             item for item in app.button
             if item.label == "Применить быстрый выбор"
