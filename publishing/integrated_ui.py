@@ -2391,7 +2391,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         for item in list_media(db_path)
         if item.get("media_key")
     }
-    preview_bytes_by_key: dict[str, bytes] = {}
+    preview_bytes_by_key: dict[str, bytes] = st.session_state.setdefault(
+        "publishing_queue_preview_cache", {}
+    )
     deliveries_by_job = {
         str(job["job_id"]): get_delivery(db_path, str(job["job_id"]))
         for job in jobs
@@ -2455,7 +2457,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     )
                     if media_type.startswith(("image/", "video/")):
                         media_key = str(media_record["media_key"])
-                        if media_key not in preview_bytes_by_key:
+                        preview_cache_key = ":".join((
+                            media_key,
+                            str(media_record.get("sha256") or ""),
+                            str(media_record.get("size_bytes") or ""),
+                        ))
+                        if preview_cache_key not in preview_bytes_by_key:
                             try:
                                 with materialize_media(media_dir, media_record) as preview_path:
                                     if media_type.startswith("video/"):
@@ -2464,12 +2471,15 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                         with tempfile.TemporaryDirectory(prefix="aimp-queue-poster-") as preview_dir:
                                             poster_path = Path(preview_dir) / "video-poster.jpg"
                                             extract_video_thumbnail(preview_path, poster_path)
-                                            preview_bytes_by_key[media_key] = poster_path.read_bytes()
+                                            preview_bytes_by_key[preview_cache_key] = poster_path.read_bytes()
                                     else:
-                                        preview_bytes_by_key[media_key] = preview_path.read_bytes()
+                                        preview_bytes_by_key[preview_cache_key] = preview_path.read_bytes()
                             except Exception:
-                                preview_bytes_by_key[media_key] = b""
-                        preview_data = preview_bytes_by_key[media_key]
+                                preview_bytes_by_key[preview_cache_key] = b""
+                            # Keep the per-session cache bounded if the queue grows.
+                            while len(preview_bytes_by_key) > 20:
+                                preview_bytes_by_key.pop(next(iter(preview_bytes_by_key)))
+                        preview_data = preview_bytes_by_key[preview_cache_key]
                         if preview_data:
                             try:
                                 st.image(
