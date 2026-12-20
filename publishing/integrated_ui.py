@@ -753,7 +753,7 @@ def _metricool_brands_for_publishing(
         and _time.monotonic() - float(cached.get("cached_at", 0)) < 90
     ):
         return list(cached.get("brands") or [])
-    brands = _metricool_brands_for_publishing(client)
+    brands = client.parse_brands(client.get_brands())
     st.session_state[cache_key] = {
         "client": client,
         "brands": brands,
