@@ -389,5 +389,43 @@ class PublishingUiSmokeTests(unittest.TestCase):
             },
         )
 
+    def test_metricool_client_is_reused_between_streamlit_reruns(self):
+        from publishing.integrated_ui import _cached_metricool_client
+
+        state = {}
+        with patch("publishing.integrated_ui.st.session_state", state):
+            first = _cached_metricool_client("session-token")
+            second = _cached_metricool_client("session-token")
+            refreshed = _cached_metricool_client("new-session-token")
+
+        self.assertIs(first, second)
+        self.assertIsNot(first, refreshed)
+        self.assertEqual(refreshed.access_token, "new-session-token")
+
+    def test_metricool_brand_lookup_is_cached_and_can_be_refreshed(self):
+        from publishing.integrated_ui import _metricool_brands_for_publishing
+
+        class FakeClient:
+            calls = 0
+
+            def get_brands(self):
+                self.calls += 1
+                return {"brands": [{"id": self.calls}]}
+
+            @staticmethod
+            def parse_brands(result):
+                return result["brands"]
+
+        state = {}
+        client = FakeClient()
+        with patch("publishing.integrated_ui.st.session_state", state):
+            first = _metricool_brands_for_publishing(client)
+            second = _metricool_brands_for_publishing(client)
+            refreshed = _metricool_brands_for_publishing(client, force_refresh=True)
+
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, refreshed)
+
 if __name__ == "__main__":
     unittest.main()
