@@ -412,7 +412,7 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         self.assertTrue(any(
-            item.label == f"🚀 Отправить выбранное сейчас ({len(job_ids)})"
+            item.label == f"📤 Запустить выбранные задания ({len(job_ids)})"
             for item in app.button
         ))
 
