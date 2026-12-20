@@ -889,8 +889,10 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
         brands_key = "publishing_metricool_analytics_brands"
         if st.button("Обновить инструменты и бренды Metricool", key="publishing_metricool_load_analytics"):
             try:
-                st.session_state[catalog_key] = client.list_tools()
-                st.session_state[brands_key] = _metricool_brands_for_publishing(client)
+                st.session_state[catalog_key] = client.list_tools(force_refresh=True)
+                st.session_state[brands_key] = _metricool_brands_for_publishing(
+                    client, force_refresh=True
+                )
             except MetricoolMCPError as exc:
                 st.error(f"Не удалось получить инструменты/бренды Metricool: {exc}")
         if not st.session_state.get(catalog_key) or not st.session_state.get(brands_key):
