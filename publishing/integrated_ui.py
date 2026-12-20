@@ -65,7 +65,7 @@ from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
 from publishing.metricool_gbp import (
     brand_identifier, build_gbp_schedule_arguments, find_gbp_brand,
     find_scheduling_tool, parse_schedule_result, request_fingerprint,
-    validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
+    prepare_gbp_text, validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
     validate_gbp_brand_timezone, MetricoolProviderRejected,
 )
 from publishing.metricool_instagram import (
@@ -1076,7 +1076,7 @@ def render_metricool_gbp_job_controls(
 
     # For gallery uploads the job title is internal metadata, not GBP post text.
     # Only use the title as a text fallback when no media is being sent.
-    post_text = _clean_text(job.get("caption"))
+    post_text = prepare_gbp_text(_clean_text(job.get("caption")))
     if not media_record:
         post_text = post_text or _clean_text(job.get("title"))
     if not post_text and not media_record:
