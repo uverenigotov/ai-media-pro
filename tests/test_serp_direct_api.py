@@ -116,6 +116,34 @@ class YandexDirectClientTests(unittest.TestCase):
             self.client.update_campaign_name(123, "Bad name", confirmed=True)
         self.assertIn("Invalid name", str(caught.exception))
 
+    @patch("serp_monitor.direct_api.urlopen")
+    def test_update_campaign_name_reads_errors_when_yandex_omits_id(self, mocked):
+        # The API documentation says ActionResult.Id is returned only when
+        # there are no errors, so rejected operations may have Errors but no Id.
+        mocked.return_value = _FakeResponse(
+            {
+                "result": {
+                    "UpdateResults": [
+                        {
+                            "Errors": [
+                                {
+                                    "Code": 8800,
+                                    "Message": "Campaign cannot be changed",
+                                    "Details": "The campaign is archived",
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        )
+        with self.assertRaises(YandexDirectAPIError) as caught:
+            self.client.update_campaign_name(123, "New name", confirmed=True)
+        self.assertIn("Campaign cannot be changed", str(caught.exception))
+        self.assertIn("8800", str(caught.exception))
+        self.assertIn("The campaign is archived", str(caught.exception))
+        self.assertEqual(caught.exception.api_code, 8800)
+
     def test_update_campaign_name_validates_id_and_name_before_network_call(self):
         with self.assertRaises(ValueError):
             self.client.update_campaign_name("12x", "Name", confirmed=True)
