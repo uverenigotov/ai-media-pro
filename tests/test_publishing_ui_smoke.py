@@ -283,39 +283,51 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any(item.label == "Дата публикации" for item in app.date_input))
         self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
 
-    def test_bulk_submit_button_appears_for_selected_jobs_and_reports_draft_safely(self):
+    def test_bulk_submit_button_dispatches_vk_and_telegram_drafts(self):
         from streamlit.testing.v1 import AppTest
         from publishing.store import create_jobs, initialize
 
         initialize(self.db_path)
-        job_ids = create_jobs(
-            self.db_path,
-            platforms=["telegram"],
-            title="Bulk draft",
-            caption="Draft caption",
-            status="draft",
+        vk_ids = create_jobs(
+            self.db_path, platforms=["vk"], title="Bulk VK",
+            caption="VK caption", status="draft",
+        )
+        telegram_ids = create_jobs(
+            self.db_path, platforms=["telegram"], title="Bulk Telegram",
+            caption="Telegram caption", status="draft",
         )
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
 
-        selection = next(
-            item for item in app.checkbox
-            if item.key == f"bulk_select_job_{job_ids[0]}"
-        )
-        selection.set_value(True)
+        for job_id in (vk_ids[0], telegram_ids[0]):
+            selection = next(
+                item for item in app.checkbox
+                if item.key == f"bulk_select_job_{job_id}"
+            )
+            selection.set_value(True)
         app.run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+
         bulk_button = next(
             item for item in app.button
-            if item.label == "📤 Отправить все выбранные (1)"
+            if item.label == "📤 Отправить все выбранные (2)"
         )
-        bulk_button.click().run()
+        with (
+            patch("publishing.integrated_ui.publish_vk_community_post", return_value={
+                "group_id": "456", "post_id": 987, "url": "https://vk.com/wall-456_987",
+            }) as vk_send,
+            patch("publishing.integrated_ui.is_telegram_configured", return_value=True),
+            patch("publishing.integrated_ui.publish_telegram_job", return_value={
+                "message_id": 654, "chat_id": -100123,
+            }) as telegram_send,
+        ):
+            bulk_button.click().run()
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
-        self.assertTrue(any(
-            "сначала задайте дату и время" in item.value.lower()
-            for item in app.info
-        ))
+        vk_send.assert_called_once()
+        telegram_send.assert_called_once()
+        self.assertTrue(any("VK подтвердил публикацию №987" in item.value for item in app.success))
+        self.assertTrue(any("Telegram подтвердил отправку" in item.value for item in app.success))
 
     def test_ui_renders_manual_vk_mode_and_schedule_controls(self):
         from streamlit.testing.v1 import AppTest
