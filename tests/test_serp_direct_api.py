@@ -86,5 +86,44 @@ class YandexDirectClientTests(unittest.TestCase):
             YandexDirectClient(YandexDirectConfig(token=" "))
 
 
+    @patch("serp_monitor.direct_api.urlopen")
+    def test_update_campaign_name_requires_explicit_confirmation(self, mocked):
+        with self.assertRaises(ValueError):
+            self.client.update_campaign_name(123, "New name")
+        mocked.assert_not_called()
+
+    @patch("serp_monitor.direct_api.urlopen")
+    def test_update_campaign_name_sends_campaigns_update_and_returns_verified_result(self, mocked):
+        mocked.return_value = _FakeResponse(
+            {"result": {"UpdateResults": [{"Id": 123, "Warnings": [], "Errors": []}]}}
+        )
+        result = self.client.update_campaign_name(123, "New campaign name", confirmed=True)
+        self.assertEqual(result["Id"], 123)
+        request = mocked.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["method"], "update")
+        self.assertEqual(
+            payload["params"]["Campaigns"],
+            [{"Id": 123, "Name": "New campaign name"}],
+        )
+
+    @patch("serp_monitor.direct_api.urlopen")
+    def test_update_campaign_name_reports_object_level_errors(self, mocked):
+        mocked.return_value = _FakeResponse(
+            {"result": {"UpdateResults": [{"Id": 123, "Errors": [{"Message": "Invalid name"}]}]}}
+        )
+        with self.assertRaises(YandexDirectAPIError) as caught:
+            self.client.update_campaign_name(123, "Bad name", confirmed=True)
+        self.assertIn("Invalid name", str(caught.exception))
+
+    def test_update_campaign_name_validates_id_and_name_before_network_call(self):
+        with self.assertRaises(ValueError):
+            self.client.update_campaign_name("12x", "Name", confirmed=True)
+        with self.assertRaises(ValueError):
+            self.client.update_campaign_name(123, "   ", confirmed=True)
+        with self.assertRaises(ValueError):
+            self.client.update_campaign_name(123, "x" * 256, confirmed=True)
+
+
 if __name__ == "__main__":
     unittest.main()
