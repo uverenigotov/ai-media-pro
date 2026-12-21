@@ -203,6 +203,30 @@ def _vk_media_token_available(tokens: Any) -> bool:
     return isinstance(tokens, dict) and bool(str(tokens.get("access_token") or "").strip())
 
 
+def _current_vk_media_access_token() -> str:
+    """Return a current VK ID media token, refreshing and persisting it when needed."""
+    token_key = "social_connector_vk_id_tokens"
+    profile_key = "social_connector_vk_id_profile"
+    active_tokens = st.session_state.get(token_key) or get_vk_id_tokens()
+    if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
+        return ""
+    if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
+        previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
+        active_tokens = refresh_vk_id_tokens(
+            refresh_token=str(active_tokens.get("refresh_token") or ""),
+            device_id=str(active_tokens.get("device_id") or ""),
+            client_id=str(active_tokens.get("client_id") or ""),
+            redirect_uri=str(active_tokens.get("redirect_uri") or ""),
+        )
+        active_tokens["requested_scope"] = previous_scope
+        profile = st.session_state.get(profile_key) or get_vk_id_cached_profile() or {}
+        store_vk_id_tokens(active_tokens, profile)
+        st.session_state[token_key] = active_tokens
+        if profile and is_vk_token_persistence_configured():
+            save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
+    return str(active_tokens.get("access_token") or "")
+
+
 def _vk_media_scope_status(tokens: Any) -> str:
     """Describe only the grant metadata VK actually returned, never requested scopes."""
     if not isinstance(tokens, dict) or not tokens.get("scope"):
@@ -595,6 +619,26 @@ def publish_telegram_draft_job(
             pass
         raise TelegramAdapterError(safe_message) from exc
     return remote
+
+def publish_bulk_draft_job(
+    db_path: str | Path,
+    job: dict[str, Any],
+    *,
+    media_dir: str | Path | None = None,
+    vk_user_token: str | None = None,
+) -> dict[str, Any]:
+    """Dispatch an explicitly selected draft through its existing native adapter."""
+    if str(job.get("status") or "") != "draft":
+        raise ValueError("Групповая немедленная отправка доступна только для черновиков.")
+    platform = str(job.get("platform") or "")
+    if platform == "vk":
+        return publish_vk_draft_job(
+            db_path, job, media_dir=media_dir, user_token=vk_user_token,
+        )
+    if platform == "telegram":
+        return publish_telegram_draft_job(db_path, job, media_dir=media_dir)
+    raise ValueError(f"Для площадки {platform.upper() or 'не указана'} нет прямого адаптера отправки.")
+
 
 def render_metricool_connection_panel() -> None:
     """Metricool OAuth connection and read-only brand diagnostics inside the Publisher."""
@@ -2610,26 +2654,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             type="primary",
                         ):
                             try:
-                                active_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
-                                media_token = None
-                                if job.get("media_key"):
-                                    if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
-                                        raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
-                                    if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
-                                        previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
-                                        active_tokens = refresh_vk_id_tokens(
-                                            refresh_token=str(active_tokens.get("refresh_token") or ""),
-                                            device_id=str(active_tokens.get("device_id") or ""),
-                                            client_id=str(active_tokens.get("client_id") or ""),
-                                            redirect_uri=str(active_tokens.get("redirect_uri") or ""),
-                                        )
-                                        active_tokens["requested_scope"] = previous_scope
-                                        profile = st.session_state.get(vk_profile_key) or get_vk_id_cached_profile() or {}
-                                        store_vk_id_tokens(active_tokens, profile)
-                                        st.session_state[vk_oauth_key] = active_tokens
-                                        if profile and is_vk_token_persistence_configured():
-                                            save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
-                                    media_token = str(active_tokens.get("access_token") or "")
+                                media_token = _current_vk_media_access_token() if job.get("media_key") else None
+                                if job.get("media_key") and not media_token:
+                                    raise ValueError("Сначала подключите VK ID с правами загрузки фото/видео.")
                                 result = publish_vk_draft_job(
                                     db_path, job, media_dir=media_dir, user_token=media_token,
                                 )
@@ -2779,28 +2806,86 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 state = str((record or {}).get("status") or "not_scheduled")
                 bulk_results.append({"job_id": str(selected_id), "status": state})
             elif platform == "telegram":
-                if str(selected_job.get("status") or "") != "planned":
-                    st.info("Telegram: сначала задайте дату и время и сохраните задание как запланированное.")
-                    state = "needs_schedule"
-                elif delivery and delivery.get("status") == "pending":
-                    st.info(
-                        "Telegram: задание уже находится во внутренней очереди на выбранное время. "
-                        "Автоматическая отправка произойдёт только при работающем Telegram worker."
-                    )
-                    state = "queued"
+                if str(selected_job.get("status") or "") == "draft":
+                    try:
+                        result = publish_bulk_draft_job(
+                            db_path, selected_job, media_dir=media_dir,
+                        )
+                        st.success(
+                            f"Telegram подтвердил отправку. ID сообщения: "
+                            f"{result.get('message_id') or 'получен'}."
+                        )
+                        state = "published"
+                    except (TelegramAdapterError, ValueError) as exc:
+                        st.error(f"Telegram: {exc}")
+                        state = "failed"
+                    except Exception:
+                        st.error(
+                            "Telegram: отправка не завершилась. Проверьте статус задания и канал "
+                            "перед повторной попыткой."
+                        )
+                        state = "delivery_unconfirmed"
+                elif str(selected_job.get("status") or "") == "planned":
+                    if delivery and delivery.get("status") == "pending":
+                        st.info(
+                            "Telegram: публикация сохранена в очереди и будет отправлена "
+                            "по выбранному времени работающим worker."
+                        )
+                        state = "queued"
+                    else:
+                        st.warning(
+                            "Telegram: запланированное задание не подтверждено во внутренней очереди. "
+                            "Проверьте worker и состояние задания."
+                        )
+                        state = "worker_required"
                 else:
-                    st.warning(
-                        "Telegram: автоматическая очередь не подтверждена. "
-                        "Проверьте настройку и запуск отдельного Telegram worker."
-                    )
-                    state = "worker_required"
+                    st.info("Telegram: это задание нельзя отправить в текущем статусе.")
+                    state = "unsupported_status"
                 bulk_results.append({"job_id": str(selected_id), "status": state})
             elif platform == "vk":
-                st.warning(
-                    "VK: запланированная автоматическая отправка пока не подключена. "
-                    "Не отправляю раньше выбранного времени; используйте отдельную кнопку VK."
-                )
-                bulk_results.append({"job_id": str(selected_id), "status": "manual_vk"})
+                if str(selected_job.get("status") or "") == "draft":
+                    try:
+                        media_token = (
+                            _current_vk_media_access_token()
+                            if selected_job.get("media_key") else None
+                        )
+                        if selected_job.get("media_key") and not media_token:
+                            raise ValueError(
+                                "Для публикации вложения сначала подключите VK ID в блоке «Личный профиль VK»."
+                            )
+                        result = publish_bulk_draft_job(
+                            db_path, selected_job, media_dir=media_dir,
+                            vk_user_token=media_token,
+                        )
+                        st.success(f"VK подтвердил публикацию №{result['post_id']}.")
+                        st.link_button("Открыть пост VK", result["url"])
+                        state = "published"
+                    except (VkAdapterError, ValueError) as exc:
+                        st.error(f"VK: {exc}")
+                        state = "failed"
+                    except Exception:
+                        st.error(
+                            "VK: отправка не завершилась. Проверьте стену сообщества и статус задания "
+                            "перед повторной попыткой."
+                        )
+                        state = "delivery_unconfirmed"
+                elif str(selected_job.get("status") or "") == "planned":
+                    if delivery and delivery.get("status") == "pending":
+                        st.info(
+                            "VK: публикация сохранена в очереди и будет отправлена "
+                            "по выбранному времени работающим worker."
+                        )
+                        state = "queued"
+                    else:
+                        st.warning(
+                            "VK: запланированное задание не подтверждено во внутренней очереди. "
+                            "Проверьте worker и состояние задания."
+                        )
+                        state = "worker_required"
+                else:
+                    st.info("VK: это задание нельзя отправить в текущем статусе.")
+                    state = "unsupported_status"
+                bulk_results.append({"job_id": str(selected_id), "status": state})
             else:
                 st.info(
                     f"{platform.upper()}: автоматическая отправка из общей кнопки пока не подключена."
