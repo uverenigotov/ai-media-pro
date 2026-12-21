@@ -8,6 +8,7 @@ from serp_monitor.direct_api import (
     YandexDirectAPIError,
     YandexDirectClient,
     YandexDirectConfig,
+    is_archived_campaign,
 )
 
 
@@ -87,6 +88,20 @@ class YandexDirectClientTests(unittest.TestCase):
 
 
     @patch("serp_monitor.direct_api.urlopen")
+    def test_archived_campaign_detection_uses_state_field(self):
+        self.assertTrue(is_archived_campaign({"State": "ARCHIVED"}))
+        self.assertTrue(is_archived_campaign({"State": "archived"}))
+        self.assertFalse(is_archived_campaign({"State": "ON"}))
+        self.assertFalse(is_archived_campaign({"Status": "ARCHIVED"}))
+
+    @patch("serp_monitor.direct_api.urlopen")
+    def test_update_campaign_name_blocks_archived_campaign_before_network_call(self, mocked):
+        with self.assertRaisesRegex(ValueError, "заархивированную кампанию"):
+            self.client.update_campaign_name(
+                123, "New name", confirmed=True, campaign_state="ARCHIVED"
+            )
+        mocked.assert_not_called()
+
     def test_update_campaign_name_requires_explicit_confirmation(self, mocked):
         with self.assertRaises(ValueError):
             self.client.update_campaign_name(123, "New name")
