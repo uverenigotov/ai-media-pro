@@ -283,18 +283,19 @@ class PublishingUiSmokeTests(unittest.TestCase):
         self.assertTrue(any(item.label == "Дата публикации" for item in app.date_input))
         self.assertTrue(any(item.label == "Время публикации" for item in app.time_input))
 
-    def test_bulk_submit_button_dispatches_vk_and_telegram_drafts(self):
+    def test_bulk_submit_button_immediately_publishes_planned_vk_and_telegram(self):
         from streamlit.testing.v1 import AppTest
         from publishing.store import create_jobs, initialize
 
         initialize(self.db_path)
+        scheduled_at = "2026-12-20T08:00:00+00:00"
         vk_ids = create_jobs(
             self.db_path, platforms=["vk"], title="Bulk VK",
-            caption="VK caption", status="draft",
+            caption="VK caption", status="planned", scheduled_at_utc=scheduled_at,
         )
         telegram_ids = create_jobs(
             self.db_path, platforms=["telegram"], title="Bulk Telegram",
-            caption="Telegram caption", status="draft",
+            caption="Telegram caption", status="planned", scheduled_at_utc=scheduled_at,
         )
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
@@ -334,7 +335,7 @@ class PublishingUiSmokeTests(unittest.TestCase):
 
         app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
-        self.assertTrue(any("ручная отправка текстовых черновиков" in item.value for item in app.caption))
+        self.assertTrue(any("немедленная отправка выбранных заданий" in item.value for item in app.caption))
         self.assertTrue(any("Публикации и Рассылка" in item.value for item in app.subheader))
 
         self.assertEqual(
