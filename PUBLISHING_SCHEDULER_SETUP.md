@@ -40,3 +40,26 @@
 Нужен отдельный постоянно работающий Python worker-процесс с доступом к общей Neon БД и перечисленным секретам. Streamlit Cloud Secrets недоступны этому процессу автоматически. Перед созданием отдельного сервиса проверьте тариф и возможную стоимость хостинга; код не создаёт платную инфраструктуру и не меняет действующее Streamlit-приложение.
 
 После настройки выполните python -m publishing.scheduler --once, затем проверьте логи и тестовую публикацию. Не используйте реальные публикации для первого теста без отдельного подтверждения.
+
+## Вариант запуска без отдельного Render worker
+
+В default branch main добавлен GitHub Actions workflow, который раз в 5 минут запускает однократный цикл планировщика из рабочей ветки feature/ai-media-pro-integrated-publishing. Он выключен по умолчанию.
+
+Чтобы включить:
+1. Откройте GitHub → Settings → Secrets and variables → Actions.
+2. В Repository variables добавьте PUBLISHING_SCHEDULER_ENABLED со значением true.
+3. Добавьте Repository secrets:
+   - PUBLISHING_DATABASE_URL — тот же Neon DATABASE_URL, что используется приложением.
+   - PUBLISHING_TELEGRAM_BOT_TOKEN.
+   - PUBLISHING_TELEGRAM_CHAT_ID.
+   - SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN.
+   - SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY — тот же действующий ключ шифрования VK ID.
+   - PUBLISHING_YANDEX_BRIDGE_API_KEY — если медиа хранится на Яндекс Диске.
+4. Добавьте Repository variables:
+   - SOCIAL_CONNECTOR_VK_COMMUNITY_ID — числовой ID сообщества VK.
+   - SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID — обычно 69001940.
+   - PUBLISHING_STORAGE_PROVIDER — yandex_disk, если используется Яндекс Диск.
+   - PUBLISHING_YANDEX_BRIDGE_URL — действующий URL Yandex Bridge из настроек приложения.
+5. В Actions откройте AI MEDIA PRO scheduled Publishing и запустите workflow вручную. Сначала убедитесь, что в очереди нет нежелательных заданий.
+
+Пока PUBLISHING_SCHEDULER_ENABLED не установлен в true, job пропускается и никакие публикации не отправляются. Не переносите секреты в открытые файлы или сообщения.
