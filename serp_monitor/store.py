@@ -1,0 +1,191 @@
+"""Persistent, isolated Zmeelov report history on the configured AI MEDIA PRO database.
+
+Uses the existing SQLite/Neon connection adapter without changing Publishing
+schemas or behavior. Only report metadata and read-only statistics are stored.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from publishing.store import connect
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def ensure_report_schema(db_path: str | Path) -> None:
+    with connect(db_path) as conn:
+        row_id = (
+            "BIGSERIAL PRIMARY KEY"
+            if getattr(conn, "is_postgres", False)
+            else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        )
+        conn.executescript(
+            f"""
+            CREATE TABLE IF NOT EXISTS serp_report_snapshots (
+                snapshot_id TEXT PRIMARY KEY,
+                report_name TEXT NOT NULL,
+                date_from TEXT NOT NULL,
+                date_to TEXT NOT NULL,
+                campaign_filter TEXT NOT NULL DEFAULT '[]',
+                request_id TEXT NOT NULL DEFAULT '',
+                rows_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS serp_report_rows (
+                row_id {row_id},
+                snapshot_id TEXT NOT NULL,
+                report_date TEXT NOT NULL DEFAULT '',
+                campaign_id TEXT NOT NULL DEFAULT '',
+                campaign_name TEXT NOT NULL DEFAULT '',
+                impressions INTEGER,
+                clicks INTEGER,
+                cost REAL,
+                ctr REAL,
+                avg_cpc REAL,
+                raw_json TEXT NOT NULL DEFAULT '{{}}',
+                FOREIGN KEY(snapshot_id) REFERENCES serp_report_snapshots(snapshot_id)
+                    ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_serp_report_snapshots_created
+                ON serp_report_snapshots(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_serp_report_rows_snapshot
+                ON serp_report_rows(snapshot_id);
+            CREATE INDEX IF NOT EXISTS idx_serp_report_rows_campaign_date
+                ON serp_report_rows(campaign_id, report_date);
+            """
+        )
+
+
+def _number(value: Any, *, integer: bool = False) -> int | float | None:
+    if value is None or str(value).strip() in {"", "--", "-"}:
+        return None
+    try:
+        number = float(str(value).replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return None
+    if integer:
+        return int(number)
+    return number
+
+
+def save_report_snapshot(
+    db_path: str | Path,
+    *,
+    date_from: str,
+    date_to: str,
+    rows: Iterable[dict[str, Any]],
+    report_name: str,
+    campaign_ids: Iterable[str] | None = None,
+    request_id: str | None = None,
+) -> str:
+    """Persist one successful report as an immutable snapshot."""
+    clean_rows = [dict(item) for item in rows if isinstance(item, dict)]
+    snapshot_id = uuid.uuid4().hex
+    created_at = _now()
+    campaign_filter = json.dumps(
+        list(dict.fromkeys(str(item) for item in (campaign_ids or []))),
+        ensure_ascii=False,
+    )
+    ensure_report_schema(db_path)
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO serp_report_snapshots
+                (snapshot_id, report_name, date_from, date_to, campaign_filter,
+                 request_id, rows_count, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                snapshot_id, str(report_name), str(date_from), str(date_to),
+                campaign_filter, str(request_id or ""), len(clean_rows), created_at,
+            ),
+        )
+        if clean_rows:
+            conn.executemany(
+                """
+                INSERT INTO serp_report_rows
+                    (snapshot_id, report_date, campaign_id, campaign_name,
+                     impressions, clicks, cost, ctr, avg_cpc, raw_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        snapshot_id,
+                        str(row.get("Date") or ""),
+                        str(row.get("CampaignId") or ""),
+                        str(row.get("CampaignName") or ""),
+                        _number(row.get("Impressions"), integer=True),
+                        _number(row.get("Clicks"), integer=True),
+                        _number(row.get("Cost")),
+                        _number(row.get("Ctr")),
+                        _number(row.get("AvgCpc")),
+                        json.dumps(row, ensure_ascii=False, default=str),
+                    )
+                    for row in clean_rows
+                ],
+            )
+    return snapshot_id
+
+
+def list_report_snapshots(
+    db_path: str | Path,
+    *,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    ensure_report_schema(db_path)
+    safe_limit = max(1, min(int(limit), 100))
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT snapshot_id, report_name, date_from, date_to,
+                   campaign_filter, request_id, rows_count, created_at
+            FROM serp_report_snapshots
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["campaign_ids"] = json.loads(item.pop("campaign_filter") or "[]")
+        except (TypeError, ValueError):
+            item["campaign_ids"] = []
+        result.append(item)
+    return result
+
+
+def get_report_snapshot_rows(
+    db_path: str | Path,
+    snapshot_id: str,
+) -> list[dict[str, Any]]:
+    ensure_report_schema(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT report_date, campaign_id, campaign_name, impressions,
+                   clicks, cost, ctr, avg_cpc, raw_json
+            FROM serp_report_rows
+            WHERE snapshot_id = ?
+            ORDER BY report_date, campaign_id
+            """,
+            (str(snapshot_id),),
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["raw_data"] = json.loads(item.pop("raw_json") or "{}")
+        except (TypeError, ValueError):
+            item["raw_data"] = {}
+        result.append(item)
+    return result
