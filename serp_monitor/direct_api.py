@@ -40,11 +40,21 @@ class YandexDirectConfig:
     timeout: float = 20.0
 
     @classmethod
-    def from_env(cls) -> "YandexDirectConfig | None":
-        token = os.getenv("YANDEX_DIRECT_TOKEN", "").strip()
+    def from_env(cls, secrets: Any | None = None) -> "YandexDirectConfig | None":
+        # Environment variables take precedence; Streamlit Secrets are supported too.
+        secret_token = ""
+        secret_login = ""
+        if secrets is not None:
+            try:
+                secret_token = str(secrets.get("YANDEX_DIRECT_TOKEN", "") or "").strip()
+                secret_login = str(secrets.get("YANDEX_DIRECT_CLIENT_LOGIN", "") or "").strip()
+            except Exception:
+                secret_token = ""
+                secret_login = ""
+        token = os.getenv("YANDEX_DIRECT_TOKEN", "").strip() or secret_token
         if not token:
             return None
-        client_login = os.getenv("YANDEX_DIRECT_CLIENT_LOGIN", "").strip() or None
+        client_login = os.getenv("YANDEX_DIRECT_CLIENT_LOGIN", "").strip() or secret_login or None
         return cls(token=token, client_login=client_login)
 
 
