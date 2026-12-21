@@ -43,6 +43,8 @@ class MetricoolMCPClientTests(unittest.TestCase):
         client = MetricoolMCPClient("test-token")
         tools = client.list_tools()
         self.assertEqual([tool.name for tool in tools], ["get_brand_settings"])
+        # A Streamlit rerun reuses discovery instead of issuing another tools/list RPC.
+        self.assertEqual(client.list_tools(), tools)
         self.assertEqual(mocked.call_count, 3)
 
         first_request = mocked.call_args_list[0].args[0]

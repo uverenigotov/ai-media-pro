@@ -700,10 +700,24 @@ def render_metricool_connection_panel() -> None:
             elif st.button("Отключить Metricool", key="publishing_metricool_disconnect"):
                 st.session_state.pop(token_key, None)
                 st.session_state.pop(status_key, None)
+                st.session_state.pop("publishing_metricool_mcp_client", None)
+                st.session_state.pop("publishing_metricool_brands_cache", None)
                 clear_tokens()
                 st.success("Авторизация Metricool отключена в AI MEDIA PRO Publisher.")
                 st.rerun()
 
+
+
+def _cached_metricool_client(access_token: str) -> MetricoolMCPClient:
+    """Reuse the per-session MCP client so its initialized session and tool cache survive reruns."""
+    cache_key = "publishing_metricool_mcp_client"
+    cached = st.session_state.get(cache_key)
+    if isinstance(cached, MetricoolMCPClient) and cached.access_token == access_token:
+        return cached
+    client = MetricoolMCPClient(access_token=access_token)
+    st.session_state[cache_key] = client
+    st.session_state.pop("publishing_metricool_brands_cache", None)
+    return client
 
 
 def _metricool_client_for_publishing() -> MetricoolMCPClient:
@@ -712,7 +726,7 @@ def _metricool_client_for_publishing() -> MetricoolMCPClient:
     if not tokens:
         secret_client = MetricoolMCPClient()
         if secret_client.configured:
-            return secret_client
+            return _cached_metricool_client(secret_client.access_token)
         tokens = load_tokens()
     if not tokens:
         raise MetricoolOAuthError("Metricool не авторизован в AI MEDIA PRO Publisher.")
@@ -723,7 +737,29 @@ def _metricool_client_for_publishing() -> MetricoolMCPClient:
         st.session_state["publishing_metricool_oauth_status"] = (
             "saved" if persisted else "session_only"
         )
-    return MetricoolMCPClient(access_token=access_token)
+    return _cached_metricool_client(access_token)
+
+
+def _metricool_brands_for_publishing(
+    client: MetricoolMCPClient, *, force_refresh: bool = False
+) -> list[dict[str, Any]]:
+    """Reuse the brand list briefly; brand connections rarely change during one publishing session."""
+    cache_key = "publishing_metricool_brands_cache"
+    cached = st.session_state.get(cache_key)
+    if (
+        not force_refresh
+        and isinstance(cached, dict)
+        and cached.get("client") is client
+        and _time.monotonic() - float(cached.get("cached_at", 0)) < 90
+    ):
+        return list(cached.get("brands") or [])
+    brands = client.parse_brands(client.get_brands())
+    st.session_state[cache_key] = {
+        "client": client,
+        "brands": brands,
+        "cached_at": _time.monotonic(),
+    }
+    return list(brands)
 
 
 
@@ -853,8 +889,10 @@ def render_metricool_analytics_panel(default_timezone: str) -> None:
         brands_key = "publishing_metricool_analytics_brands"
         if st.button("Обновить инструменты и бренды Metricool", key="publishing_metricool_load_analytics"):
             try:
-                st.session_state[catalog_key] = client.list_tools()
-                st.session_state[brands_key] = client.parse_brands(client.get_brands())
+                st.session_state[catalog_key] = client.list_tools(force_refresh=True)
+                st.session_state[brands_key] = _metricool_brands_for_publishing(
+                    client, force_refresh=True
+                )
             except MetricoolMCPError as exc:
                 st.error(f"Не удалось получить инструменты/бренды Metricool: {exc}")
         if not st.session_state.get(catalog_key) or not st.session_state.get(brands_key):
@@ -1185,7 +1223,7 @@ def render_metricool_gbp_job_controls(
             if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
             client = _metricool_client_for_publishing()
-            brands = client.parse_brands(client.get_brands())
+            brands = _metricool_brands_for_publishing(client)
             brand = find_gbp_brand(brands)
             timezone_name = str(job.get("timezone_name") or default_timezone)
             validate_gbp_brand_timezone(brand, timezone_name)
@@ -1429,7 +1467,7 @@ def render_metricool_instagram_job_controls(
             if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
                 raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
             client = _metricool_client_for_publishing()
-            brands = client.parse_brands(client.get_brands())
+            brands = _metricool_brands_for_publishing(client)
             brand = find_instagram_brand(brands)
             timezone_name = str(job.get("timezone_name") or default_timezone)
             validate_instagram_brand_timezone(brand, timezone_name)
@@ -2355,7 +2393,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         for item in list_media(db_path)
         if item.get("media_key")
     }
-    preview_bytes_by_key: dict[str, bytes] = {}
+    preview_bytes_by_key: dict[str, bytes] = st.session_state.setdefault(
+        "publishing_queue_preview_cache", {}
+    )
     deliveries_by_job = {
         str(job["job_id"]): get_delivery(db_path, str(job["job_id"]))
         for job in jobs
@@ -2383,6 +2423,56 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             for selectable_id in selectable_job_ids:
                 st.session_state[f"bulk_select_job_{selectable_id}"] = False
             st.session_state.pop("publishing_bulk_delete_confirm", None)
+            st.rerun()
+
+    # Fast batch selector: choose many prepared jobs in one form submission,
+    # avoiding a full Streamlit rerun after every individual checkbox click.
+    jobs_by_id = {str(job["job_id"]): job for job in jobs}
+    # Keep the form's multiselect state independent from the legacy row checkboxes.
+    # Streamlit form values are applied on rerun; synchronizing here would reset
+    # the user's just-changed multiselect before the widget can read it.
+    with st.form("publishing_fast_bulk_selection_form"):
+        fast_selected_ids = st.multiselect(
+            "Быстрый выбор публикаций для групповой отправки",
+            options=selectable_job_ids,
+            format_func=lambda job_id: (
+                f"{jobs_by_id[job_id].get('title') or 'Без заголовка'} · "
+                f"{str(jobs_by_id[job_id].get('platform') or '').upper()} · "
+                f"{job_id[:8]}"
+            ),
+            key="publishing_fast_bulk_selection_ids",
+            help="Можно выбрать несколько подготовленных публикаций сразу. Изменения применятся одной кнопкой.",
+        )
+        def _apply_fast_bulk_selection() -> None:
+            # Streamlit form callbacks run before the next script rerun, so the
+            # submitted multiselect value is read from session_state reliably.
+            selected_set = set(
+                st.session_state.get("publishing_fast_bulk_selection_ids") or []
+            )
+            selected_set.intersection_update(selectable_job_ids)
+            for job_id in selectable_job_ids:
+                st.session_state[f"bulk_select_job_{job_id}"] = job_id in selected_set
+            st.session_state["publishing_bulk_selection_snapshot"] = [
+                job_id for job_id in selectable_job_ids if job_id in selected_set
+            ]
+
+        st.form_submit_button(
+            "Применить быстрый выбор",
+            on_click=_apply_fast_bulk_selection,
+        )
+
+    fast_selected_now = [
+        job_id for job_id in selectable_job_ids
+        if st.session_state.get(f"bulk_select_job_{job_id}", False)
+    ]
+    if fast_selected_now:
+        st.caption(f"Выбрано для отправки: {len(fast_selected_now)} публикаций.")
+        if st.button(
+            f"📤 Запустить выбранные задания ({len(fast_selected_now)})",
+            key="publishing_bulk_submit_top",
+            type="primary",
+        ):
+            st.session_state["publishing_bulk_submit_ids"] = list(fast_selected_now)
             st.rerun()
 
     selected_job_ids: list[str] = []
@@ -2419,7 +2509,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                     )
                     if media_type.startswith(("image/", "video/")):
                         media_key = str(media_record["media_key"])
-                        if media_key not in preview_bytes_by_key:
+                        preview_cache_key = ":".join((
+                            media_key,
+                            str(media_record.get("sha256") or ""),
+                            str(media_record.get("size_bytes") or ""),
+                        ))
+                        if preview_cache_key not in preview_bytes_by_key:
                             try:
                                 with materialize_media(media_dir, media_record) as preview_path:
                                     if media_type.startswith("video/"):
@@ -2428,12 +2523,15 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                         with tempfile.TemporaryDirectory(prefix="aimp-queue-poster-") as preview_dir:
                                             poster_path = Path(preview_dir) / "video-poster.jpg"
                                             extract_video_thumbnail(preview_path, poster_path)
-                                            preview_bytes_by_key[media_key] = poster_path.read_bytes()
+                                            preview_bytes_by_key[preview_cache_key] = poster_path.read_bytes()
                                     else:
-                                        preview_bytes_by_key[media_key] = preview_path.read_bytes()
+                                        preview_bytes_by_key[preview_cache_key] = preview_path.read_bytes()
                             except Exception:
-                                preview_bytes_by_key[media_key] = b""
-                        preview_data = preview_bytes_by_key[media_key]
+                                preview_bytes_by_key[preview_cache_key] = b""
+                            # Keep the per-session cache bounded if the queue grows.
+                            while len(preview_bytes_by_key) > 20:
+                                preview_bytes_by_key.pop(next(iter(preview_bytes_by_key)))
+                        preview_data = preview_bytes_by_key[preview_cache_key]
                         if preview_data:
                             try:
                                 st.image(

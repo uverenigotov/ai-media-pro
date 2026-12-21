@@ -389,5 +389,79 @@ class PublishingUiSmokeTests(unittest.TestCase):
             },
         )
 
+    def test_fast_bulk_selector_applies_multiple_jobs_and_shows_top_send_button(self):
+        from streamlit.testing.v1 import AppTest
+        from publishing.store import create_jobs, initialize
+
+        initialize(self.db_path)
+        job_ids = create_jobs(
+            self.db_path,
+            platforms=["telegram", "google_business_profile"],
+            title="Fast batch draft",
+            caption="Batch caption",
+            status="draft",
+        )
+        app = AppTest.from_file(str(self.app_script), default_timeout=20).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+
+        # Form widgets do not submit their edited values on a plain rerun.
+        # Set the multiselect and submit its form in the same AppTest cycle.
+        app.multiselect(key="publishing_fast_bulk_selection_ids").set_value(job_ids)
+        next(
+            item for item in app.button
+            if item.label == "Применить быстрый выбор"
+        ).click().run()
+
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertEqual(
+            [
+                job_id for job_id in job_ids
+                if app.session_state.get(f"bulk_select_job_{job_id}", False)
+            ],
+            job_ids,
+        )
+        self.assertTrue(any(
+            item.label == f"📤 Запустить выбранные задания ({len(job_ids)})"
+            for item in app.button
+        ))
+
+    def test_metricool_client_is_reused_between_streamlit_reruns(self):
+        from publishing.integrated_ui import _cached_metricool_client
+
+        state = {}
+        with patch("publishing.integrated_ui.st.session_state", state):
+            first = _cached_metricool_client("session-token")
+            second = _cached_metricool_client("session-token")
+            refreshed = _cached_metricool_client("new-session-token")
+
+        self.assertIs(first, second)
+        self.assertIsNot(first, refreshed)
+        self.assertEqual(refreshed.access_token, "new-session-token")
+
+    def test_metricool_brand_lookup_is_cached_and_can_be_refreshed(self):
+        from publishing.integrated_ui import _metricool_brands_for_publishing
+
+        class FakeClient:
+            calls = 0
+
+            def get_brands(self):
+                self.calls += 1
+                return {"brands": [{"id": self.calls}]}
+
+            @staticmethod
+            def parse_brands(result):
+                return result["brands"]
+
+        state = {}
+        client = FakeClient()
+        with patch("publishing.integrated_ui.st.session_state", state):
+            first = _metricool_brands_for_publishing(client)
+            second = _metricool_brands_for_publishing(client)
+            refreshed = _metricool_brands_for_publishing(client, force_refresh=True)
+
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, refreshed)
+
 if __name__ == "__main__":
     unittest.main()
