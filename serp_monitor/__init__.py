@@ -1,4 +1,4 @@
-"""Zmeelov monitoring, Direct API and business registry package."""
+"""Zmeelov monitoring, Direct API, report history and business registry package."""
 
 from .business_registry import (
     assign_campaign,
@@ -13,6 +13,12 @@ from .reports_api import (
     YandexDirectReportsClient,
     parse_report_tsv,
 )
+from .store import (
+    ensure_report_schema,
+    get_report_snapshot_rows,
+    list_report_snapshots,
+    save_report_snapshot,
+)
 
 __all__ = [
     "assign_campaign",
@@ -24,4 +30,8 @@ __all__ = [
     "YandexDirectReportError",
     "YandexDirectReportsClient",
     "parse_report_tsv",
+    "ensure_report_schema",
+    "get_report_snapshot_rows",
+    "list_report_snapshots",
+    "save_report_snapshot",
 ]
