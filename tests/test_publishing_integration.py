@@ -23,7 +23,7 @@ from media_library import ensure_media_schema, get_media_asset, list_media_asset
 from publishing.integrated_ui import (
     _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
     _vk_media_scope_available, build_publication_preview, render_publication_preview,
-    publish_vk_draft_job, publish_telegram_draft_job,
+    publish_vk_draft_job, publish_telegram_draft_job, publish_bulk_draft_job,
 )
 from publishing.media_store import resolve_media_path, save_upload
 from publishing.queue import (claim_due_jobs, claim_draft_job_for_manual_delivery, get_delivery, initialize_queue, mark_failed)
@@ -354,6 +354,54 @@ class PublishingIntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Повтор недоступен"):
                 publish_vk_draft_job(self.db, job)
             send_again.assert_not_called()
+
+    def test_bulk_draft_dispatches_to_existing_vk_and_telegram_adapters(self):
+        vk_ids = create_jobs(
+            self.db, platforms=["vk"], title="Bulk VK", caption="VK body", status="draft",
+        )
+        telegram_ids = create_jobs(
+            self.db, platforms=["telegram"], title="Bulk Telegram", caption="Telegram body", status="draft",
+        )
+        jobs = {job["job_id"]: job for job in list_jobs(self.db)}
+        with (
+            patch(
+                "publishing.integrated_ui.publish_vk_draft_job",
+                return_value={"post_id": 321, "url": "https://vk.com/wall-1_321"},
+            ) as vk_send,
+            patch(
+                "publishing.integrated_ui.publish_telegram_draft_job",
+                return_value={"message_id": 654},
+            ) as telegram_send,
+        ):
+            vk_result = publish_bulk_draft_job(
+                self.db, jobs[vk_ids[0]], media_dir=self.media_dir, vk_user_token="vk-user-token",
+            )
+            telegram_result = publish_bulk_draft_job(
+                self.db, jobs[telegram_ids[0]], media_dir=self.media_dir,
+            )
+
+        vk_send.assert_called_once_with(
+            self.db, jobs[vk_ids[0]], media_dir=self.media_dir, user_token="vk-user-token",
+        )
+        telegram_send.assert_called_once_with(
+            self.db, jobs[telegram_ids[0]], media_dir=self.media_dir,
+        )
+        self.assertEqual(vk_result["post_id"], 321)
+        self.assertEqual(telegram_result["message_id"], 654)
+
+    def test_bulk_immediate_dispatch_does_not_override_scheduled_jobs(self):
+        from publishing.integrated_ui import publish_bulk_draft_job
+
+        job_ids = create_jobs(
+            self.db, platforms=["vk"], title="Scheduled VK", caption="Future post",
+            status="planned", scheduled_at_utc="2027-01-01T10:00:00+00:00",
+        )
+        job = list_jobs(self.db)[0]
+        self.assertEqual(job["job_id"], job_ids[0])
+        with patch("publishing.integrated_ui.publish_vk_draft_job") as send:
+            with self.assertRaisesRegex(ValueError, "только для черновиков"):
+                publish_bulk_draft_job(self.db, job, media_dir=self.media_dir)
+            send.assert_not_called()
 
     def test_vk_success_is_not_reported_as_unconfirmed_when_queue_write_fails(self):
         from publishing.integrated_ui import VkAdapterError
