@@ -100,6 +100,8 @@ class YandexDirectReportsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.client.get_campaign_statistics(date_from="yesterday", date_to="2026-12-20")
         with self.assertRaises(ValueError):
+            self.client.get_campaign_statistics(date_from="20261201", date_to="2026-12-20")
+        with self.assertRaises(ValueError):
             self.client.get_campaign_statistics(date_from="2026-12-21", date_to="2026-12-20")
         with self.assertRaises(ValueError):
             self.client.get_campaign_statistics(
