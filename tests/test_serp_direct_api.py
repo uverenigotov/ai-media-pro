@@ -58,6 +58,13 @@ class YandexDirectClientTests(unittest.TestCase):
         self.assertNotIn("secret-token", str(caught.exception))
         self.assertEqual(caught.exception.api_code, 54)
 
+    def test_config_reads_streamlit_secrets_without_exposing_values(self):
+        config = YandexDirectConfig.from_env(
+            {"YANDEX_DIRECT_TOKEN": "streamlit-secret", "YANDEX_DIRECT_CLIENT_LOGIN": "client-login"}
+        )
+        self.assertEqual(config.token, "streamlit-secret")
+        self.assertEqual(config.client_login, "client-login")
+
     def test_empty_token_is_rejected(self):
         with self.assertRaises(ValueError):
             YandexDirectClient(YandexDirectConfig(token=" "))
