@@ -10,6 +10,7 @@ from serp_monitor.business_registry import (
     list_businesses,
     list_campaign_assignments,
     save_business,
+    normalize_campaign_options,
 )
 
 
@@ -71,6 +72,30 @@ class ZmeelovBusinessRegistryTests(unittest.TestCase):
             assign_campaign(self.db_path, campaign_id="abc", business_id=1)
         with self.assertRaises(ValueError):
             assign_campaign(self.db_path, campaign_id="123", business_id=9999)
+
+    def test_normalize_campaign_options_filters_invalid_and_duplicates(self):
+        options = normalize_campaign_options([
+            {"Id": 123, "Name": "Search — Armavir"},
+            {"Id": "123", "Name": "Duplicate"},
+            {"Id": "456", "Name": ""},
+            {"Id": "abc", "Name": "Invalid"},
+            None,
+        ])
+        self.assertEqual(
+            options,
+            [
+                {
+                    "campaign_id": "123",
+                    "campaign_name": "Search — Armavir",
+                    "label": "123 — Search — Armavir",
+                },
+                {
+                    "campaign_id": "456",
+                    "campaign_name": "",
+                    "label": "456 — Без названия",
+                },
+            ],
+        )
 
     def test_website_must_be_http_or_https(self):
         with self.assertRaises(ValueError):
