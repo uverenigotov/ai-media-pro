@@ -1,7 +1,7 @@
 """Yandex Direct API v5 client for Zmeelov with a narrowly scoped confirmed update.
 
-The first integration stage deliberately exposes only Campaigns.get. No campaign,
-ad, bid, budget, or account-balance mutation methods are implemented.
+The first write operation changes only a campaign name after explicit confirmation.
+No ad, bid, budget, or account-balance mutation methods are implemented.
 """
 from __future__ import annotations
 
@@ -199,25 +199,43 @@ class YandexDirectClient:
         update_results = result.get("UpdateResults") or []
         if not isinstance(update_results, list) or not update_results:
             raise YandexDirectAPIError("Яндекс.Директ не вернул результат изменения кампании.")
-        item = next(
+        # Yandex Direct returns ActionResult.Id only when the operation has no
+        # errors. For a single-campaign request, an error result can therefore
+        # be present without Id; inspect that result before reporting it missing.
+        matching = next(
             (
                 value for value in update_results
                 if isinstance(value, dict) and str(value.get("Id", "")) == clean_id
             ),
             None,
         )
-        if item is None:
-            raise YandexDirectAPIError("В ответе Яндекс.Директа отсутствует результат для выбранной кампании.")
-        errors = item.get("Errors") or []
+        if matching is None and len(update_results) == 1 and isinstance(update_results[0], dict):
+            matching = update_results[0]
+        if matching is None:
+            raise YandexDirectAPIError(
+                "Яндекс.Директ вернул ответ без однозначного результата для выбранной кампании."
+            )
+
+        errors = matching.get("Errors") or []
         if errors:
             first_error = errors[0] if isinstance(errors[0], dict) else {}
+            code = first_error.get("Code")
             message = str(
                 first_error.get("Message")
                 or first_error.get("Details")
                 or "Яндекс.Директ отклонил изменение кампании."
             )
-            raise YandexDirectAPIError(message)
-        if str(item.get("Id", "")) != clean_id:
-            raise YandexDirectAPIError("Яндекс.Директ не подтвердил изменение выбранной кампании.")
-        return item
+            details = str(first_error.get("Details") or "").strip()
+            parts = [f"Изменение отклонено: {message}"]
+            if code is not None:
+                parts.append(f"Код ошибки: {code}")
+            if details and details != message:
+                parts.append(f"Подробности: {details}")
+            raise YandexDirectAPIError(" ".join(parts), api_code=code if isinstance(code, int) else None)
+
+        if str(matching.get("Id", "")) != clean_id:
+            raise YandexDirectAPIError(
+                "Яндекс.Директ не вернул ID кампании и не сообщил причину отказа."
+            )
+        return matching
 
