@@ -627,9 +627,9 @@ def publish_bulk_draft_job(
     media_dir: str | Path | None = None,
     vk_user_token: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch an explicitly selected draft through its existing native adapter."""
-    if str(job.get("status") or "") != "draft":
-        raise ValueError("Групповая немедленная отправка доступна только для черновиков.")
+    """Immediately publish a user-selected VK/Telegram draft or scheduled job."""
+    if str(job.get("status") or "") not in {"draft", "planned"}:
+        raise ValueError("Немедленно отправлять можно только черновик или запланированное задание.")
     platform = str(job.get("platform") or "")
     if platform == "vk":
         return publish_vk_draft_job(
@@ -1687,7 +1687,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     render_metricool_connection_panel()
     render_metricool_analytics_panel(default_zone)
     st.caption(
-        "Instagram: планирование через Metricool · Facebook получает копию из Instagram при включённом кросспостинге Meta · VK: ручная отправка текстовых черновиков · Google Business Profile: Metricool · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
+        "Instagram: планирование через Metricool · Facebook получает копию из Instagram при включённом кросспостинге Meta · VK: немедленная отправка выбранных заданий · Google Business Profile: Metricool · Telegram: ручная отправка · остальные площадки: подготовка и очередь"
     )
     # VK ID callback: state and PKCE verifier stay server-side in this Streamlit session.
     vk_oauth_key = "social_connector_vk_id_tokens"
@@ -2805,7 +2805,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 state = str((record or {}).get("status") or "not_scheduled")
                 bulk_results.append({"job_id": str(selected_id), "status": state})
             elif platform == "telegram":
-                if str(selected_job.get("status") or "") == "draft":
+                if str(selected_job.get("status") or "") in {"draft", "planned"}:
                     try:
                         result = publish_bulk_draft_job(
                             db_path, selected_job, media_dir=media_dir,
@@ -2824,25 +2824,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             "перед повторной попыткой."
                         )
                         state = "delivery_unconfirmed"
-                elif str(selected_job.get("status") or "") == "planned":
-                    if delivery and delivery.get("status") == "pending":
-                        st.info(
-                            "Telegram: публикация сохранена в очереди и будет отправлена "
-                            "по выбранному времени работающим worker."
-                        )
-                        state = "queued"
-                    else:
-                        st.warning(
-                            "Telegram: запланированное задание не подтверждено во внутренней очереди. "
-                            "Проверьте worker и состояние задания."
-                        )
-                        state = "worker_required"
                 else:
                     st.info("Telegram: это задание нельзя отправить в текущем статусе.")
                     state = "unsupported_status"
                 bulk_results.append({"job_id": str(selected_id), "status": state})
             elif platform == "vk":
-                if str(selected_job.get("status") or "") == "draft":
+                if str(selected_job.get("status") or "") in {"draft", "planned"}:
                     try:
                         media_token = (
                             _current_vk_media_access_token()
@@ -2868,19 +2855,6 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             "перед повторной попыткой."
                         )
                         state = "delivery_unconfirmed"
-                elif str(selected_job.get("status") or "") == "planned":
-                    if delivery and delivery.get("status") == "pending":
-                        st.info(
-                            "VK: публикация сохранена в очереди и будет отправлена "
-                            "по выбранному времени работающим worker."
-                        )
-                        state = "queued"
-                    else:
-                        st.warning(
-                            "VK: запланированное задание не подтверждено во внутренней очереди. "
-                            "Проверьте worker и состояние задания."
-                        )
-                        state = "worker_required"
                 else:
                     st.info("VK: это задание нельзя отправить в текущем статусе.")
                     state = "unsupported_status"
@@ -2900,8 +2874,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     if selected_job_ids:
         st.caption(
             "Instagram и Google Business Profile добавляются в календарь Metricool. "
-            "Черновики VK и Telegram публикуются сразу; запланированные VK и Telegram остаются "
-            "в очереди до выбранного времени."
+            "VK и Telegram публикуются сразу после нажатия кнопки — даже если задание было "
+            "создано с будущим временем. Для них выбранное время расписания не применяется."
         )
         if st.button(
             f"📤 Отправить все выбранные ({len(selected_job_ids)})",
