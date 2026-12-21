@@ -901,15 +901,17 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             )
 
             st.info(
-                "OpenAI Images и платный Imagen API отключены. Gemini и Leonardo открываются "
-                "в браузере: генерация выполняется в вашем аккаунте по доступным бесплатным лимитам. "
-                "AI MEDIA PRO не использует их API и не списывает кредиты автоматически."
+                "OpenAI Images и платный Imagen API отключены. Gemini, Leonardo и Canva AI "
+                "открываются в браузере: генерация выполняется в вашем аккаунте по доступным лимитам. "
+                "AI MEDIA PRO не использует закрытые сессии, не вызывает платные API и не списывает "
+                "кредиты автоматически. Готовое изображение можно загрузить обратно в медиатеку."
             )
             gen_method = st.radio(
                 "Движок генерации:",
                 [
                     "Gemini (бесплатный веб-интерфейс)",
                     "Leonardo.Ai (ежедневные бесплатные кредиты)",
+                    "Canva AI (генерация в вашем аккаунте Canva)",
                     "Pollinations (внешний сервис)"
                 ],
                 key="image_engine_choice"
@@ -957,14 +959,24 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
                     if gen_method in ("OpenAI GPT Image API", "Imagen 3 (Google Gemini API)"):
                         # Hard stop: paid image-generation routes are disabled in this build.
                         st.error("Платная генерация отключена. Запрос к OpenAI/Imagen не отправлялся.")
-                    elif gen_method in ("Gemini (бесплатный веб-интерфейс)", "Leonardo.Ai (ежедневные бесплатные кредиты)"):
-                        provider = "Gemini" if gen_method.startswith("Gemini") else "Leonardo.Ai"
+                    elif gen_method in (
+                        "Gemini (бесплатный веб-интерфейс)",
+                        "Leonardo.Ai (ежедневные бесплатные кредиты)",
+                        "Canva AI (генерация в вашем аккаунте Canva)"
+                    ):
+                        if gen_method.startswith("Gemini"):
+                            provider = "Gemini"
+                        elif gen_method.startswith("Leonardo"):
+                            provider = "Leonardo.Ai"
+                        else:
+                            provider = "Canva AI"
                         st.session_state["external_image_prompt"] = full_prompt
                         st.session_state["external_image_provider"] = provider
                         st.session_state["external_image_original_prompt"] = img_prompt.strip()
                         st.success(
                             f"Промпт подготовлен для {provider}. Откройте сервис, выполните генерацию "
-                            "в своём аккаунте и загрузите готовое изображение ниже."
+                            "в своём аккаунте и загрузите готовое изображение ниже. "
+                            "Генерация не запускается автоматически и не расходует лимит без вашего действия."
                         )
                     elif gen_method == "Pollinations (внешний сервис)":
                         if not approve_pollinations_call:
@@ -1033,11 +1045,16 @@ elif menu == "✍ PRO Редактор и AI-Генератор":
             external_provider = st.session_state.get("external_image_provider")
             external_prompt = st.session_state.get("external_image_prompt")
             if external_provider and external_prompt:
-                external_url = "https://gemini.google.com/app" if external_provider == "Gemini" else "https://app.leonardo.ai/"
+                external_urls = {
+                    "Gemini": "https://gemini.google.com/app",
+                    "Leonardo.Ai": "https://app.leonardo.ai/",
+                    "Canva AI": "https://www.canva.com/ai-image-generator/",
+                }
+                external_url = external_urls.get(external_provider, "https://www.canva.com/")
                 st.markdown(f"**Шаг 1.** [Открыть {external_provider}]({external_url})")
                 st.caption("Шаг 2. Скопируйте подготовленный промпт и вставьте его в поле запроса сервиса.")
                 st.code(external_prompt, language="text")
-                st.caption("Шаг 3. После генерации сохраните изображение на устройство и загрузите его сюда.")
+                st.caption("Шаг 3. После генерации скачайте изображение на устройство и загрузите его сюда. Для Canva генерация выполняется в вашем аккаунте Canva.")
                 returned_image = st.file_uploader(
                     f"Изображение, полученное в {external_provider}",
                     type=["png", "jpg", "jpeg", "webp"],
