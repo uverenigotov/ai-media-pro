@@ -117,7 +117,7 @@ class TelegramWorkerTests(unittest.TestCase):
         self.assertEqual(delivery["last_error_code"], "TELEGRAM_PUBLISHED_STATE_SAVE_FAILED")
         self.assertIn("Не отправляйте сообщение повторно", delivery["safe_error_message"])
 
-    def test_telegram_worker_does_not_release_another_platforms_expired_lease(self):
+    def test_telegram_worker_blocks_expired_lease_without_touching_other_platforms(self):
         ids = create_jobs(
             self.db,
             platforms=["telegram", "vk"],
@@ -138,12 +138,15 @@ class TelegramWorkerTests(unittest.TestCase):
         with patch(
             "publishing.worker.publish_job",
             return_value={"message_id": 778, "chat_id": -100123456, "platform": "telegram"},
-        ):
+        ) as send:
             run_telegram_worker(
                 self.db, self.media_dir, worker_id="telegram-worker", now=later
             )
 
-        self.assertEqual(get_delivery(self.db, ids[0])["status"], "published")
+        send.assert_not_called()
+        telegram_delivery = get_delivery(self.db, ids[0])
+        self.assertEqual(telegram_delivery["status"], "failed")
+        self.assertEqual(telegram_delivery["last_error_code"], "WORKER_LEASE_EXPIRED")
         self.assertEqual(get_delivery(self.db, ids[1])["status"], "processing")
 
     def test_worker_refuses_to_claim_jobs_without_credentials(self):

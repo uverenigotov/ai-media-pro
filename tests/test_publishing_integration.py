@@ -77,7 +77,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(len(get_events(self.db, job_ids[0])), 1)
 
-    def test_planned_jobs_enter_queue_once_and_expired_lease_is_reclaimed(self):
+    def test_planned_jobs_enter_queue_once_and_expired_lease_requires_review(self):
         create_jobs(
             self.db,
             platforms=["telegram"],
@@ -100,22 +100,10 @@ class PublishingIntegrationTests(unittest.TestCase):
             now=first_now + timedelta(seconds=11),
             lease_seconds=10,
         )
-        self.assertEqual(len(second_claim), 1)
-        self.assertEqual(second_claim[0]["attempts"], 2)
-        self.assertEqual(second_claim[0]["worker_id"], "worker-b")
-
-        next_status = mark_failed(
-            self.db,
-            second_claim[0]["job_id"],
-            worker_id="worker-b",
-            error_code="TEMPORARY",
-            safe_error_message="Тестовая временная ошибка",
-            retryable=True,
-            max_attempts=3,
-            now=first_now + timedelta(seconds=12),
-        )
-        self.assertEqual(next_status, "pending")
-        self.assertEqual(get_delivery(self.db, second_claim[0]["job_id"])["status"], "pending")
+        self.assertEqual(second_claim, [])
+        delivery = get_delivery(self.db, first_claim[0]["job_id"])
+        self.assertEqual(delivery["status"], "failed")
+        self.assertEqual(delivery["last_error_code"], "WORKER_LEASE_EXPIRED")
 
     def test_schedule_timezone_conversion_and_dst_validation(self):
         normal = normalize_schedule(datetime(2026, 3, 29, 1, 30), "Europe/Berlin")

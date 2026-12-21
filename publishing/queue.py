@@ -126,10 +126,12 @@ def claim_due_jobs(
     claimed: list[dict[str, Any]] = []
     with connect(db_path) as conn:
         conn.execute("BEGIN")
-        # A crashed worker cannot hold a task forever. Expired leases return to pending.
-        # When a worker is platform-specific, do not release another platform's leases.
+        # An expired lease is ambiguous: the remote platform may already have
+        # accepted the post before the worker crashed. Never auto-requeue it,
+        # because Telegram has no general idempotency key and that could create
+        # duplicate posts. Require a manual review before any retry.
         lease_filter = ""
-        lease_params: list[Any] = [cutoff, cutoff, cutoff]
+        lease_params: list[Any] = [cutoff]
         if selected_platforms:
             lease_placeholders = ",".join("?" for _ in selected_platforms)
             lease_filter = (
@@ -137,13 +139,29 @@ def claim_due_jobs(
                 f"WHERE platform IN ({lease_placeholders}))"
             )
             lease_params.extend(selected_platforms)
-        conn.execute(
-            f"""UPDATE publication_delivery
-                SET status='pending', worker_id=NULL, lease_until_utc=NULL,
-                    available_at_utc=?, updated_at=?
+        expired_rows = conn.execute(
+            f"""SELECT job_id FROM publication_delivery
                 WHERE status='processing' AND lease_until_utc<=?{lease_filter}""",
             lease_params,
+        ).fetchall()
+        conn.execute(
+            f"""UPDATE publication_delivery
+                SET status='failed', worker_id=NULL, lease_until_utc=NULL,
+                    last_error_code='WORKER_LEASE_EXPIRED',
+                    safe_error_message='Worker завершился до сохранения результата. Проверьте площадку перед повторной отправкой.',
+                    updated_at=?
+                WHERE status='processing' AND lease_until_utc<=?{lease_filter}""",
+            [cutoff, *lease_params],
         )
+        for expired in expired_rows:
+            conn.execute(
+                """INSERT INTO publication_events
+                   (job_id,event_type,timestamp_utc,safe_details) VALUES(?,?,?,?)""",
+                (
+                    str(expired["job_id"]), "worker_lease_expired", cutoff,
+                    json.dumps({"error_code": "WORKER_LEASE_EXPIRED", "retry_blocked": True}, ensure_ascii=False),
+                ),
+            )
         platform_filter = ""
         query_params: list[Any] = [cutoff]
         if selected_platforms:
