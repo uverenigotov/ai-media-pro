@@ -157,3 +157,67 @@ class YandexDirectClient:
         if not isinstance(campaigns, list):
             raise YandexDirectAPIError("В ответе API отсутствует корректный список кампаний.")
         return [item for item in campaigns if isinstance(item, dict)]
+
+    def update_campaign_name(
+        self,
+        campaign_id: str | int,
+        new_name: str,
+        *,
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """Update only a campaign name through Campaigns.update.
+
+        A positive confirmation flag is mandatory. This first write operation
+        deliberately excludes budgets, bids, strategies, ads, and account funds.
+        """
+        if confirmed is not True:
+            raise ValueError("Для изменения кампании требуется отдельное подтверждение пользователя.")
+        clean_id = str(campaign_id or "").strip()
+        if not clean_id.isdigit():
+            raise ValueError("ID кампании должен состоять только из цифр.")
+        clean_name = str(new_name or "").strip()
+        if not clean_name:
+            raise ValueError("Новое название кампании не может быть пустым.")
+        if len(clean_name) > 255:
+            raise ValueError("Название кампании не должно превышать 255 символов.")
+
+        body = self._post(
+            "campaigns",
+            {
+                "method": "update",
+                "params": {
+                    "Campaigns": [
+                        {
+                            "Id": int(clean_id),
+                            "Name": clean_name,
+                        }
+                    ]
+                },
+            },
+        )
+        result = body.get("result") or {}
+        update_results = result.get("UpdateResults") or []
+        if not isinstance(update_results, list) or not update_results:
+            raise YandexDirectAPIError("Яндекс.Директ не вернул результат изменения кампании.")
+        item = next(
+            (
+                value for value in update_results
+                if isinstance(value, dict) and str(value.get("Id", "")) == clean_id
+            ),
+            None,
+        )
+        if item is None:
+            raise YandexDirectAPIError("В ответе Яндекс.Директа отсутствует результат для выбранной кампании.")
+        errors = item.get("Errors") or []
+        if errors:
+            first_error = errors[0] if isinstance(errors[0], dict) else {}
+            message = str(
+                first_error.get("Message")
+                or first_error.get("Details")
+                or "Яндекс.Директ отклонил изменение кампании."
+            )
+            raise YandexDirectAPIError(message)
+        if str(item.get("Id", "")) != clean_id:
+            raise YandexDirectAPIError("Яндекс.Директ не подтвердил изменение выбранной кампании.")
+        return item
+
