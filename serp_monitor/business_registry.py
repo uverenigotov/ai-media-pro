@@ -211,7 +211,27 @@ def list_campaign_assignments(db_path: str | Path) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def render_business_registry(st, db_path: str | Path) -> None:
+def normalize_campaign_options(campaigns: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Normalize API campaign data for safe, explicit internal assignment."""
+    result: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in campaigns or []:
+        if not isinstance(item, dict):
+            continue
+        campaign_id = str(item.get("Id") or "").strip()
+        if not campaign_id.isdigit() or campaign_id in seen:
+            continue
+        campaign_name = str(item.get("Name") or "").strip()
+        result.append({
+            "campaign_id": campaign_id,
+            "campaign_name": campaign_name,
+            "label": f"{campaign_id} — {campaign_name or 'Без названия'}",
+        })
+        seen.add(campaign_id)
+    return result
+
+
+def render_business_registry(st, db_path: str | Path, campaigns: list[dict[str, Any]] | None = None) -> None:
     """Render the multi-business registry inside the existing Zmeelov page."""
     ensure_business_schema(db_path)
     st.markdown("#### Бизнесы в одном рекламном кабинете")
@@ -287,10 +307,17 @@ def render_business_registry(st, db_path: str | Path) -> None:
                 st.error(str(exc))
 
     st.markdown("#### Привязка кампаний к бизнесам")
-    st.caption(
-        "ID кампании можно будет сверить со списком из API после одобрения доступа. "
-        "Пока ничего в Яндекс.Директе не изменяется."
-    )
+    api_campaigns = normalize_campaign_options(campaigns)
+    if api_campaigns:
+        st.caption(
+            "Выберите кампанию из списка, полученного напрямую из Яндекс.Директа. "
+            "Сохраняется только внутренняя привязка в AI MEDIA PRO."
+        )
+    else:
+        st.caption(
+            "Сначала загрузите кампании кнопкой «Проверить подключение и загрузить кампании». "
+            "До этого можно указать ID вручную."
+        )
     if active:
         with st.form("serp_assign_campaign_form"):
             campaign_business_id = st.selectbox(
@@ -300,8 +327,21 @@ def render_business_registry(st, db_path: str | Path) -> None:
                     item["name"] for item in active if item["business_id"] == value
                 ),
             )
-            campaign_id = st.text_input("ID кампании Яндекс.Директа")
-            campaign_name = st.text_input("Название кампании (для удобства)")
+            if api_campaigns:
+                campaign_labels = [item["label"] for item in api_campaigns]
+                selected_campaign_label = st.selectbox(
+                    "Кампания из Яндекс.Директа",
+                    options=campaign_labels,
+                )
+                selected_campaign = next(
+                    item for item in api_campaigns if item["label"] == selected_campaign_label
+                )
+                campaign_id = selected_campaign["campaign_id"]
+                campaign_name = selected_campaign["campaign_name"]
+                st.caption(f"ID кампании: {campaign_id}")
+            else:
+                campaign_id = st.text_input("ID кампании Яндекс.Директа")
+                campaign_name = st.text_input("Название кампании (для удобства)")
             assign_submitted = st.form_submit_button("Сохранить привязку")
         if assign_submitted:
             try:
