@@ -1792,7 +1792,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         except Exception:
             st.warning("Не удалось прочитать историю отчётов из хранилища.")
 
-    render_business_registry(st, registry_db)
+    render_business_registry(st, registry_db, campaigns=loaded_campaigns)
 
     st.markdown("#### Стартовые поисковые запросы — Армавиртелеремонт")
     serp_queries = [
