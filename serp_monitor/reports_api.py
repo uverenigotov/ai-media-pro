@@ -54,9 +54,11 @@ class YandexDirectReport:
 def _validate_date(value: str, field_name: str) -> str:
     clean = str(value or "").strip()
     try:
-        date.fromisoformat(clean)
+        parsed = date.fromisoformat(clean)
     except ValueError:
         raise ValueError(f"{field_name}: укажите дату в формате YYYY-MM-DD.") from None
+    if parsed.isoformat() != clean:
+        raise ValueError(f"{field_name}: укажите дату в формате YYYY-MM-DD.")
     return clean
 
 
