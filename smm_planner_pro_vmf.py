@@ -1623,7 +1623,12 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             "Ставки, бюджеты, стратегии, объявления и общий баланс не затрагиваются."
         )
         campaign_name_options = {
-            f"{str(item.get('Id', '')).strip()} — {str(item.get('Name', '') or 'Без названия').strip()}": item
+            (
+                f"{str(item.get('Id', '')).strip()} — "
+                f"{str(item.get('Name', '') or 'Без названия').strip()} "
+                f"[Состояние: {str(item.get('State') or 'не указано')}; "
+                f"статус: {str(item.get('Status') or 'не указан')}]"
+            ): item
             for item in loaded_campaigns
             if str(item.get("Id", "")).strip().isdigit()
         }
