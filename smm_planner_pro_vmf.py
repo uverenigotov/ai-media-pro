@@ -1545,20 +1545,65 @@ elif menu == "📣 Публикации и Рассылка":
 # ==========================================
 elif menu == "🐍 Змеелов — Мониторинг конкурентов":
     from serp_monitor.business_registry import render_business_registry
+    from serp_monitor.direct_api import (
+        YandexDirectAPIError,
+        YandexDirectClient,
+        YandexDirectConfig,
+    )
 
     st.subheader("🐍 Змеелов — мониторинг конкурентов")
     st.caption("Модуль AI MEDIA PRO для нескольких бизнесов в одном кабинете Яндекс.Директа.")
 
+    direct_config = YandexDirectConfig.from_env()
     direct_col, search_col, mode_col = st.columns(3)
     with direct_col:
-        st.metric("Яндекс.Директ API", "Ожидает одобрения")
-        st.caption("После одобрения подключим чтение собственных кампаний и статистики.")
+        st.metric("Заявка на API", "Одобрена")
+        st.caption("По подтверждённому статусу в кабинете Яндекса. OAuth-подключение — отдельный шаг.")
     with search_col:
         st.metric("Поисковые позиции", "Не подключены")
         st.caption("Источники мониторинга органической выдачи ещё не подключены.")
     with mode_col:
         st.metric("Режим работы", "Только чтение")
-        st.caption("Без изменения объявлений, ставок, бюджетов и без операций с балансом.")
+        st.caption("На первом этапе доступны только запросы на чтение. Изменение рекламы отключено.")
+
+    if direct_config is None:
+        st.warning(
+            "Заявка на API одобрена, но OAuth-токен ещё не настроен. "
+            "Добавьте YANDEX_DIRECT_TOKEN в Secrets / переменные окружения приложения. "
+            "Для агентского доступа дополнительно задайте YANDEX_DIRECT_CLIENT_LOGIN. "
+            "Не вставляйте токен в код или сообщения."
+        )
+    else:
+        st.success("OAuth-токен найден в защищённых настройках приложения. Значение токена не отображается.")
+        if st.button("Проверить подключение и загрузить кампании", key="zmeelov_check_direct_api"):
+            try:
+                direct_client = YandexDirectClient(direct_config)
+                campaigns = direct_client.get_campaigns()
+                st.session_state["zmeelov_direct_campaigns"] = campaigns
+                st.success(f"Подключение к API успешно. Получено кампаний: {len(campaigns)}.")
+            except YandexDirectAPIError as exc:
+                request_note = f" RequestId: {exc.request_id}." if exc.request_id else ""
+                st.error(f"Ошибка API Яндекс.Директа: {exc}.{request_note}")
+            except Exception:
+                st.error("Не удалось выполнить проверку API. Подробности скрыты, чтобы не раскрыть секретные данные.")
+
+    loaded_campaigns = st.session_state.get("zmeelov_direct_campaigns", [])
+    if loaded_campaigns:
+        st.markdown("#### Кампании из Яндекс.Директа — только чтение")
+        st.dataframe(
+            [
+                {
+                    "ID": item.get("Id", ""),
+                    "Название": item.get("Name", ""),
+                    "Состояние": item.get("State", ""),
+                    "Статус": item.get("Status", ""),
+                }
+                for item in loaded_campaigns
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+        st.caption("Список получен из API и пока не изменяет кампании и внутренние привязки.")
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
     render_business_registry(st, registry_db)
@@ -1582,16 +1627,16 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
 
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(
-        "- Все кампании оплачиваются из одного баланса Яндекс.Директа.\n"
-        "- В AI MEDIA PRO кампании сопоставляются с отдельными бизнесами.\n"
+        "- Все кампании оплачиваются из одного баланса Яндекс.Директа.\\n"
+        "- В AI MEDIA PRO кампании сопоставляются с отдельными бизнесами.\\n"
         "- Расходы и результаты будут показываться отдельно по привязанным кампаниям, "
-        "при этом общий расход останется виден на уровне кабинета.\n"
+        "при этом общий расход останется виден на уровне кабинета.\\n"
         "- Новые бизнесы можно добавлять в реестр без создания нового рекламного аккаунта."
     )
     st.info(
-        "Реальные запросы к Яндекс.Директу и поисковым системам пока не выполняются. "
-        "После одобрения API сначала подключим только чтение кампаний и статистики. "
-        "Никакие рекламные настройки или платежи этот модуль не меняет."
+        "Текущий этап: безопасное чтение списка кампаний через Campaigns.get. "
+        "Мониторинг поисковых позиций и статистики добавим следующим этапом. "
+        "Модуль не меняет объявления, ставки, бюджеты и баланс рекламного кабинета."
     )
 
 # ==========================================
