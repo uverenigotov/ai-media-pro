@@ -2768,9 +2768,8 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                             st.error(str(exc))
 
  
-    # The bulk action submits only integrations with a confirmed scheduling path.
-    # Telegram's planned jobs are already in the internal due-time queue; VK and
-    # other not-yet-scheduled adapters are reported rather than sent immediately.
+    # Bulk drafts use the existing native delivery adapters; planned VK/Telegram
+    # jobs remain in the due-time queue and are never sent ahead of schedule.
     pending_bulk_ids = st.session_state.pop("publishing_bulk_submit_ids", [])
     if pending_bulk_ids:
         st.markdown("#### Результаты групповой отправки")
@@ -2900,8 +2899,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     )
     if selected_job_ids:
         st.caption(
-            "Общая кнопка отправляет Instagram и Google Business Profile в расписание Metricool. "
-            "Telegram остаётся во внутренней очереди до времени публикации; VK пока требует отдельной отправки."
+            "Instagram и Google Business Profile добавляются в календарь Metricool. "
+            "Черновики VK и Telegram публикуются сразу; запланированные VK и Telegram остаются "
+            "в очереди до выбранного времени."
         )
         if st.button(
             f"📤 Отправить все выбранные ({len(selected_job_ids)})",
