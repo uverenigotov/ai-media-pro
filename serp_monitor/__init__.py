@@ -6,6 +6,7 @@ from .business_registry import (
     list_businesses,
     list_campaign_assignments,
     save_business,
+    normalize_campaign_options,
 )
 from .reports_api import (
     YandexDirectReport,
@@ -26,6 +27,7 @@ __all__ = [
     "list_businesses",
     "list_campaign_assignments",
     "save_business",
+    "normalize_campaign_options",
     "YandexDirectReport",
     "YandexDirectReportError",
     "YandexDirectReportsClient",
