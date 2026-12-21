@@ -1575,8 +1575,8 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         st.metric("Поисковые позиции", "Не подключены")
         st.caption("Источники мониторинга органической выдачи ещё не подключены.")
     with mode_col:
-        st.metric("Режим работы", "Только чтение")
-        st.caption("На первом этапе доступны только запросы на чтение. Изменение рекламы отключено.")
+        st.metric("Режим работы", "С подтверждением")
+        st.caption("Чтение доступно постоянно. Изменение названия кампании — только после отдельного подтверждения.")
 
     if direct_config is None:
         st.warning(
@@ -1615,7 +1615,81 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             use_container_width=True,
             hide_index=True,
         )
-        st.caption("Список получен из API и пока не изменяет кампании и внутренние привязки.")
+        st.caption("Список получен из API. Изменения выполняются только в отдельном блоке с подтверждением.")
+
+        st.markdown("#### Управление кампанией — Campaigns.update")
+        st.caption(
+            "Первый безопасный этап: изменение только названия выбранной кампании. "
+            "Ставки, бюджеты, стратегии, объявления и общий баланс не затрагиваются."
+        )
+        campaign_name_options = {
+            f"{str(item.get('Id', '')).strip()} — {str(item.get('Name', '') or 'Без названия').strip()}": item
+            for item in loaded_campaigns
+            if str(item.get("Id", "")).strip().isdigit()
+        }
+        if campaign_name_options:
+            selected_update_label = st.selectbox(
+                "Кампания для изменения",
+                options=list(campaign_name_options.keys()),
+                key="zmeelov_update_campaign_name_target",
+            )
+            selected_update_campaign = campaign_name_options[selected_update_label]
+            current_campaign_name = str(selected_update_campaign.get("Name", "") or "")
+            proposed_campaign_name = st.text_input(
+                "Новое название кампании",
+                value=current_campaign_name,
+                max_chars=255,
+                key=f"zmeelov_update_campaign_name_{selected_update_campaign.get('Id')}",
+            )
+            name_changed = proposed_campaign_name.strip() != current_campaign_name.strip()
+            if name_changed and proposed_campaign_name.strip():
+                st.info(
+                    f"Предварительный просмотр: «{current_campaign_name}» → "
+                    f"«{proposed_campaign_name.strip()}»"
+                )
+            elif not name_changed:
+                st.caption("Введите новое название, чтобы подготовить изменение.")
+            update_confirmed = st.checkbox(
+                "Подтверждаю изменение названия этой кампании в Яндекс.Директе.",
+                key="zmeelov_confirm_campaign_name_update",
+            )
+            if st.button(
+                "Подтвердить и отправить Campaigns.update",
+                key="zmeelov_apply_campaign_name_update",
+                disabled=not (name_changed and proposed_campaign_name.strip() and update_confirmed),
+            ):
+                try:
+                    direct_client = YandexDirectClient(direct_config)
+                    update_result = direct_client.update_campaign_name(
+                        selected_update_campaign.get("Id"),
+                        proposed_campaign_name,
+                        confirmed=True,
+                    )
+                    refreshed_campaigns = direct_client.get_campaigns()
+                    st.session_state["zmeelov_direct_campaigns"] = refreshed_campaigns
+                    verified_campaign = next(
+                        (
+                            item for item in refreshed_campaigns
+                            if str(item.get("Id", "")) == str(selected_update_campaign.get("Id", ""))
+                        ),
+                        None,
+                    )
+                    if verified_campaign and str(verified_campaign.get("Name", "")).strip() == proposed_campaign_name.strip():
+                        st.success(
+                            f"Яндекс.Директ подтвердил изменение. Новое название: "
+                            f"«{verified_campaign.get('Name')}»."
+                        )
+                    else:
+                        st.warning(
+                            "API вернул успешный результат, но повторное чтение пока не подтвердило новое название. "
+                            "Проверь кампанию повторно."
+                        )
+                except YandexDirectAPIError as exc:
+                    st.error(f"Яндекс.Директ не применил изменение: {exc}")
+                except Exception:
+                    st.error("Не удалось выполнить изменение. Подробности скрыты, чтобы не раскрыть секретные данные.")
+        else:
+            st.caption("Сначала загрузите кампании из Яндекс.Директа.")
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
 
