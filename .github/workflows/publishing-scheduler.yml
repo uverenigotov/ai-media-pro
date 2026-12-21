@@ -1,0 +1,50 @@
+name: AI MEDIA PRO scheduled Publishing
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-media-pro-publishing-scheduler
+  cancel-in-progress: false
+
+jobs:
+  deliver-due-posts:
+    # Keep the workflow dormant until the owner adds the repository variable.
+    if: ${{ vars.PUBLISHING_SCHEDULER_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Checkout the active AI MEDIA PRO publishing branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/ai-media-pro-integrated-publishing
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "psycopg[binary]>=3.2,<4" "cryptography>=42.0.0" "Pillow>=10.0.0"
+
+      - name: Deliver due Telegram and VK posts
+        run: python -m publishing.scheduler --once --limit 5
+        env:
+          DATABASE_URL: ${{ secrets.PUBLISHING_DATABASE_URL }}
+          PUBLISHING_TELEGRAM_BOT_TOKEN: ${{ secrets.PUBLISHING_TELEGRAM_BOT_TOKEN }}
+          PUBLISHING_TELEGRAM_CHAT_ID: ${{ secrets.PUBLISHING_TELEGRAM_CHAT_ID }}
+          SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN: ${{ secrets.SOCIAL_CONNECTOR_VK_COMMUNITY_TOKEN }}
+          SOCIAL_CONNECTOR_VK_COMMUNITY_ID: ${{ vars.SOCIAL_CONNECTOR_VK_COMMUNITY_ID }}
+          SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID: ${{ vars.SOCIAL_CONNECTOR_VK_EXPECTED_USER_ID }}
+          SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY: ${{ secrets.SOCIAL_CONNECTOR_VK_TOKEN_ENCRYPTION_KEY }}
+          PUBLISHING_STORAGE_PROVIDER: ${{ vars.PUBLISHING_STORAGE_PROVIDER }}
+          PUBLISHING_YANDEX_BRIDGE_URL: ${{ vars.PUBLISHING_YANDEX_BRIDGE_URL }}
+          PUBLISHING_YANDEX_BRIDGE_API_KEY: ${{ secrets.PUBLISHING_YANDEX_BRIDGE_API_KEY }}
+          PUBLISHING_WORKER_LOG_LEVEL: INFO
