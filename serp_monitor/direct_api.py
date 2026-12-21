@@ -1,4 +1,4 @@
-"""Read-only Yandex Direct API v5 client for the Zmeelov module.
+"""Yandex Direct API v5 client for Zmeelov with a narrowly scoped confirmed update.
 
 The first integration stage deliberately exposes only Campaigns.get. No campaign,
 ad, bid, budget, or account-balance mutation methods are implemented.
@@ -68,7 +68,7 @@ class YandexDirectConfig:
 
 
 class YandexDirectClient:
-    """Minimal API client with a read-only surface."""
+    """API client with read methods and an explicitly confirmed campaign-name update."""
 
     def __init__(self, config: YandexDirectConfig) -> None:
         if not config.token.strip():
