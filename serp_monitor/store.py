@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -46,9 +47,9 @@ def ensure_report_schema(db_path: str | Path) -> None:
                 campaign_name TEXT NOT NULL DEFAULT '',
                 impressions INTEGER,
                 clicks INTEGER,
-                cost REAL,
-                ctr REAL,
-                avg_cpc REAL,
+                cost NUMERIC(18, 6),
+                ctr NUMERIC(18, 6),
+                avg_cpc NUMERIC(18, 6),
                 raw_json TEXT NOT NULL DEFAULT '{{}}',
                 FOREIGN KEY(snapshot_id) REFERENCES serp_report_snapshots(snapshot_id)
                     ON DELETE CASCADE
@@ -64,16 +65,19 @@ def ensure_report_schema(db_path: str | Path) -> None:
         )
 
 
-def _number(value: Any, *, integer: bool = False) -> int | float | None:
+def _number(value: Any, *, integer: bool = False) -> int | str | None:
     if value is None or str(value).strip() in {"", "--", "-"}:
         return None
     try:
-        number = float(str(value).replace(",", ".").strip())
-    except (TypeError, ValueError):
+        number = Decimal(str(value).replace(",", ".").strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not number.is_finite():
         return None
     if integer:
         return int(number)
-    return number
+    # Keep monetary and rate values decimal-safe for PostgreSQL NUMERIC.
+    return format(number, "f")
 
 
 def save_report_snapshot(
