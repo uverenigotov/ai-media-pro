@@ -65,6 +65,22 @@ class YandexDirectClientTests(unittest.TestCase):
         self.assertEqual(config.token, "streamlit-secret")
         self.assertEqual(config.client_login, "client-login")
 
+    def test_config_accepts_legacy_serp_secret_name(self):
+        config = YandexDirectConfig.from_env({"SERP_YANDEX_DIRECT_TOKEN": "legacy-secret"})
+        self.assertEqual(config.token, "legacy-secret")
+
+    @patch.dict("os.environ", {"SERP_YANDEX_DIRECT_TOKEN": "legacy-env-secret"}, clear=True)
+    def test_config_accepts_legacy_environment_variable(self):
+        config = YandexDirectConfig.from_env()
+        self.assertEqual(config.token, "legacy-env-secret")
+
+    def test_canonical_secret_takes_precedence_over_legacy_alias(self):
+        config = YandexDirectConfig.from_env({
+            "YANDEX_DIRECT_TOKEN": "canonical-secret",
+            "SERP_YANDEX_DIRECT_TOKEN": "legacy-secret",
+        })
+        self.assertEqual(config.token, "canonical-secret")
+
     def test_empty_token_is_rejected(self):
         with self.assertRaises(ValueError):
             YandexDirectClient(YandexDirectConfig(token=" "))
