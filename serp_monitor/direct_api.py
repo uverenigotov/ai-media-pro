@@ -67,6 +67,11 @@ class YandexDirectConfig:
         return cls(token=token, client_login=client_login)
 
 
+def is_archived_campaign(campaign: dict[str, Any]) -> bool:
+    """Return True when the Direct API marks a campaign as archived."""
+    return str(campaign.get("State") or "").strip().upper() == "ARCHIVED"
+
+
 class YandexDirectClient:
     """API client with read methods and an explicitly confirmed campaign-name update."""
 
@@ -164,6 +169,7 @@ class YandexDirectClient:
         new_name: str,
         *,
         confirmed: bool = False,
+        campaign_state: str | None = None,
     ) -> dict[str, Any]:
         """Update only a campaign name through Campaigns.update.
 
@@ -172,6 +178,8 @@ class YandexDirectClient:
         """
         if confirmed is not True:
             raise ValueError("Для изменения кампании требуется отдельное подтверждение пользователя.")
+        if str(campaign_state or "").strip().upper() == "ARCHIVED":
+            raise ValueError("Нельзя изменить заархивированную кампанию Яндекс.Директа. Она доступна только для просмотра.")
         clean_id = str(campaign_id or "").strip()
         if not clean_id.isdigit():
             raise ValueError("ID кампании должен состоять только из цифр.")
