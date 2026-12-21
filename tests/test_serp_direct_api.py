@@ -87,7 +87,6 @@ class YandexDirectClientTests(unittest.TestCase):
             YandexDirectClient(YandexDirectConfig(token=" "))
 
 
-    @patch("serp_monitor.direct_api.urlopen")
     def test_archived_campaign_detection_uses_state_field(self):
         self.assertTrue(is_archived_campaign({"State": "ARCHIVED"}))
         self.assertTrue(is_archived_campaign({"State": "archived"}))
@@ -102,6 +101,7 @@ class YandexDirectClientTests(unittest.TestCase):
             )
         mocked.assert_not_called()
 
+    @patch("serp_monitor.direct_api.urlopen")
     def test_update_campaign_name_requires_explicit_confirmation(self, mocked):
         with self.assertRaises(ValueError):
             self.client.update_campaign_name(123, "New name")
