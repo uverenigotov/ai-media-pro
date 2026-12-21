@@ -389,7 +389,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         self.assertEqual(vk_result["post_id"], 321)
         self.assertEqual(telegram_result["message_id"], 654)
 
-    def test_bulk_immediate_dispatch_does_not_override_scheduled_jobs(self):
+    def test_bulk_immediate_dispatch_publishes_scheduled_vk_jobs_now(self):
         from publishing.integrated_ui import publish_bulk_draft_job
 
         job_ids = create_jobs(
@@ -398,10 +398,15 @@ class PublishingIntegrationTests(unittest.TestCase):
         )
         job = list_jobs(self.db)[0]
         self.assertEqual(job["job_id"], job_ids[0])
-        with patch("publishing.integrated_ui.publish_vk_draft_job") as send:
-            with self.assertRaisesRegex(ValueError, "только для черновиков"):
-                publish_bulk_draft_job(self.db, job, media_dir=self.media_dir)
-            send.assert_not_called()
+        with patch(
+            "publishing.integrated_ui.publish_vk_draft_job",
+            return_value={"post_id": 321, "url": "https://vk.com/wall-1_321"},
+        ) as send:
+            result = publish_bulk_draft_job(self.db, job, media_dir=self.media_dir)
+        send.assert_called_once_with(
+            self.db, job, media_dir=self.media_dir, user_token=None,
+        )
+        self.assertEqual(result["post_id"], 321)
 
     def test_vk_success_is_not_reported_as_unconfirmed_when_queue_write_fails(self):
         from publishing.integrated_ui import VkAdapterError
