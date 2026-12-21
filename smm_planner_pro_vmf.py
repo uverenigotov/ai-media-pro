@@ -1550,6 +1550,10 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         YandexDirectClient,
         YandexDirectConfig,
     )
+    from serp_monitor.reports_api import (
+        YandexDirectReportError,
+        YandexDirectReportsClient,
+    )
 
     st.subheader("🐍 Змеелов — мониторинг конкурентов")
     st.caption("Модуль AI MEDIA PRO для нескольких бизнесов в одном кабинете Яндекс.Директа.")
@@ -1607,6 +1611,117 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             hide_index=True,
         )
         st.caption("Список получен из API и пока не изменяет кампании и внутренние привязки.")
+
+    if direct_config is not None:
+        st.divider()
+        st.markdown("#### Статистика кампаний — Reports API (только чтение)")
+        st.caption(
+            "Получение показов, кликов, расходов, CTR и средней цены клика. "
+            "Запросы не меняют рекламные кампании."
+        )
+
+        campaign_options = {"Все кампании": []}
+        for campaign in loaded_campaigns:
+            campaign_id = str(campaign.get("Id", "")).strip()
+            if campaign_id.isdigit():
+                campaign_name = str(campaign.get("Name", "") or "").strip()
+                campaign_options[f"{campaign_id} — {campaign_name or 'Без названия'}"] = [campaign_id]
+
+        selected_campaign_label = st.selectbox(
+            "Кампания для отчёта",
+            options=list(campaign_options.keys()),
+            key="zmeelov_report_campaign",
+        )
+        today = datetime.date.today()
+        default_period = (today - datetime.timedelta(days=7), today - datetime.timedelta(days=1))
+        report_period = st.date_input(
+            "Период статистики",
+            value=default_period,
+            max_value=today,
+            key="zmeelov_report_period",
+        )
+        if isinstance(report_period, (tuple, list)) and len(report_period) == 2:
+            report_start, report_end = report_period
+        else:
+            report_start = report_end = report_period
+
+        pending_params = st.session_state.get("zmeelov_report_pending_params")
+        if pending_params:
+            st.info(
+                "Отчёт поставлен Яндексом в очередь. Для проверки готовности используйте "
+                "те же параметры — они сохранены автоматически."
+            )
+            if st.button("Проверить готовность отчёта", key="zmeelov_report_check"):
+                try:
+                    reports_client = YandexDirectReportsClient(direct_config)
+                    report = reports_client.get_campaign_statistics(**pending_params)
+                    if report.is_ready:
+                        st.session_state["zmeelov_report_rows"] = list(report.rows)
+                        st.session_state["zmeelov_report_pending_params"] = None
+                        st.session_state["zmeelov_report_last_period"] = (
+                            pending_params["date_from"], pending_params["date_to"]
+                        )
+                        st.success(f"Отчёт готов. Строк получено: {len(report.rows)}.")
+                    else:
+                        retry_note = f" Повторите через {report.retry_in} сек." if report.retry_in else ""
+                        queue_note = (
+                            f" В очереди отчётов: {report.reports_in_queue}."
+                            if report.reports_in_queue is not None else ""
+                        )
+                        st.info(f"Отчёт ещё формируется.{retry_note}{queue_note}")
+                except YandexDirectReportError as exc:
+                    request_note = f" RequestId: {exc.request_id}." if exc.request_id else ""
+                    st.error(f"Ошибка Reports API: {exc}.{request_note}")
+                except Exception:
+                    st.error("Не удалось получить отчёт. Подробности скрыты, чтобы не раскрыть секретные данные.")
+        else:
+            if st.button("Получить статистику", key="zmeelov_report_request"):
+                if not report_start or not report_end:
+                    st.warning("Выберите начальную и конечную даты.")
+                elif report_start > report_end:
+                    st.warning("Начальная дата не может быть позже конечной.")
+                else:
+                    selected_ids = campaign_options[selected_campaign_label]
+                    report_params = {
+                        "date_from": report_start.isoformat(),
+                        "date_to": report_end.isoformat(),
+                        "campaign_ids": selected_ids or None,
+                        "report_name": (
+                            f"AI_MEDIA_PRO_Zmeelov_{report_start.isoformat()}_"
+                            f"{report_end.isoformat()}_{selected_ids[0] if selected_ids else 'all'}"
+                        ),
+                    }
+                    try:
+                        reports_client = YandexDirectReportsClient(direct_config)
+                        report = reports_client.get_campaign_statistics(**report_params)
+                        if report.is_ready:
+                            st.session_state["zmeelov_report_rows"] = list(report.rows)
+                            st.session_state["zmeelov_report_last_period"] = (
+                                report_params["date_from"], report_params["date_to"]
+                            )
+                            st.success(f"Отчёт получен. Строк: {len(report.rows)}.")
+                        else:
+                            st.session_state["zmeelov_report_pending_params"] = report_params
+                            retry_note = f" Повторите через {report.retry_in} сек." if report.retry_in else ""
+                            queue_note = (
+                                f" В очереди отчётов: {report.reports_in_queue}."
+                                if report.reports_in_queue is not None else ""
+                            )
+                            st.info(f"Отчёт поставлен в очередь.{retry_note}{queue_note}")
+                    except YandexDirectReportError as exc:
+                        request_note = f" RequestId: {exc.request_id}." if exc.request_id else ""
+                        st.error(f"Ошибка Reports API: {exc}.{request_note}")
+                    except Exception:
+                        st.error("Не удалось получить отчёт. Подробности скрыты, чтобы не раскрыть секретные данные.")
+
+        report_rows = st.session_state.get("zmeelov_report_rows", [])
+        if report_rows:
+            st.dataframe(pd.DataFrame(report_rows), use_container_width=True, hide_index=True)
+            last_period = st.session_state.get("zmeelov_report_last_period")
+            if last_period:
+                st.caption(f"Период последнего отчёта: {last_period[0]} — {last_period[1]}.")
+        elif not pending_params:
+            st.caption("Статистика появится здесь после первого успешного запроса.")
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
     render_business_registry(st, registry_db)
