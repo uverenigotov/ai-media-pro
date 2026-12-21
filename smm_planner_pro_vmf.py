@@ -1554,6 +1554,11 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         YandexDirectReportError,
         YandexDirectReportsClient,
     )
+    from serp_monitor.store import (
+        list_report_snapshots,
+        save_report_snapshot,
+    )
+    from publishing.store import get_database_provider
 
     st.subheader("🐍 Змеелов — мониторинг конкурентов")
     st.caption("Модуль AI MEDIA PRO для нескольких бизнесов в одном кабинете Яндекс.Директа.")
@@ -1612,9 +1617,16 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         )
         st.caption("Список получен из API и пока не изменяет кампании и внутренние привязки.")
 
+    registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
+
     if direct_config is not None:
         st.divider()
         st.markdown("#### Статистика кампаний — Reports API (только чтение)")
+        try:
+            storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
+            st.caption(f"История отчётов сохраняется в: {storage_label}.")
+        except Exception:
+            st.caption("Хранилище истории отчётов пока не определено.")
         st.caption(
             "Получение показов, кликов, расходов, CTR и средней цены клика. "
             "Запросы не меняют рекламные кампании."
@@ -1661,7 +1673,24 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                         st.session_state["zmeelov_report_last_period"] = (
                             pending_params["date_from"], pending_params["date_to"]
                         )
-                        st.success(f"Отчёт готов. Строк получено: {len(report.rows)}.")
+                        try:
+                            snapshot_id = save_report_snapshot(
+                                registry_db,
+                                date_from=pending_params["date_from"],
+                                date_to=pending_params["date_to"],
+                                rows=report.rows,
+                                report_name=pending_params["report_name"],
+                                campaign_ids=pending_params.get("campaign_ids"),
+                                request_id=report.request_id,
+                            )
+                            st.session_state["zmeelov_last_snapshot_id"] = snapshot_id
+                            st.success(
+                                f"Отчёт готов: {len(report.rows)} строк. "
+                                "Снимок сохранён в истории."
+                            )
+                        except Exception:
+                            st.success(f"Отчёт готов. Строк получено: {len(report.rows)}.")
+                            st.warning("Отчёт получен, но сохранить его историю не удалось.")
                     else:
                         retry_note = f" Повторите через {report.retry_in} сек." if report.retry_in else ""
                         queue_note = (
@@ -1701,7 +1730,24 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                             st.session_state["zmeelov_report_last_period"] = (
                                 report_params["date_from"], report_params["date_to"]
                             )
-                            st.success(f"Отчёт получен. Строк: {len(report.rows)}.")
+                            try:
+                                snapshot_id = save_report_snapshot(
+                                    registry_db,
+                                    date_from=report_params["date_from"],
+                                    date_to=report_params["date_to"],
+                                    rows=report.rows,
+                                    report_name=report_params["report_name"],
+                                    campaign_ids=report_params.get("campaign_ids"),
+                                    request_id=report.request_id,
+                                )
+                                st.session_state["zmeelov_last_snapshot_id"] = snapshot_id
+                                st.success(
+                                    f"Отчёт получен: {len(report.rows)} строк. "
+                                    "Снимок сохранён в истории."
+                                )
+                            except Exception:
+                                st.success(f"Отчёт получен. Строк: {len(report.rows)}.")
+                                st.warning("Отчёт получен, но сохранить его историю не удалось.")
                         else:
                             st.session_state["zmeelov_report_pending_params"] = report_params
                             retry_note = f" Повторите через {report.retry_in} сек." if report.retry_in else ""
@@ -1725,7 +1771,27 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         elif not pending_params:
             st.caption("Статистика появится здесь после первого успешного запроса.")
 
-    registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
+        try:
+            recent_snapshots = list_report_snapshots(registry_db, limit=10)
+            if recent_snapshots:
+                st.markdown("#### История отчётов")
+                st.dataframe(
+                    [
+                        {
+                            "Период": f"{item['date_from']} — {item['date_to']}",
+                            "Название": item["report_name"],
+                            "Кампаний": ", ".join(item.get("campaign_ids") or []) or "Все",
+                            "Строк": item["rows_count"],
+                            "Дата сохранения": item["created_at"],
+                        }
+                        for item in recent_snapshots
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+        except Exception:
+            st.warning("Не удалось прочитать историю отчётов из хранилища.")
+
     render_business_registry(st, registry_db)
 
     st.markdown("#### Стартовые поисковые запросы — Армавиртелеремонт")
