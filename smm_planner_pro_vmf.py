@@ -1554,7 +1554,10 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     st.subheader("🐍 Змеелов — мониторинг конкурентов")
     st.caption("Модуль AI MEDIA PRO для нескольких бизнесов в одном кабинете Яндекс.Директа.")
 
-    direct_config = YandexDirectConfig.from_env()
+    try:
+        direct_config = YandexDirectConfig.from_env(st.secrets)
+    except Exception:
+        direct_config = YandexDirectConfig.from_env()
     direct_col, search_col, mode_col = st.columns(3)
     with direct_col:
         st.metric("Заявка на API", "Одобрена")
