@@ -1601,7 +1601,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
 
     loaded_campaigns = st.session_state.get("zmeelov_direct_campaigns", [])
     if loaded_campaigns:
-        st.markdown("#### Кампании из Яндекс.Директа — только чтение")
+        st.markdown("#### Кампании из Яндекс.Директа")
         st.dataframe(
             [
                 {
@@ -1651,7 +1651,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                 st.caption("Введите новое название, чтобы подготовить изменение.")
             update_confirmed = st.checkbox(
                 "Подтверждаю изменение названия этой кампании в Яндекс.Директе.",
-                key="zmeelov_confirm_campaign_name_update",
+                key=f"zmeelov_confirm_campaign_name_update_{selected_update_campaign.get('Id')}_{proposed_campaign_name.strip()}",
             )
             if st.button(
                 "Подтвердить и отправить Campaigns.update",
