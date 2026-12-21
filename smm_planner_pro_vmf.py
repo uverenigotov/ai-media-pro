@@ -1549,6 +1549,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         YandexDirectAPIError,
         YandexDirectClient,
         YandexDirectConfig,
+        is_archived_campaign,
     )
     from serp_monitor.reports_api import (
         YandexDirectReportError,
@@ -1622,6 +1623,9 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             "Первый безопасный этап: изменение только названия выбранной кампании. "
             "Ставки, бюджеты, стратегии, объявления и общий баланс не затрагиваются."
         )
+        archived_campaigns = [
+            item for item in loaded_campaigns if is_archived_campaign(item)
+        ]
         campaign_name_options = {
             (
                 f"{str(item.get('Id', '')).strip()} — "
@@ -1631,7 +1635,13 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             ): item
             for item in loaded_campaigns
             if str(item.get("Id", "")).strip().isdigit()
+            and not is_archived_campaign(item)
         }
+        if archived_campaigns:
+            st.caption(
+                f"Архивных кампаний: {len(archived_campaigns)}. "
+                "Они остаются в списке выше для анализа, но недоступны для изменений."
+            )
         if campaign_name_options:
             selected_update_label = st.selectbox(
                 "Кампания для изменения",
@@ -1669,6 +1679,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                         selected_update_campaign.get("Id"),
                         proposed_campaign_name,
                         confirmed=True,
+                        campaign_state=str(selected_update_campaign.get("State") or ""),
                     )
                     refreshed_campaigns = direct_client.get_campaigns()
                     st.session_state["zmeelov_direct_campaigns"] = refreshed_campaigns
@@ -1694,7 +1705,14 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                 except Exception:
                     st.error("Не удалось выполнить изменение. Подробности скрыты, чтобы не раскрыть секретные данные.")
         else:
-            st.caption("Сначала загрузите кампании из Яндекс.Директа.")
+            if loaded_campaigns:
+                st.warning(
+                    "Среди загруженных кампаний нет доступных для изменения: "
+                    "все они заархивированы или не имеют корректного ID. "
+                    "Архивные кампании доступны только для просмотра."
+                )
+            else:
+                st.caption("Сначала загрузите кампании из Яндекс.Директа.")
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
 
