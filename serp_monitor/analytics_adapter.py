@@ -729,6 +729,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         for column, (label, value) in zip(columns, items):
             column.metric(label, value)
 
+    st.markdown("#### Видимость собственных сайтов")
+    own_columns = st.columns(2)
+    own_columns[0].metric("Наблюдений собственных сайтов", metrics.get("owned_site_position_count", 0))
+    own_average = metrics.get("owned_site_average_position")
+    own_columns[1].metric("Средняя позиция собственных сайтов", own_average if own_average is not None else "—")
+
     st.markdown("#### Источники данных")
     counts = saved["source_counts"]
     st.dataframe(
