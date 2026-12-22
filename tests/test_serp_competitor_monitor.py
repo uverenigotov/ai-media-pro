@@ -10,6 +10,7 @@ from serp_monitor.competitor_monitor import (
     import_chatgpt_snapshot,
     list_competitor_observations,
     list_competitors,
+    list_cached_assisted_snapshots,
     normalize_domain,
     record_competitor_observation,
 )
@@ -72,7 +73,7 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 website="example.ru", position=0, source="test",
             )
 
-    def test_imports_chatgpt_yandex_snapshot_as_unverified_observations(self):
+    def test_imports_snapshot_independent_of_selected_target(self):
         target = next(
             row for row in list_query_targets(self.db_path, include_inactive=True)
             if row["search_engine"] == "yandex"
@@ -81,9 +82,9 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
             self.db_path,
             target,
             {
-                "query": target["keyword"],
-                "location": target["location_name"],
-                "country_code": target["country_code"],
+                "query": "другая поисковая фраза",
+                "location": "Москва",
+                "country_code": "RU",
                 "search_engine": "yandex",
                 "checked_at": "2026-12-22T10:00:00Z",
                 "organic": [{
@@ -95,14 +96,40 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 "ads": [],
             },
         )
-        observations = list_competitor_observations(self.db_path, target_id=target["target_id"])
+        snapshots = list_cached_assisted_snapshots(self.db_path)
         self.assertEqual(result["organic_count"], 1)
-        self.assertEqual(len(observations), 1)
-        self.assertEqual(observations[0]["source"], "chatgpt_assisted")
-        self.assertEqual(
-            observations[0]["metadata"]["rank_reliability"],
-            "unverified_assistant_observation",
-        )
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(snapshots[0]["query_text"], "другая поисковая фраза")
+        self.assertEqual(snapshots[0]["location_name"], "Москва")
+        self.assertEqual(snapshots[0]["reliability"], "unverified_assistant_observation")
+        self.assertEqual(len(snapshots[0]["results"]), 1)
+
+    def test_neon_snapshot_cache_is_idempotent(self):
+        entry = {
+            "snapshot_id": "receiver-snapshot-001",
+            "target": {
+                "query": "ремонт телевизоров Армавир",
+                "location": "Армавир",
+                "search_engine": "yandex",
+            },
+            "snapshot": {
+                "checked_at": "2026-12-23T02:33:57Z",
+                "organic": [{
+                    "position": 1, "url": "https://example.ru/",
+                    "title": "Пример", "snippet": "Описание",
+                }],
+                "ads": [],
+            },
+            "provider": "chatgpt_assisted",
+            "reliability": "unverified_assistant_observation",
+        }
+        from serp_monitor.competitor_monitor import cache_neon_assisted_snapshots
+        first = cache_neon_assisted_snapshots(self.db_path, [entry])
+        second = cache_neon_assisted_snapshots(self.db_path, [entry])
+        self.assertEqual(first, {"imported": 1, "duplicates": 0})
+        self.assertEqual(second, {"imported": 0, "duplicates": 1})
+        self.assertEqual(len(list_cached_assisted_snapshots(self.db_path)), 1)
+
 
 
 if __name__ == "__main__":
