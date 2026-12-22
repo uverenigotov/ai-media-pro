@@ -131,6 +131,7 @@ class PgWire:
     def query(self, sql):
         self._send(b"Q", sql.encode() + b"\x00")
         error = None
+        command_tag = None
         while True:
             tag, payload = self._message()
             if tag == b"E":
@@ -142,10 +143,12 @@ class PgWire:
                     fields[key] = payload[pos:end].decode(errors="replace")
                     pos = end + 1
                 error = fields.get("M", "PostgreSQL query failed")
+            elif tag == b"C":
+                command_tag = payload.rstrip(b"\x00").decode(errors="replace")
             elif tag == b"Z":
                 if error:
                     raise RuntimeError(error)
-                return
+                return command_tag
     def close(self):
         if self.sock:
             try:
@@ -167,7 +170,11 @@ def _persist(payload):
     if not target.get("query") or not target.get("location") or not target.get("search_engine"):
         raise ValueError("target must include query, location and search_engine")
     captured = str(snapshot.get("checked_at") or datetime.now(timezone.utc).isoformat())
-    sid = uuid.uuid4().hex
+    supplied_snapshot_id = snapshot.get("snapshot_id")
+    try:
+        sid = uuid.UUID(str(supplied_snapshot_id)).hex if supplied_snapshot_id else uuid.uuid4().hex
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("snapshot.snapshot_id must be a valid UUID")
     run_key = uuid.uuid4().hex
     target_key = _target_key(target)
     provider = "chatgpt_assisted"
@@ -179,7 +186,7 @@ def _persist(payload):
     conn = PgWire(dsn).connect()
     try:
         conn.query("BEGIN")
-        conn.query(
+        header_status = conn.query(
             "INSERT INTO public.zmeelov_serp_snapshots "
             "(snapshot_id,target_key,business_slug,query_text,location_name,country_code,search_engine,language,"
             "provider,status,captured_at,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json) VALUES (" +
@@ -191,6 +198,10 @@ def _persist(payload):
                 "unverified_assistant_observation", metadata
             ])) + ") ON CONFLICT (snapshot_id) DO NOTHING"
         )
+        if header_status == "INSERT 0 0":
+            conn.query("COMMIT")
+            return {"ok": True, "duplicate": True, "snapshot_id": sid,
+                    "provider": provider, "stored_in": "neon"}
         for kind, items in (("organic", organic), ("ad", ads)):
             for index, item in enumerate(items, 1):
                 url = str(item.get("url") or "").strip()
