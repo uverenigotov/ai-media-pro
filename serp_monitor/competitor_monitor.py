@@ -634,67 +634,6 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         "поисковым запросам, регионам и поисковикам."
     )
     targets = list_query_targets(db_path, include_inactive=True)
-    if not targets:
-        st.info("Сначала создайте поисковые цели в реестре Змеелова.")
-        return
-    target_ids = [row["target_id"] for row in targets]
-    selected_target_id = st.selectbox(
-        "Поисковый запрос для анализа",
-        options=target_ids,
-        format_func=lambda value: next(
-            f'{row["business_name"]}: {row["keyword"]} · {row["location_name"]} · {row["search_engine"].title()}'
-            for row in targets if row["target_id"] == value
-        ),
-        key="zmeelov_competitor_target",
-    )
-    selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
-    st.markdown("#### Автоматический сбор поисковой выдачи")
-    engine = str(selected_target.get("search_engine") or "").lower()
-    if engine == "yandex":
-        st.info(
-            "Для Яндекса используем вспомогательные поисковые проверки ChatGPT с импортом "
-            "структурированного снимка ниже. Прямые платные запросы Yandex Search API "
-            "в интерфейсе отключены: расходы на них не закладываем."
-        )
-        can_scan = False
-    else:
-        from .serp_providers import get_google_provider_name
-        try:
-            google_provider = get_google_provider_name(st.secrets)
-            google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
-            google_label = "Serper" if google_provider == "serper" else "SerpApi"
-            google_ready = bool(_configured_secret(st, google_key_name))
-        except Exception as exc:
-            google_provider = "serper"
-            google_key_name = "SERPER_API_KEY"
-            google_label = "Google SERP"
-            google_ready = False
-            st.error(str(exc))
-        st.info(
-            f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
-            "Автоматического перехода на платный сервис или другой ключ нет."
-        )
-        st.caption(f"API-ключ {google_label} ({google_key_name}): " + ("настроен" if google_ready else "не настроен"))
-        can_scan = google_ready
-        if st.button(
-            "Снять реальный снимок Google сейчас",
-            key=f"zmeelov_live_scan_{selected_target_id}",
-            disabled=not can_scan,
-        ):
-            try:
-                result = scan_competitor_target(db_path, selected_target, st.secrets)
-                st.success(
-                    f"Снимок сохранён: органика — {result['organic_count']}, "
-                    f"реклама — {result['ad_count']}."
-                )
-                for warning in result.get("warnings", []):
-                    st.warning(warning)
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
-        if not can_scan:
-            st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
-
     st.markdown("#### Импорт снимков из ChatGPT")
     st.caption(
         "Сначала отправь снимок из GPT через настроенное действие Змеелова. "
@@ -760,6 +699,67 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             )
     else:
         st.caption("Локальная история пока пуста. Нажмите кнопку после отправки снимка из GPT.")
+
+    if not targets:
+        st.info("Сначала создайте поисковые цели в реестре Змеелова.")
+        return
+    target_ids = [row["target_id"] for row in targets]
+    selected_target_id = st.selectbox(
+        "Поисковый запрос для анализа",
+        options=target_ids,
+        format_func=lambda value: next(
+            f'{row["business_name"]}: {row["keyword"]} · {row["location_name"]} · {row["search_engine"].title()}'
+            for row in targets if row["target_id"] == value
+        ),
+        key="zmeelov_competitor_target",
+    )
+    selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
+    st.markdown("#### Автоматический сбор поисковой выдачи")
+    engine = str(selected_target.get("search_engine") or "").lower()
+    if engine == "yandex":
+        st.info(
+            "Для Яндекса используем вспомогательные поисковые проверки ChatGPT с импортом "
+            "структурированного снимка ниже. Прямые платные запросы Yandex Search API "
+            "в интерфейсе отключены: расходы на них не закладываем."
+        )
+        can_scan = False
+    else:
+        from .serp_providers import get_google_provider_name
+        try:
+            google_provider = get_google_provider_name(st.secrets)
+            google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
+            google_label = "Serper" if google_provider == "serper" else "SerpApi"
+            google_ready = bool(_configured_secret(st, google_key_name))
+        except Exception as exc:
+            google_provider = "serper"
+            google_key_name = "SERPER_API_KEY"
+            google_label = "Google SERP"
+            google_ready = False
+            st.error(str(exc))
+        st.info(
+            f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
+            "Автоматического перехода на платный сервис или другой ключ нет."
+        )
+        st.caption(f"API-ключ {google_label} ({google_key_name}): " + ("настроен" if google_ready else "не настроен"))
+        can_scan = google_ready
+        if st.button(
+            "Снять реальный снимок Google сейчас",
+            key=f"zmeelov_live_scan_{selected_target_id}",
+            disabled=not can_scan,
+        ):
+            try:
+                result = scan_competitor_target(db_path, selected_target, st.secrets)
+                st.success(
+                    f"Снимок сохранён: органика — {result['organic_count']}, "
+                    f"реклама — {result['ad_count']}."
+                )
+                for warning in result.get("warnings", []):
+                    st.warning(warning)
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+        if not can_scan:
+            st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
 
     with st.expander("Добавить наблюдение / проверить структуру вручную"):
         st.caption("Используйте для тестовой записи или переноса уже полученного снимка выдачи.")
