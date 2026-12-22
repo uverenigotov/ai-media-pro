@@ -34,3 +34,13 @@ def test_dispatcher_calls_only_explicitly_enabled_provider():
     result = dispatcher.analyze({"x":1}, preferred="approved_gateway", allow_external=True)
     assert result["analysis_text"] == "summary"
     assert result["external_api_called"] is True and len(called) == 1
+
+
+def test_missing_direct_metrics_remain_unknown():
+    result = analyze_dataset(
+        context=AnalysisContext(),
+        direct_rows=[{"Clicks": 3, "Impressions": 100, "Cost": 12}],
+    )
+    assert result.metrics["conversions"] is None
+    assert result.metrics["cost_per_conversion"] is None
+    assert not any(item["code"] == "paid_spend_without_conversions" for item in result.findings)
