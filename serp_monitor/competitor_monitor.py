@@ -200,7 +200,8 @@ def record_competitor_observation(
 
 def list_competitors(db_path: str | Path, *, target_id: int | None = None) -> list[dict[str, Any]]:
     ensure_competitor_schema(db_path)
-    params: list[Any] = []
+    params: list[Any] = [int(target_id) if target_id is not None else None,
+                         int(target_id) if target_id is not None else None]
     where = ""
     if target_id is not None:
         where = "WHERE EXISTS (SELECT 1 FROM serp_competitor_observations f WHERE f.competitor_id=c.competitor_id AND f.target_id=?)"
@@ -214,7 +215,7 @@ def list_competitors(db_path: str | Path, *, target_id: int | None = None) -> li
                    SUM(CASE WHEN o.result_type='ad' THEN 1 ELSE 0 END) AS ad_count,
                    MAX(o.checked_at) AS last_observed_at
             FROM serp_competitors c
-            LEFT JOIN serp_competitor_observations o ON o.competitor_id=c.competitor_id
+            LEFT JOIN serp_competitor_observations o ON o.competitor_id=c.competitor_id AND (? IS NULL OR o.target_id=?)
             {where}
             GROUP BY c.competitor_id
             ORDER BY last_observed_at DESC, c.canonical_domain
