@@ -213,6 +213,9 @@ def load_neon_serp_sources(db_path, *, business_slug=None, keyword=None, region=
             header_by_id = {str(row["snapshot_id"]): row for row in headers}
             for row in results:
                 header = header_by_id.get(str(row["snapshot_id"]), {})
+                row["reliability"] = header.get("reliability") or ""
+                row["provider"] = header.get("provider") or ""
+                row["captured_at"] = header.get("captured_at") or ""
                 metadata = {}
                 try:
                     metadata = json.loads(row.get("raw_json") or "{}")
