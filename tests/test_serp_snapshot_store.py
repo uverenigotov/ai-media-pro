@@ -29,8 +29,8 @@ class SerpSnapshotStoreTests(unittest.TestCase):
 
     def test_import_accepts_json_surrounded_by_assistant_text_and_markdown(self):
         payload = (
-            "Готово, вот снимок выдачи:\\n"
-            "```json\\n"
+            "Готово, вот снимок выдачи:\n"
+            "```json\n"
             + __import__("json").dumps({
                 "query": self.target["keyword"],
                 "location": self.target["location_name"],
@@ -40,7 +40,7 @@ class SerpSnapshotStoreTests(unittest.TestCase):
                 "organic": [{"position": 1, "url": "https://wrapped.example/"}],
                 "ads": [],
             }, ensure_ascii=False)
-            + "\\n```\\nСнимок подготовлен для импорта."
+            + "\n```\nСнимок подготовлен для импорта."
         )
         result = import_chatgpt_snapshot(self.db, self.target, payload)
         self.assertEqual(result["organic_count"], 1)
