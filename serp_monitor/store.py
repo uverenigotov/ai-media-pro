@@ -6,6 +6,7 @@ schemas or behavior. Only report metadata and read-only statistics are stored.
 from __future__ import annotations
 
 import json
+import traceback
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -218,7 +219,12 @@ class StorageDiagnosticError(RuntimeError):
 
 
 def _safe_storage_error(stage: str, exc: Exception) -> str:
-    """Describe the failing operation without repr(), values, or connection data."""
+    """Describe the failing operation without values or connection data.
+
+    The short source trace is intentionally limited to file basenames,
+    line numbers and function names. It helps distinguish stale deployed code
+    from the current module without exposing secrets or absolute paths.
+    """
     detail = type(exc).__name__
     if isinstance(exc, AttributeError):
         attribute = getattr(exc, "name", None)
@@ -226,6 +232,14 @@ def _safe_storage_error(stage: str, exc: Exception) -> str:
         target_type = type(target).__name__ if target is not None else "unknown"
         if attribute:
             detail += f": отсутствует атрибут {attribute!r} у объекта типа {target_type}"
+
+    frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
+    if frames:
+        source_trace = " → ".join(
+            f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+            for frame in frames[-4:]
+        )
+        detail += f". Код: {source_trace}"
     return f"Этап: {stage}. {detail}"
 
 
