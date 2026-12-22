@@ -2048,6 +2048,11 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         if query_rows:
             query_frame = pd.DataFrame(query_rows)
             st.dataframe(query_frame, use_container_width=True, hide_index=True)
+            if len(query_rows) >= 100000:
+                st.warning(
+                    "Достигнут предел одной страницы отчёта (100 000 строк). "
+                    "Полнота выборки не гарантирована — сузьте период или выберите отдельную кампанию."
+                )
             st.caption(
                 "Показатели конверсий поступают из Яндекс Метрики. "
                 "Если цели не связаны с рекламным аккаунтом или не настроены, "
