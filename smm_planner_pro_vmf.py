@@ -2064,6 +2064,8 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     render_business_registry(st, registry_db, campaigns=loaded_campaigns)
     from serp_monitor.query_registry import render_query_registry
     render_query_registry(st, registry_db)
+    from serp_monitor.competitor_monitor import render_competitor_monitor
+    render_competitor_monitor(st, registry_db)
 
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(
@@ -2075,7 +2077,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     )
     st.info(
         "Список кампаний и статистика через Reports API доступны только для чтения. "
-        "Мониторинг органической поисковой выдачи подключим отдельным этапом. "
+        "Реестр конкурентной разведки хранит органические и рекламные наблюдения; автоматический SERP-источник подключается отдельно. "
         "Модуль не меняет объявления, ставки, бюджеты и баланс рекламного кабинета."
     )
 

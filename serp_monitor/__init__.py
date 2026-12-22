@@ -42,6 +42,13 @@ __all__ = [
     "save_position_snapshot",
     "save_query_target",
     "set_query_target_active",
+    "ensure_competitor_schema",
+    "list_competitor_observations",
+    "list_competitors",
+    "normalize_domain",
+    "record_competitor_observation",
+    "render_competitor_monitor",
+    "upsert_competitor",
 ]
 
 from .query_registry import (
@@ -51,4 +58,14 @@ from .query_registry import (
     save_position_snapshot,
     save_query_target,
     set_query_target_active,
+)
+
+from .competitor_monitor import (
+    ensure_competitor_schema,
+    list_competitor_observations,
+    list_competitors,
+    normalize_domain,
+    record_competitor_observation,
+    render_competitor_monitor,
+    upsert_competitor,
 )
