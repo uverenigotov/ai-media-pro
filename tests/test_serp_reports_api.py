@@ -64,8 +64,8 @@ class YandexDirectReportsTests(unittest.TestCase):
     @patch("serp_monitor.reports_api.urlopen")
     def test_search_query_report_includes_queries_and_conversion_metrics(self, mocked):
         mocked.return_value = _FakeResponse(
-            "Date\\tCampaignId\\tCampaignName\\tAdGroupId\\tAdGroupName\\tQuery\\tClicks\\tConversions\\n"
-            "2026-12-20\\t123\\tTest campaign\\t456\\tGroup A\\tремонт телевизоров\\t12\\t2\\n",
+            "Date\tCampaignId\tCampaignName\tAdGroupId\tAdGroupName\tQuery\tClicks\tConversions\n"
+            "2026-12-20\t123\tTest campaign\t456\tGroup A\tремонт телевизоров\t12\t2\n",
             headers={"RequestId": "query-report-1"},
         )
         report = self.client.get_search_query_statistics(
