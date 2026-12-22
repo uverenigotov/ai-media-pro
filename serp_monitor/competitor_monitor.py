@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -449,7 +450,7 @@ def import_chatgpt_snapshot(
     if not isinstance(organic, list) or not isinstance(ads, list):
         raise ValueError("Списки результатов снимка имеют неверный формат.")
     checked_at = str(data.get("checked_at") or _now()).strip()
-    snapshot_id = str(data.get("snapshot_id") or __import__("uuid").uuid4().hex)
+    snapshot_id = str(data.get("snapshot_id") or uuid.uuid4().hex)
     entry = {
         "snapshot_id": snapshot_id,
         "target": {
@@ -718,8 +719,8 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     engine = str(selected_target.get("search_engine") or "").lower()
     if engine == "yandex":
         st.info(
-            "Для Яндекса используем вспомогательные поисковые проверки ChatGPT с импортом "
-            "структурированного снимка ниже. Прямые платные запросы Yandex Search API "
+            "Для Яндекса используйте GPT Action для отправки наблюдения в Neon, "
+            "затем нажмите кнопку импорта выше. Прямые платные запросы Yandex Search API "
             "в интерфейсе отключены: расходы на них не закладываем."
         )
         can_scan = False
