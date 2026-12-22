@@ -336,65 +336,60 @@ def list_competitor_runs(
 
 
 def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets: Any) -> dict[str, Any]:
+    from time import monotonic
     from .serp_providers import fetch_target_serp
+    from .snapshot_store import save_serp_snapshot, save_serp_run
 
     provider = "yandex_search_api" if target.get("search_engine") == "yandex" else "serpapi_google"
+    started_at = _now()
+    started_clock = monotonic()
     try:
         snapshot = fetch_target_serp(target, secrets)
-        organic_count = 0
-        ad_count = 0
-        for index, item in enumerate(snapshot.get("organic") or [], start=1):
-            url = str(item.get("url") or "").strip()
-            if not url:
-                continue
-            record_competitor_observation(
-                db_path, target_id=int(target["target_id"]), result_type="organic",
-                website=url, position=int(item.get("position") or index),
-                source=provider, display_name=str(item.get("title") or ""),
-                page_url=url, result_title=str(item.get("title") or ""),
-                snippet=str(item.get("snippet") or ""),
-                checked_at=snapshot.get("checked_at"),
-                metadata={"region_id": snapshot.get("region_id", ""),
-                          "provider": provider},
-            )
-            organic_count += 1
-        for index, item in enumerate(snapshot.get("ads") or [], start=1):
-            url = str(item.get("url") or "").strip()
-            if not url:
-                continue
-            record_competitor_observation(
-                db_path, target_id=int(target["target_id"]), result_type="ad",
-                website=url, position=int(item.get("position") or index),
-                source=provider, display_name=str(item.get("advertiser") or item.get("title") or ""),
-                page_url=url, result_title=str(item.get("title") or ""),
-                snippet=str(item.get("snippet") or ""),
-                ad_text=str(item.get("ad_text") or ""),
-                advertiser_name=str(item.get("advertiser") or ""),
-                display_url=str(item.get("display_url") or ""),
-                checked_at=snapshot.get("checked_at"),
-                metadata={"region_id": snapshot.get("region_id", ""),
-                          "provider": provider},
-            )
-            ad_count += 1
         warnings = list(snapshot.get("warnings") or [])
         status = "partial" if warnings else "success"
+        saved = save_serp_snapshot(
+            db_path, target=target, snapshot=snapshot, provider=provider,
+            status=status, started_at=started_at,
+            duration_ms=int((monotonic() - started_clock) * 1000),
+        )
         record_competitor_run(
             db_path, target_id=int(target["target_id"]), provider=provider,
-            status=status, organic_count=organic_count, ad_count=ad_count,
+            status=status, organic_count=saved["organic_count"], ad_count=saved["ad_count"],
             checked_at=snapshot.get("checked_at"),
-            metadata={"warnings": warnings, "raw_result_count": snapshot.get("raw_result_count", 0)},
+            metadata={"warnings": warnings, "raw_result_count": snapshot.get("raw_result_count", 0),
+                      "snapshot_id": saved["snapshot_id"], "http_status": snapshot.get("http_status")},
         )
-        return {"status": status, "organic_count": organic_count,
-                "ad_count": ad_count, "warnings": warnings}
+        return {"status": status, "organic_count": saved["organic_count"],
+                "ad_count": saved["ad_count"], "warnings": warnings,
+                "snapshot_id": saved["snapshot_id"], "http_status": snapshot.get("http_status")}
     except Exception as exc:
-        # Keep provider details short; never persist credentials or request headers.
         message = str(exc)[:500]
+        http_status = getattr(exc, "http_status", None)
+        error_type = getattr(exc, "error_type", type(exc).__name__)
+        finished_at = _now()
+        duration_ms = int((monotonic() - started_clock) * 1000)
         record_competitor_run(
             db_path, target_id=int(target["target_id"]), provider=provider,
             status="error", error_message=message,
+            metadata={"http_status": http_status, "error_type": error_type},
         )
+        run_key = save_serp_run(
+            db_path, target=target, provider=provider, status="error",
+            started_at=started_at, finished_at=finished_at, duration_ms=duration_ms,
+            http_status=http_status, error_type=error_type, error_message=message,
+        )
+        from .neon_history import mirror_run
+        neon_sync = mirror_run(
+            db_path, run_key=run_key, target=target, provider=provider, status="error",
+            started_at=started_at, finished_at=finished_at, duration_ms=duration_ms,
+            http_status=http_status, error_type=error_type, error_message=message,
+        )
+        import json
+        from .snapshot_store import _connect
+        with _connect(db_path) as conn:
+            conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
+                         (json.dumps({"neon_sync": neon_sync}, ensure_ascii=False), run_key))
         raise
-
 
 
 
@@ -406,6 +401,7 @@ def import_chatgpt_snapshot(
     This is an assisted/manual source, not a claim that ChatGPT queried the provider's
     canonical SERP endpoint or measured a reproducible rank.
     """
+    ensure_competitor_schema(db_path)
     if isinstance(payload, str):
         raw_payload = payload.lstrip("\ufeff").strip()
         # Accept a JSON object pasted either directly or inside a Markdown code fence.
@@ -497,7 +493,13 @@ def import_chatgpt_snapshot(
     if counts["organic"] + counts["ad"] == 0:
         raise ValueError("В снимке нет результатов с корректными URL.")
 
+    from .snapshot_store import is_owned_site_url
     for item in prepared:
+        # Keep company-owned organic URLs in the snapshot, not in competitor observations.
+        if item["result_type"] == "organic" and is_owned_site_url(
+            db_path, int(target["business_id"]), item["url"]
+        ):
+            continue
         advertiser = item["advertiser"]
         title = item["title"]
         record_competitor_observation(
@@ -524,6 +526,22 @@ def import_chatgpt_snapshot(
                 "rank_reliability": "unverified_assistant_observation",
             },
         )
+
+    from .snapshot_store import save_assisted_serp_snapshot
+    assisted_snapshot = {
+        "checked_at": checked_at,
+        "organic": [{
+            "position": item["position"], "url": item["url"], "title": item["title"],
+            "snippet": item["snippet"], "ad_text": item["ad_text"],
+            "advertiser": item["advertiser"], "display_url": item["display_url"],
+        } for item in prepared if item["result_type"] == "organic"],
+        "ads": [{
+            "position": item["position"], "url": item["url"], "title": item["title"],
+            "snippet": item["snippet"], "ad_text": item["ad_text"],
+            "advertiser": item["advertiser"], "display_url": item["display_url"],
+        } for item in prepared if item["result_type"] == "ad"],
+    }
+    save_assisted_serp_snapshot(db_path, target=target, snapshot=assisted_snapshot, provider=source)
 
     record_competitor_run(
         db_path,
@@ -701,6 +719,37 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             } for row in runs],
             use_container_width=True, hide_index=True,
         )
+    from .snapshot_store import list_serp_run_journal, list_serp_snapshots, list_owned_site_observations
+    journal = list_serp_run_journal(db_path, selected_target_id)
+    st.markdown("#### Полный журнал запусков")
+    if journal:
+        st.dataframe([{"Начало":r["started_at"],"Статус":r["status"],"HTTP":r["http_status"] or "—",
+          "Источник":r["provider"],"Органика":r["organic_count"],"Реклама":r["ad_count"],
+          "Время, мс":r["duration_ms"],"Тип ошибки":r["error_type"],"Причина":r["error_message"],
+          "Neon":(r.get("metadata") or {}).get("snapshot_sync",{}).get("status")
+            or (r.get("metadata") or {}).get("neon_sync",{}).get("status") or "—"}
+          for r in journal],use_container_width=True,hide_index=True)
+    else: st.caption("Журнал появится после следующего запуска сканирования.")
+    snapshots=list_serp_snapshots(db_path,selected_target_id)
+    st.markdown("#### Паспорта SERP-снимков")
+    if snapshots:
+        st.dataframe([{"Снимок":r["snapshot_id"][:12],"Дата":r["captured_at"],"Запрос":r["query_text"],
+          "Регион":r["location_name"],"Поиск":r["search_engine"],"Источник":r["provider"],
+          "HTTP":r["http_status"] or "—","Органика":r["organic_count"],"Реклама":r["ad_count"],
+          "Достоверность":r["reliability"]} for r in snapshots],use_container_width=True,hide_index=True)
+        with st.expander("Результаты последнего снимка"):
+            st.dataframe([{"Тип":r["result_type"],"Позиция":r["position"],"Домен":r["domain"],
+              "Сайт компании":"Да" if r["is_owned"] else "Нет","Заголовок":r["result_title"],
+              "URL":r["result_url"],"Текст":r["ad_text"] or r["snippet"]} for r in snapshots[0]["results"]],
+              use_container_width=True,hide_index=True)
+    own=[r for r in list_owned_site_observations(db_path) if int(r["target_id"])==int(selected_target_id)]
+    st.markdown("#### Позиции собственных сайтов")
+    if own:
+        st.dataframe([{"Сайт":r["site_label"] or r["site_url"],"Запрос":r["keyword"],"Позиция":r["position"],
+          "Дата":r["checked_at"],"Поиск":r["search_engine"],"Страница":r["page_url"]} for r in own],
+          use_container_width=True,hide_index=True)
+    else: st.caption("Собственные сайты пока не обнаружены в органической выдаче по выбранному запросу.")
+
     observations = list_competitor_observations(db_path, target_id=selected_target_id)
     st.markdown("#### История выдачи и рекламных объявлений")
     if observations:

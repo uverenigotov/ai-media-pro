@@ -22,15 +22,39 @@ def _http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None 
     try:
         with urlopen(request, timeout=timeout) as response:
             raw = response.read()
+            http_status = int(getattr(response, "status", 200) or 200)
     except Exception as exc:
-        # Do not expose request headers, tokens, or full URLs in UI errors.
-        raise SerpProviderError(f"Ошибка обращения к поисковому источнику: {type(exc).__name__}.") from exc
+        from urllib.error import HTTPError
+        status = int(exc.code) if isinstance(exc, HTTPError) else None
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        if isinstance(exc, HTTPError):
+            try:
+                body = exc.read(2048).decode("utf-8", errors="replace")
+                parsed_error = json.loads(body) if body.strip().startswith("{") else {}
+                provider_message = _clean(parsed_error.get("error") or parsed_error.get("message") or "")
+                provider_message = re.sub(r"https?://\S+", "[адрес скрыт]", provider_message)
+                provider_message = re.sub(r"(?i)(api[_ -]?key|token|secret)\s*[:=]\s*\S+", r"\1=[скрыто]", provider_message)
+                if provider_message:
+                    detail += f": {provider_message[:240]}"
+            except Exception:
+                pass
+        error = SerpProviderError(f"Ошибка обращения к поисковому источнику: {detail}.")
+        error.http_status = status
+        error.error_type = type(exc).__name__
+        raise error from exc
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SerpProviderError("Поисковый источник вернул ответ в неожиданном формате.") from exc
+        error = SerpProviderError("Поисковый источник вернул ответ в неожиданном формате.")
+        error.http_status = http_status
+        error.error_type = type(exc).__name__
+        raise error from exc
     if not isinstance(parsed, dict):
-        raise SerpProviderError("Поисковый источник вернул некорректный ответ.")
+        error = SerpProviderError("Поисковый источник вернул некорректный ответ.")
+        error.http_status = http_status
+        error.error_type = "InvalidResponse"
+        raise error
+    parsed["_http_status"] = http_status
     return parsed
 
 
@@ -43,6 +67,16 @@ def _clean(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return ""
     return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def _provider_error(result: dict[str, Any], fallback: str) -> SerpProviderError:
+    message = _clean(result.get("error") or result.get("message") or "")
+    message = re.sub(r"https?://\S+", "[адрес скрыт]", message)
+    message = re.sub(r"(?i)(api[_ -]?key|token|secret)\s*[:=]\s*\S+", r"\1=[скрыто]", message)
+    error = SerpProviderError(fallback + (f": {message[:240]}" if message else ""))
+    error.http_status = result.get("_http_status")
+    error.error_type = "ProviderError"
+    return error
 
 
 class _YandexResultParser(HTMLParser):
@@ -156,13 +190,14 @@ def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
         payload=body,
     )
     if result.get("error"):
-        raise SerpProviderError("Yandex Search API вернул ошибку. Проверьте ключ, каталог и квоты.")
+        raise _provider_error(result, "Yandex Search API вернул ошибку")
     raw_data = result.get("rawData")
     if not raw_data:
         raise SerpProviderError("В ответе Яндекса отсутствует HTML поисковой выдачи.")
     organic, ads = _parse_yandex_html(str(raw_data))
     return {
         "provider": "yandex_search_api",
+        "http_status": result.get("_http_status"),
         "organic": organic[:100],
         "ads": ads[:50],
         "raw_result_count": len(organic) + len(ads),
@@ -186,7 +221,7 @@ def fetch_google_serpapi(*, query: str, location: str, country_code: str,
     }
     result = _http_json("https://serpapi.com/search.json?" + urlencode(params), timeout=45)
     if result.get("error"):
-        raise SerpProviderError("Google SERP API вернул ошибку. Проверьте ключ и доступную квоту.")
+        raise _provider_error(result, "Google SERP API вернул ошибку")
     organic = []
     for index, item in enumerate(result.get("organic_results") or [], start=1):
         link = _clean(item.get("link"))
@@ -217,6 +252,7 @@ def fetch_google_serpapi(*, query: str, location: str, country_code: str,
         })
     return {
         "provider": "serpapi_google",
+        "http_status": result.get("_http_status"),
         "organic": organic[:100], "ads": ads[:50],
         "raw_result_count": len(organic) + len(ads),
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

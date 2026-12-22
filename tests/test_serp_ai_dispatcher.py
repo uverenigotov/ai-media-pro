@@ -63,3 +63,28 @@ def test_chatgpt_competitor_observations_are_counted_separately_from_measured_ra
     assert result.metrics["chatgpt_assisted_competitor_domains"] == 1
     assert result.metrics["chatgpt_assisted_organic"] == 1
     assert any(item["code"] == "chatgpt_competitor_snapshot" for item in result.findings)
+
+def test_owned_site_positions_are_reported_separately():
+    result = analyze_dataset(
+        context=AnalysisContext(project_name="ArmavirteleRemont"),
+        serp_rows=[
+            {"position": 3, "url": "https://owned.example/", "source": "serpapi",
+             "is_owned": True},
+            {"position": 8, "url": "https://competitor.example/", "source": "serpapi",
+             "is_owned": False},
+        ],
+    )
+    assert result.metrics["average_position"] == 3
+    assert result.metrics["owned_site_position_count"] == 1
+    assert result.metrics["owned_site_average_position"] == 3
+
+def test_competitor_positions_are_not_used_as_company_average_when_ownership_is_explicit():
+    result = analyze_dataset(
+        context=AnalysisContext(),
+        serp_rows=[
+            {"position": 2, "url": "https://competitor.example/", "source": "serpapi",
+             "is_owned": False},
+        ],
+    )
+    assert result.metrics["average_position"] is None
+    assert result.metrics["measured_position_count"] == 0
