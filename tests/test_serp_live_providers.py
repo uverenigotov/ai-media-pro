@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from serp_monitor.business_registry import list_businesses
 from serp_monitor.competitor_monitor import (
     ensure_competitor_schema,
     list_competitor_observations,
@@ -80,7 +79,7 @@ class LiveSerpProviderTests(unittest.TestCase):
                 api_key="test-key", folder_id="folder",
             )
 
-    @patch("serp_monitor.competitor_monitor.fetch_target_serp")
+    @patch("serp_monitor.serp_providers.fetch_target_serp")
     def test_scan_persists_competitor_observations_and_run(self, mocked):
         mocked.return_value = {
             "provider": "mock_serp", "checked_at": "2026-12-22T00:00:00Z",
