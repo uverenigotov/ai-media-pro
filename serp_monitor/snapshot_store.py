@@ -171,6 +171,58 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
     return {"snapshot_id":snapshot_id,"organic_count":len(organic),"ad_count":len(ads),
             "neon_sync":neon_snapshot,"neon_run_sync":neon_run}
 
+
+def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_assisted"):
+    """Save GPT-assisted observations without marking them as measured positions."""
+    ensure_serp_snapshot_schema(db_path)
+    snapshot_id=uuid.uuid4().hex; captured=str(snapshot.get("checked_at") or _now())
+    organic=list(snapshot.get("organic") or []); ads=list(snapshot.get("ads") or [])
+    with _connect(db_path) as conn:
+        sites=_owned_sites(conn,int(target["business_id"]))
+        conn.execute("""INSERT INTO serp_snapshot_headers
+          (snapshot_id,target_id,captured_at,provider,status,query_text,location_name,country_code,
+           search_engine,language,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (snapshot_id,int(target["target_id"]),captured,provider,"partial",str(target.get("keyword") or ""),
+           str(target.get("location_name") or ""),str(target.get("country_code") or ""),
+           str(target.get("search_engine") or ""),str(target.get("language") or ""),None,
+           len(organic),len(ads),len(organic)+len(ads),"unverified_assistant_observation",
+           json.dumps({"collection_method":"chatgpt_assisted_import",
+             "warning":"Не является воспроизводимым замером API."},ensure_ascii=False)))
+        for kind,items in (("organic",organic),("ad",ads)):
+            for idx,item in enumerate(items,1):
+                url=str(item.get("url") or "").strip(); domain=_domain(url)
+                if not url or not domain: continue
+                try: pos=int(item.get("position") or idx)
+                except (TypeError,ValueError): pos=idx
+                owned=_owned_match(domain,sites) if kind=="organic" else None
+                conn.execute("""INSERT INTO serp_snapshot_results
+                  (snapshot_id,result_type,position,domain,result_url,result_title,snippet,ad_text,
+                   advertiser,display_url,is_owned,site_id,raw_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (snapshot_id,kind,pos,domain,url,str(item.get("title") or ""),str(item.get("snippet") or ""),
+                   str(item.get("ad_text") or ""),str(item.get("advertiser") or ""),
+                   str(item.get("display_url") or ""),int(bool(owned)),owned["site_id"] if owned else None,
+                   json.dumps(item,ensure_ascii=False,default=str)))
+    run_key=save_serp_run(db_path,target=target,provider=provider,status="partial",started_at=captured,
+      finished_at=_now(),organic_count=len(organic),ad_count=len(ads),
+      metadata={"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
+                "collection_method":"chatgpt_assisted_import"})
+    from .neon_history import mirror_snapshot, mirror_run
+    neon_snapshot=mirror_snapshot(db_path,snapshot_id=snapshot_id,target=target,snapshot=snapshot,
+      provider=provider,status="partial",owned_sites=sites,
+      reliability="unverified_assistant_observation",
+      metadata={"collection_method":"chatgpt_assisted_import"})
+    neon_run=mirror_run(db_path,run_key=run_key,target=target,provider=provider,status="partial",
+      started_at=captured,finished_at=_now(),organic_count=len(organic),ad_count=len(ads),
+      metadata={"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
+                "snapshot_sync":neon_snapshot})
+    with _connect(db_path) as conn:
+        conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
+          (json.dumps({"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
+                       "snapshot_sync":neon_snapshot,"run_sync":neon_run},ensure_ascii=False),run_key))
+    return {"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
+            "neon_sync":neon_snapshot}
+
 def _owned_sites_for_target(db_path,business_id):
     with _connect(db_path) as conn: return _owned_sites(conn,business_id)
 

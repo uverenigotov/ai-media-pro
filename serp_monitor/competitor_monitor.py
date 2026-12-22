@@ -520,6 +520,22 @@ def import_chatgpt_snapshot(
             },
         )
 
+    from .snapshot_store import save_assisted_serp_snapshot
+    assisted_snapshot = {
+        "checked_at": checked_at,
+        "organic": [{
+            "position": item["position"], "url": item["url"], "title": item["title"],
+            "snippet": item["snippet"], "ad_text": item["ad_text"],
+            "advertiser": item["advertiser"], "display_url": item["display_url"],
+        } for item in prepared if item["result_type"] == "organic"],
+        "ads": [{
+            "position": item["position"], "url": item["url"], "title": item["title"],
+            "snippet": item["snippet"], "ad_text": item["ad_text"],
+            "advertiser": item["advertiser"], "display_url": item["display_url"],
+        } for item in prepared if item["result_type"] == "ad"],
+    }
+    save_assisted_serp_snapshot(db_path, target=target, snapshot=assisted_snapshot, provider=source)
+
     record_competitor_run(
         db_path,
         target_id=int(target["target_id"]),

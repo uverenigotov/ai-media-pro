@@ -107,6 +107,7 @@ def mirror_run(db_path, *, run_key, target, provider, status, started_at, finish
 
 def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                     owned_sites: list[dict[str, Any]] | None = None,
+                    reliability: str = "provider_measured",
                     metadata: dict[str, Any] | None = None) -> dict[str, str]:
     try:
         conn = _connection(db_path)
@@ -135,7 +136,7 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                str(target.get("language") or ""),provider,status,captured_at,
                snapshot.get("http_status"),len(organic),len(ads),
                int(snapshot.get("raw_result_count") or len(organic)+len(ads)),
-               "provider_measured",json.dumps(metadata or {},ensure_ascii=False,default=str)))
+               reliability,json.dumps(metadata or {},ensure_ascii=False,default=str)))
             for result_type, items in (("organic",organic),("ad",ads)):
                 for index,item in enumerate(items,1):
                     url=str(item.get("url") or "").strip()
@@ -153,7 +154,7 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                        str(item.get("ad_text") or ""),str(item.get("advertiser") or ""),
                        str(item.get("display_url") or ""),bool(site),str(site.get("url") or "") if site else "",
                        json.dumps(item,ensure_ascii=False,default=str)))
-                    if site:
+                    if site and reliability == "provider_measured":
                         conn.execute("""INSERT INTO zmeelov_serp_owned_site_positions
                           (snapshot_id,target_key,business_slug,site_url,site_label,position,page_url,
                            result_title,checked_at,provider,metadata_json)
