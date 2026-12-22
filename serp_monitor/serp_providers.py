@@ -22,15 +22,39 @@ def _http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None 
     try:
         with urlopen(request, timeout=timeout) as response:
             raw = response.read()
+            http_status = int(getattr(response, "status", 200) or 200)
     except Exception as exc:
-        # Do not expose request headers, tokens, or full URLs in UI errors.
-        raise SerpProviderError(f"Ошибка обращения к поисковому источнику: {type(exc).__name__}.") from exc
+        from urllib.error import HTTPError
+        status = int(exc.code) if isinstance(exc, HTTPError) else None
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        if isinstance(exc, HTTPError):
+            try:
+                body = exc.read(2048).decode("utf-8", errors="replace")
+                parsed_error = json.loads(body) if body.strip().startswith("{") else {}
+                provider_message = _clean(parsed_error.get("error") or parsed_error.get("message") or "")
+                provider_message = re.sub(r"https?://\\S+", "[адрес скрыт]", provider_message)
+                provider_message = re.sub(r"(?i)(api[_ -]?key|token|secret)\\s*[:=]\\s*\\S+", r"\\1=[скрыто]", provider_message)
+                if provider_message:
+                    detail += f": {provider_message[:240]}"
+            except Exception:
+                pass
+        error = SerpProviderError(f"Ошибка обращения к поисковому источнику: {detail}.")
+        error.http_status = status
+        error.error_type = type(exc).__name__
+        raise error from exc
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SerpProviderError("Поисковый источник вернул ответ в неожиданном формате.") from exc
+        error = SerpProviderError("Поисковый источник вернул ответ в неожиданном формате.")
+        error.http_status = http_status
+        error.error_type = type(exc).__name__
+        raise error from exc
     if not isinstance(parsed, dict):
-        raise SerpProviderError("Поисковый источник вернул некорректный ответ.")
+        error = SerpProviderError("Поисковый источник вернул некорректный ответ.")
+        error.http_status = http_status
+        error.error_type = "InvalidResponse"
+        raise error
+    parsed["_http_status"] = http_status
     return parsed
 
 
