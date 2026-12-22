@@ -61,7 +61,6 @@ def _registry(path):
     INSERT INTO serp_position_snapshots VALUES
       (1,10,'2026-12-01T10:00:00+00:00',4,'https://demo.ru/page','Demo','yandex_search_api','{}');
     INSERT INTO serp_business_sites VALUES (5,1,'https://demo.ru','Main',1,1,1);
-    INSERT INTO serp_campaign_assignments VALUES ('123',1,'Campaign');
     INSERT INTO serp_competitors VALUES (7,'competitor.ru','Competitor');
     INSERT INTO serp_competitor_observations VALUES
       (1,10,7,'organic',2,'https://competitor.ru','Competitor','2026-12-01T10:00:00+00:00','yandex_search_api');

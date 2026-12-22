@@ -2068,8 +2068,6 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     render_competitor_monitor(st, registry_db)
     from serp_monitor.site_auditor import render_site_audit
     render_site_audit(st, registry_db)
-    from serp_monitor.analytics_adapter import render_ai_dispatcher_analytics
-    render_ai_dispatcher_analytics(st, registry_db)
 
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(

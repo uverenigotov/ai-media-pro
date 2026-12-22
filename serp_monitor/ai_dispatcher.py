@@ -69,13 +69,11 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                            (costs, ("Cost", "cost")), (conversions, ("Conversions", "conversions"))):
             value = _number(next((row[k] for k in keys if k in row), None))
             if value is not None: dest.append(value)
-    total_clicks = sum(clicks) if clicks else None
-    total_impressions = sum(impressions) if impressions else None
-    total_cost = round(sum(costs), 2) if costs else None
-    total_conversions = sum(conversions) if conversions else None
-    ctr = round(total_clicks / total_impressions * 100, 2) if total_clicks is not None and total_impressions else None
-    cpc = round(total_cost / total_clicks, 2) if total_cost is not None and total_clicks else None
-    cpa = round(total_cost / total_conversions, 2) if total_cost is not None and total_conversions else None
+    total_clicks, total_impressions = sum(clicks), sum(impressions)
+    total_cost, total_conversions = round(sum(costs), 2), sum(conversions)
+    ctr = round(total_clicks / total_impressions * 100, 2) if total_impressions else None
+    cpc = round(total_cost / total_clicks, 2) if total_clicks else None
+    cpa = round(total_cost / total_conversions, 2) if total_conversions else None
     findings = []
     avg_position = _mean(positions)
     if avg_position is not None and avg_position > 10:
@@ -90,9 +88,9 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
         findings.append({"code":"assisted_serp_not_comparable","severity":"info","title":"Вспомогательные снимки выдачи",
                          "detail":f"Исключено из расчёта точной позиции: {assisted} наблюдений ChatGPT-assisted.",
                          "action":"Использовать для поиска конкурентов, не смешивать с измеренными позициями."})
-    if total_cost is not None and total_cost > 0 and total_conversions == 0:
+    if total_cost > 0 and total_conversions == 0:
         findings.append({"code":"paid_spend_without_conversions","severity":"medium","title":"Расходы без зафиксированных конверсий",
-                         "detail":f"Расход: {total_cost:.2f}; клики: {int(total_clicks or 0)}; конверсии: 0.",
+                         "detail":f"Расход: {total_cost:.2f}; клики: {int(total_clicks)}; конверсии: 0.",
                          "action":"Проверить передачу целей Метрики и период атрибуции; не отключать кампанию автоматически."})
     if total_impressions and total_clicks and ctr is not None and ctr < 1:
         findings.append({"code":"paid_ctr_low","severity":"medium","title":"Низкий CTR рекламы",
@@ -101,7 +99,7 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
     for audit in audits:
         score = _number(audit.get("score"))
         issues = audit.get("issues") or audit.get("errors") or []
-        if issues or str(audit.get("status") or "").lower() not in {"", "ok"} or (score is not None and score < 70):
+        if issues or (score is not None and score < 70):
             findings.append({"code":"site_audit_attention","severity":"high","title":"Технический аудит требует внимания",
                              "detail":str(audit.get("url") or audit.get("page_url") or context.site_url or "Страница"),
                              "action":"Разобрать конкретные ошибки аудита и исправлять по приоритету."})
@@ -112,8 +110,7 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                          "action":"Сравнить их страницы и предложения с целевым сайтом по этому запросу."})
     metrics = {"serp_rows":len(serp),"measured_position_count":len(positions),"average_position":avg_position,
                "assisted_serp_rows":assisted,"unique_serp_domains":len(domains),"direct_rows":len(direct),
-               "impressions":int(total_impressions) if total_impressions is not None else None,
-               "clicks":int(total_clicks) if total_clicks is not None else None,"cost":total_cost,
+               "impressions":int(total_impressions),"clicks":int(total_clicks),"cost":total_cost,
                "conversions":total_conversions,"ctr_percent":ctr,"average_cpc":cpc,
                "cost_per_conversion":cpa,"audit_pages":len(audits),"competitor_observations":len(competitors)}
     quality = {"has_serp":bool(serp),"has_measured_serp":bool(positions),"has_direct":bool(direct),
