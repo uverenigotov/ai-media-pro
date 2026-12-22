@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import time
+from html.parser import HTMLParser
+from typing import Any
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+
+class SerpProviderError(RuntimeError):
+    pass
+
+
+def _http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None = None,
+               payload: dict[str, Any] | None = None, timeout: int = 30) -> dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except Exception as exc:
+        # Do not expose request headers, tokens, or full URLs in UI errors.
+        raise SerpProviderError(f"Ошибка обращения к поисковому источнику: {type(exc).__name__}.") from exc
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SerpProviderError("Поисковый источник вернул ответ в неожиданном формате.") from exc
+    if not isinstance(parsed, dict):
+        raise SerpProviderError("Поисковый источник вернул некорректный ответ.")
+    return parsed
+
+
+def _domain(url: str) -> str:
+    host = (urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def _clean(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        return ""
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+class _YandexResultParser(HTMLParser):
+    """Extract visible anchors and their nearby text from Yandex HTML snapshots."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str] = []
+        self.current: dict[str, Any] | None = None
+        self.items: list[dict[str, Any]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr = {key.lower(): (value or "") for key, value in attrs}
+        marker = " ".join((attr.get("class", ""), attr.get("id", ""), attr.get("data-testid", ""))).lower()
+        self.stack.append(marker)
+        if tag.lower() == "a" and attr.get("href"):
+            self.current = {
+                "url": attr["href"], "title": "", "text": "",
+                "ad_context": any(
+                    re.search(r"(^|[-_ ])(adv|ad|advert|direct|commercial)([-_ ]|$)", part)
+                    for part in self.stack
+                ),
+            }
+
+    def handle_data(self, data: str) -> None:
+        if self.current is not None:
+            value = _clean(data)
+            if value:
+                self.current["text"] = (self.current["text"] + " " + value).strip()
+                if not self.current["title"]:
+                    self.current["title"] = value
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "a" and self.current is not None:
+            item = self.current
+            if item["url"].startswith(("http://", "https://")) and item["text"]:
+                self.items.append(item)
+            self.current = None
+        if self.stack:
+            self.stack.pop()
+
+
+def _parse_yandex_html(encoded: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    try:
+        html = base64.b64decode(encoded, validate=True).decode("utf-8", errors="replace")
+    except (ValueError, TypeError):
+        raise SerpProviderError("Yandex Search API вернул HTML, который не удалось декодировать.")
+    parser = _YandexResultParser()
+    parser.feed(html)
+    organic: list[dict[str, Any]] = []
+    ads: list[dict[str, Any]] = []
+    seen: set[tuple[str, bool]] = set()
+    for item in parser.items:
+        domain = _domain(item["url"])
+        if not domain or domain.endswith(("yandex.ru", "yandex.com", "ya.ru")):
+            continue
+        key = (item["url"], bool(item["ad_context"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        result = {
+            "domain": domain, "url": item["url"],
+            "title": item["title"] or item["text"],
+            "snippet": item["text"], "ad_text": item["text"],
+            "advertiser": "", "display_url": domain,
+        }
+        (ads if item["ad_context"] else organic).append(result)
+    # HTML layout is dynamic; never label uncertain blocks as ads.
+    return organic, ads
+
+
+YANDEX_REGION_FALLBACKS = {
+    "армавир": "10987",
+    "россия": "225",
+    "краснодар": "35",
+    "краснодарский край": "10995",
+}
+SERPAPI_LOCATION_FALLBACKS = {
+    "армавир": "Armavir, Krasnodar Krai, Russia",
+    "россия": "Russia",
+    "краснодар": "Krasnodar, Russia",
+    "краснодарский край": "Krasnodar Krai, Russia",
+}
+
+
+def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
+                        folder_id: str, page: int = 0,
+                        location_name: str = "") -> dict[str, Any]:
+    if not api_key or not folder_id:
+        raise SerpProviderError("Для Яндекса нужны YANDEX_SEARCH_API_KEY и YANDEX_SEARCH_FOLDER_ID.")
+    effective_region = str(region_id or YANDEX_REGION_FALLBACKS.get(str(location_name or "").strip().lower(), "")).strip()
+    if not effective_region:
+        raise SerpProviderError("Для этого региона не найден ID Яндекса. Укажите его в цели мониторинга.")
+    body = {
+        "query": {
+            "searchType": "SEARCH_TYPE_RU",
+            "queryText": str(query),
+            "familyMode": "FAMILY_MODE_MODERATE",
+            "page": str(max(0, int(page))),
+        },
+        "groupSpec": {"groupsOnPage": "10"},
+        "region": effective_region,
+        "l10n": "LOCALIZATION_RU",
+        "folderId": str(folder_id),
+        "responseFormat": "FORMAT_HTML",
+    }
+    result = _http_json(
+        "https://searchapi.api.cloud.yandex.net/v2/web/search",
+        method="POST",
+        headers={"Authorization": f"Api-Key {api_key}", "Content-Type": "application/json"},
+        payload=body,
+    )
+    if result.get("error"):
+        raise SerpProviderError("Yandex Search API вернул ошибку. Проверьте ключ, каталог и квоты.")
+    raw_data = result.get("rawData")
+    if not raw_data:
+        raise SerpProviderError("В ответе Яндекса отсутствует HTML поисковой выдачи.")
+    organic, ads = _parse_yandex_html(str(raw_data))
+    return {
+        "provider": "yandex_search_api",
+        "organic": organic[:100],
+        "ads": ads[:50],
+        "raw_result_count": len(organic) + len(ads),
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "region_id": effective_region,
+        "warnings": [
+            "Рекламные блоки распознаются по HTML-разметке Яндекса; часть динамических объявлений может не попасть в снимок."
+        ],
+    }
+
+
+def fetch_google_serpapi(*, query: str, location: str, country_code: str,
+                         language: str, api_key: str) -> dict[str, Any]:
+    if not api_key:
+        raise SerpProviderError("Для Google задайте SERPAPI_API_KEY. Доступен бесплатный тариф с лимитом провайдера.")
+    params = {
+        "engine": "google", "q": str(query), "location": str(location),
+        "gl": str(country_code or "ru").lower(),
+        "hl": str(language or "ru").split("-")[0],
+        "api_key": api_key,
+    }
+    result = _http_json("https://serpapi.com/search.json?" + urlencode(params), timeout=45)
+    if result.get("error"):
+        raise SerpProviderError("Google SERP API вернул ошибку. Проверьте ключ и доступную квоту.")
+    organic = []
+    for index, item in enumerate(result.get("organic_results") or [], start=1):
+        link = _clean(item.get("link"))
+        domain = _domain(link)
+        if not domain:
+            continue
+        organic.append({
+            "domain": domain, "url": link, "title": _clean(item.get("title")),
+            "snippet": _clean(item.get("snippet")), "position": item.get("position", index),
+            "ad_text": "", "advertiser": "", "display_url": domain,
+        })
+    ads = []
+    ad_items = (result.get("ads") or []) + (result.get("top_ads") or []) + (result.get("bottom_ads") or [])
+    seen_ads: set[str] = set()
+    for index, item in enumerate(ad_items, start=1):
+        link = _clean(item.get("link") or item.get("tracking_link"))
+        domain = _domain(link)
+        if not domain or link in seen_ads:
+            continue
+        seen_ads.add(link)
+        ads.append({
+            "domain": domain, "url": link, "title": _clean(item.get("title")),
+            "snippet": _clean(item.get("description")),
+            "ad_text": " ".join(filter(None, [_clean(item.get("title")), _clean(item.get("description"))])),
+            "advertiser": _clean(item.get("displayed_link") or item.get("source")),
+            "display_url": _clean(item.get("displayed_link") or domain),
+            "position": item.get("position", index),
+        })
+    return {
+        "provider": "serpapi_google",
+        "organic": organic[:100], "ads": ads[:50],
+        "raw_result_count": len(organic) + len(ads),
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "warnings": [],
+    }
+
+
+def _secret_value(secrets: Any, key: str) -> str:
+    try:
+        value = secrets.get(key, "")
+    except Exception:
+        value = ""
+    return str(value or os.getenv(key, ""))
+
+
+def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
+    engine = str(target.get("search_engine") or "").lower()
+    if engine == "yandex":
+        return fetch_yandex_search(
+            query=target["keyword"],
+            region_id=str(target.get("provider_region_id") or ""),
+            location_name=str(target.get("location_name") or ""),
+            api_key=_secret_value(secrets, "YANDEX_SEARCH_API_KEY"),
+            folder_id=_secret_value(secrets, "YANDEX_SEARCH_FOLDER_ID"),
+        )
+    if engine == "google":
+        return fetch_google_serpapi(
+            query=target["keyword"],
+            location=SERPAPI_LOCATION_FALLBACKS.get(str(target.get("location_name") or "").strip().lower(), target["location_name"]),
+            country_code=target.get("country_code") or "ru",
+            language=target.get("language") or "ru",
+            api_key=_secret_value(secrets, "SERPAPI_API_KEY"),
+        )
+    raise SerpProviderError(f"Поисковая система «{engine}» не поддерживается.")

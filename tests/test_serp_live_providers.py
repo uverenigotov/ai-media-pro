@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import base64
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from serp_monitor.competitor_monitor import (
+    ensure_competitor_schema,
+    list_competitor_observations,
+    list_competitor_runs,
+    scan_competitor_target,
+)
+from serp_monitor.query_registry import list_query_targets
+from serp_monitor.serp_providers import (
+    SerpProviderError,
+    fetch_google_serpapi,
+    fetch_yandex_search,
+)
+
+
+class LiveSerpProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temp.name) / "zmeelov.sqlite3"
+        ensure_competitor_schema(self.db_path)
+        self.target = list_query_targets(self.db_path)[0]
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    @patch("serp_monitor.serp_providers._http_json")
+    def test_yandex_html_response_is_parsed_and_region_is_mapped(self, mocked):
+        html = """
+        <html><body>
+          <div class="serp-item"><a href="https://example.ru/repair"><h2>Ремонт ТВ</h2></a><span>Описание услуги</span></div>
+          <div class="serp-item serp-item_type_adv"><a href="https://ad-example.ru/"><h2>Реклама ремонта</h2></a><span>Объявление</span></div>
+        </body></html>
+        """
+        mocked.return_value = {"rawData": base64.b64encode(html.encode()).decode()}
+        result = fetch_yandex_search(
+            query="ремонт телевизора в Армавире", region_id="",
+            location_name="Армавир", api_key="test-key", folder_id="folder",
+        )
+        self.assertEqual(result["region_id"], "10987")
+        self.assertEqual(len(result["organic"]), 1)
+        self.assertEqual(len(result["ads"]), 1)
+        self.assertEqual(result["organic"][0]["domain"], "example.ru")
+        self.assertEqual(result["ads"][0]["domain"], "ad-example.ru")
+
+    @patch("serp_monitor.serp_providers._http_json")
+    def test_google_results_separate_organic_and_ads(self, mocked):
+        mocked.return_value = {
+            "organic_results": [
+                {"position": 2, "link": "https://www.example.ru/page", "title": "Сайт", "snippet": "Описание"}
+            ],
+            "ads": [
+                {"position": 1, "link": "https://advertiser.ru/", "title": "Объявление", "description": "Реклама"}
+            ],
+        }
+        result = fetch_google_serpapi(
+            query="tv repair", location="Armavir, Russia",
+            country_code="ru", language="ru", api_key="test-key",
+        )
+        self.assertEqual(result["organic"][0]["domain"], "example.ru")
+        self.assertEqual(result["ads"][0]["domain"], "advertiser.ru")
+        self.assertEqual(result["ads"][0]["ad_text"], "Объявление Реклама")
+
+    def test_yandex_requires_credentials_and_region(self):
+        with self.assertRaises(SerpProviderError):
+            fetch_yandex_search(
+                query="test", region_id="", location_name="unknown",
+                api_key="", folder_id="",
+            )
+        with self.assertRaises(SerpProviderError):
+            fetch_yandex_search(
+                query="test", region_id="", location_name="unknown",
+                api_key="test-key", folder_id="folder",
+            )
+
+    @patch("serp_monitor.serp_providers.fetch_target_serp")
+    def test_scan_persists_competitor_observations_and_run(self, mocked):
+        mocked.return_value = {
+            "provider": "mock_serp", "checked_at": "2026-12-22T00:00:00Z",
+            "organic": [{
+                "url": "https://organic-example.ru/page",
+                "title": "Органический результат", "snippet": "Текст", "position": 2,
+            }],
+            "ads": [{
+                "url": "https://paid-example.ru/", "title": "Рекламное объявление",
+                "ad_text": "Текст объявления", "advertiser": "Рекламодатель", "position": 1,
+            }],
+            "warnings": [],
+        }
+        result = scan_competitor_target(self.db_path, self.target, {})
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["organic_count"], 1)
+        self.assertEqual(result["ad_count"], 1)
+        rows = list_competitor_observations(self.db_path, target_id=self.target["target_id"])
+        self.assertEqual({row["result_type"] for row in rows}, {"organic", "ad"})
+        runs = list_competitor_runs(self.db_path, target_id=self.target["target_id"])
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["status"], "success")
+
+    @patch("serp_monitor.serp_providers.fetch_target_serp")
+    def test_scan_logs_provider_error_without_losing_existing_data(self, mocked):
+        mocked.side_effect = SerpProviderError("ключ не настроен")
+        with self.assertRaises(SerpProviderError):
+            scan_competitor_target(self.db_path, self.target, {})
+        runs = list_competitor_runs(self.db_path, target_id=self.target["target_id"])
+        self.assertEqual(runs[0]["status"], "error")
+        self.assertIn("ключ не настроен", runs[0]["error_message"])
+
+
+if __name__ == "__main__":
+    unittest.main()
