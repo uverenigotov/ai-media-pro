@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -133,6 +134,27 @@ class LiveSerpProviderTests(unittest.TestCase):
         runs = list_competitor_runs(self.db_path, target_id=self.target["target_id"])
         self.assertEqual(runs[0]["provider"], "chatgpt_assisted")
         self.assertEqual(runs[0]["status"], "partial")
+
+    def test_chatgpt_snapshot_import_accepts_markdown_fenced_json(self):
+        payload = {
+            "query": self.target["keyword"],
+            "location": self.target["location_name"],
+            "country_code": self.target["country_code"],
+            "search_engine": self.target["search_engine"],
+            "organic": [{
+                "position": 1, "url": "https://fenced-json.example.ru/",
+                "title": "Снимок в Markdown-блоке",
+            }],
+            "ads": [],
+        }
+        fenced_payload = f"```json\\n{json.dumps(payload, ensure_ascii=False)}\\n```"
+        result = import_chatgpt_snapshot(self.db_path, self.target, fenced_payload)
+        self.assertEqual(result["organic_count"], 1)
+        rows = list_competitor_observations(
+            self.db_path, target_id=self.target["target_id"]
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["canonical_domain"], "fenced-json.example.ru")
 
     def test_chatgpt_import_rejects_wrong_target_before_writing(self):
         payload = {
