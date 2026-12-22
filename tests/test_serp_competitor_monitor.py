@@ -73,19 +73,20 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 website="example.ru", position=0, source="test",
             )
 
-    def test_imports_snapshot_independent_of_selected_target(self):
+    def test_caches_snapshot_independent_of_selected_target(self):
         target = next(
             row for row in list_query_targets(self.db_path, include_inactive=True)
             if row["search_engine"] == "yandex"
         )
-        result = import_chatgpt_snapshot(
-            self.db_path,
-            target,
-            {
+        entry = {
+            "snapshot_id": "unassigned-snapshot-001",
+            "target": {
                 "query": "другая поисковая фраза",
                 "location": "Москва",
                 "country_code": "RU",
                 "search_engine": "yandex",
+            },
+            "snapshot": {
                 "checked_at": "2026-12-22T10:00:00Z",
                 "organic": [{
                     "position": 1,
@@ -95,10 +96,14 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 }],
                 "ads": [],
             },
-        )
+            "provider": "chatgpt_assisted",
+            "reliability": "unverified_assistant_observation",
+        }
+        from serp_monitor.competitor_monitor import cache_neon_assisted_snapshots
+        result = cache_neon_assisted_snapshots(self.db_path, [entry])
         snapshots = list_cached_assisted_snapshots(self.db_path)
-        self.assertEqual(result["organic_count"], 1)
-        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(result["imported"], 1)
+        self.assertNotEqual(entry["target"]["query"], target["keyword"])
         self.assertEqual(snapshots[0]["query_text"], "другая поисковая фраза")
         self.assertEqual(snapshots[0]["location_name"], "Москва")
         self.assertEqual(snapshots[0]["reliability"], "unverified_assistant_observation")
