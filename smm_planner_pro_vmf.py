@@ -1556,6 +1556,7 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         YandexDirectReportsClient,
     )
     from serp_monitor.store import (
+        StorageDiagnosticError,
         list_report_snapshots,
         save_report_snapshot,
         test_report_storage,
@@ -1738,10 +1739,13 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             )
         except DatabaseConnectionError as exc:
             st.error(str(exc))
+        except StorageDiagnosticError as exc:
+            st.error(f"Тест хранилища не пройден. {exc}")
         except Exception as exc:
+            # Never render exception text or object repr: it may contain connection data.
             st.error(
                 f"Тест хранилища не пройден ({type(exc).__name__}). "
-                "Подробности скрыты, чтобы не раскрыть настройки подключения."
+                "Этап не определён; подробности подключения скрыты."
             )
 
     if direct_config is not None:
