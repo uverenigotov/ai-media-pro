@@ -340,7 +340,11 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
     from .serp_providers import fetch_target_serp
     from .snapshot_store import save_serp_snapshot, save_serp_run
 
-    provider = "yandex_search_api" if target.get("search_engine") == "yandex" else "serpapi_google"
+    from .serp_providers import get_google_provider_name
+    provider = (
+        "yandex_search_api" if target.get("search_engine") == "yandex"
+        else f"{get_google_provider_name(secrets)}_google"
+    )
     started_at = _now()
     started_clock = monotonic()
     try:
@@ -610,12 +614,23 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         )
         can_scan = False
     else:
+        from .serp_providers import get_google_provider_name
+        try:
+            google_provider = get_google_provider_name(st.secrets)
+            google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
+            google_label = "Serper" if google_provider == "serper" else "SerpApi"
+            google_ready = bool(_configured_secret(st, google_key_name))
+        except Exception as exc:
+            google_provider = "serper"
+            google_key_name = "SERPER_API_KEY"
+            google_label = "Google SERP"
+            google_ready = False
+            st.error(str(exc))
         st.info(
-            "Источник: SerpApi для Google. Используем доступную бесплатную квоту; "
-            "платный тариф не включаем. После исчерпания бесплатной квоты сбор остановится с ошибкой."
+            f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
+            "Автоматического перехода на платный сервис или другой ключ нет."
         )
-        google_ready = bool(_configured_secret(st, "SERPAPI_API_KEY"))
-        st.caption("API-ключ SerpApi: " + ("настроен" if google_ready else "не настроен"))
+        st.caption(f"API-ключ {google_label} ({google_key_name}): " + ("настроен" if google_ready else "не настроен"))
         can_scan = google_ready
         if st.button(
             "Снять реальный снимок Google сейчас",
@@ -634,7 +649,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             except Exception as exc:
                 st.error(str(exc))
         if not can_scan:
-            st.caption("Google-сбор не активен: настройте SERPAPI_API_KEY в Streamlit Secrets.")
+            st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
 
     with st.expander("Импорт снимка из ChatGPT"):
         st.caption(
