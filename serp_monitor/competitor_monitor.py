@@ -572,52 +572,37 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     engine = str(selected_target.get("search_engine") or "").lower()
     if engine == "yandex":
         st.info(
-            "Источник: официальный Yandex Search API. Он возвращает HTML поисковой выдачи, "
-            "в котором могут присутствовать органические результаты и рекламные блоки. "
-            "Синхронный запрос платный: ориентир для российского тарифа — 488 ₽ за 1 000 запросов. "
-            "Один запуск ниже выполняет один поисковый запрос."
+            "Для Яндекса используем вспомогательные поисковые проверки ChatGPT с импортом "
+            "структурированного снимка ниже. Прямые платные запросы Yandex Search API "
+            "в интерфейсе отключены: расходы на них не закладываем."
         )
-        yandex_confirmed = st.checkbox(
-            "Подтверждаю один платный запрос к Yandex Search API",
-            key=f"zmeelov_yandex_cost_{selected_target_id}",
-        )
-        ready = bool(
-            _configured_secret(st, "YANDEX_SEARCH_API_KEY")
-            and _configured_secret(st, "YANDEX_SEARCH_FOLDER_ID")
-        )
-        st.caption("Ключ: " + ("настроен" if _configured_secret(st, "YANDEX_SEARCH_API_KEY") else "не настроен")
-                    + " · Каталог: " + ("настроен" if _configured_secret(st, "YANDEX_SEARCH_FOLDER_ID") else "не настроен")
-                    + " · Региональный ID: " + (str(selected_target.get("provider_region_id") or "не задан") if selected_target.get("provider_region_id") else "не задан"))
-        can_scan = ready and yandex_confirmed
+        can_scan = False
     else:
         st.info(
-            "Источник: SerpApi для Google. У провайдера есть бесплатный тариф до 250 поисков в месяц; "
+            "Источник: SerpApi для Google. Используем доступную бесплатную квоту; "
             "платный тариф не включаем. После исчерпания бесплатной квоты сбор остановится с ошибкой."
         )
         google_ready = bool(_configured_secret(st, "SERPAPI_API_KEY"))
         st.caption("API-ключ SerpApi: " + ("настроен" if google_ready else "не настроен"))
         can_scan = google_ready
-    if st.button(
-        "Снять реальный снимок выдачи сейчас",
-        key=f"zmeelov_live_scan_{selected_target_id}",
-        disabled=not can_scan,
-    ):
-        try:
-            result = scan_competitor_target(db_path, selected_target, st.secrets)
-            st.success(
-                f"Снимок сохранён: органика — {result['organic_count']}, "
-                f"реклама — {result['ad_count']}."
-            )
-            for warning in result.get("warnings", []):
-                st.warning(warning)
-            st.rerun()
-        except Exception as exc:
-            st.error(str(exc))
-    if not can_scan:
-        st.caption(
-            "Сбор пока не активен: настройте ключи источника. Для Яндекса также требуется "
-            "подтвердить стоимость одного запроса перед запуском."
-        )
+        if st.button(
+            "Снять реальный снимок Google сейчас",
+            key=f"zmeelov_live_scan_{selected_target_id}",
+            disabled=not can_scan,
+        ):
+            try:
+                result = scan_competitor_target(db_path, selected_target, st.secrets)
+                st.success(
+                    f"Снимок сохранён: органика — {result['organic_count']}, "
+                    f"реклама — {result['ad_count']}."
+                )
+                for warning in result.get("warnings", []):
+                    st.warning(warning)
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+        if not can_scan:
+            st.caption("Google-сбор не активен: настройте SERPAPI_API_KEY в Streamlit Secrets.")
 
     with st.expander("Импорт снимка из ChatGPT"):
         st.caption(
