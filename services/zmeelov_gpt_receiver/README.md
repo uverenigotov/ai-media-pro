@@ -4,7 +4,7 @@ Separate authenticated Neon Function for importing assistant-prepared SERP obser
 
 - `GET /health`: liveness only; no secrets or database details.
 - `POST /v1/snapshots`: authenticated JSON import.
-- Required secret: `ZMEелов_RECEIVER_TOKEN` (Bearer token).
+- Required secret: `ZMELOV_RECEIVER_TOKEN` (Bearer token).
 - Neon injects branch-scoped `DATABASE_URL`; no DB URL is stored in this repository.
 - Writes only to `zmeelov_serp_snapshots`, `zmeelov_serp_snapshot_results`, and `zmeelov_serp_run_journal`.
 - Marks every imported result `unverified_assistant_observation`; never mixes it with Serper measured rankings.
