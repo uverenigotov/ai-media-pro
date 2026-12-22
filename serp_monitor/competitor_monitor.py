@@ -340,11 +340,12 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
     from .serp_providers import fetch_target_serp
     from .snapshot_store import save_serp_snapshot, save_serp_run
 
-    from .serp_providers import get_google_provider_name
-    provider = (
-        "yandex_search_api" if target.get("search_engine") == "yandex"
-        else f"{get_google_provider_name(secrets)}_google"
-    )
+    from .serp_providers import get_google_provider_name, get_yandex_provider_name
+    if target.get("search_engine") == "yandex":
+        yandex_provider = get_yandex_provider_name(secrets)
+        provider = "xmlstock_yandex" if yandex_provider == "xmlstock" else "yandex_search_api"
+    else:
+        provider = f"{get_google_provider_name(secrets)}_google"
     started_at = _now()
     started_clock = monotonic()
     try:
