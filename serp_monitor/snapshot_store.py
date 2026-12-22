@@ -220,8 +220,25 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
         conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
           (json.dumps({"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
                        "snapshot_sync":neon_snapshot,"run_sync":neon_run},ensure_ascii=False),run_key))
+    sync_statuses = {str(neon_snapshot.get("status") or "unknown"),
+                     str(neon_run.get("status") or "unknown")}
+    if "error" in sync_statuses:
+        sync_status = {
+            "status": "error",
+            "reason": "; ".join(
+                str(item.get("reason") or item.get("status") or "ошибка")
+                for item in (neon_snapshot, neon_run)
+                if item.get("status") == "error"
+            ),
+            "snapshot": neon_snapshot,
+            "run": neon_run,
+        }
+    elif "saved" in sync_statuses:
+        sync_status = {"status": "saved", "snapshot": neon_snapshot, "run": neon_run}
+    else:
+        sync_status = {"status": "not_configured", "snapshot": neon_snapshot, "run": neon_run}
     return {"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
-            "neon_sync":neon_snapshot}
+            "local_saved": True, "neon_sync": sync_status}
 
 def _owned_sites_for_target(db_path,business_id):
     with _connect(db_path) as conn: return _owned_sites(conn,business_id)
