@@ -147,7 +147,7 @@ class LiveSerpProviderTests(unittest.TestCase):
             }],
             "ads": [],
         }
-        fenced_payload = f"```json\\n{json.dumps(payload, ensure_ascii=False)}\\n```"
+        fenced_payload = f"```json\n{json.dumps(payload, ensure_ascii=False)}\n```"
         result = import_chatgpt_snapshot(self.db_path, self.target, fenced_payload)
         self.assertEqual(result["organic_count"], 1)
         rows = list_competitor_observations(
