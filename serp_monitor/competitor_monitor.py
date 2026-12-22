@@ -446,8 +446,8 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             _configured_secret(st, "YANDEX_SEARCH_API_KEY")
             and _configured_secret(st, "YANDEX_SEARCH_FOLDER_ID")
         )
-        st.caption("Ключ: " + ("настроен" if st.secrets.get("YANDEX_SEARCH_API_KEY", os.getenv("YANDEX_SEARCH_API_KEY", "")) else "не настроен")
-                    + " · Каталог: " + ("настроен" if st.secrets.get("YANDEX_SEARCH_FOLDER_ID", os.getenv("YANDEX_SEARCH_FOLDER_ID", "")) else "не настроен")
+        st.caption("Ключ: " + ("настроен" if _configured_secret(st, "YANDEX_SEARCH_API_KEY") else "не настроен")
+                    + " · Каталог: " + ("настроен" if _configured_secret(st, "YANDEX_SEARCH_FOLDER_ID") else "не настроен")
                     + " · Региональный ID: " + (str(selected_target.get("provider_region_id") or "не задан") if selected_target.get("provider_region_id") else "не задан"))
         can_scan = ready and yandex_confirmed
     else:
