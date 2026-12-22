@@ -11,6 +11,7 @@ from serp_monitor.competitor_monitor import (
     list_competitor_observations,
     list_competitor_runs,
     scan_competitor_target,
+    import_chatgpt_snapshot,
 )
 from serp_monitor.query_registry import list_query_targets
 from serp_monitor.serp_providers import (
@@ -102,6 +103,73 @@ class LiveSerpProviderTests(unittest.TestCase):
         runs = list_competitor_runs(self.db_path, target_id=self.target["target_id"])
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0]["status"], "success")
+
+    def test_chatgpt_snapshot_import_is_saved_as_assisted_observation(self):
+        payload = {
+            "query": self.target["keyword"],
+            "location": self.target["location_name"],
+            "country_code": self.target["country_code"],
+            "search_engine": self.target["search_engine"],
+            "checked_at": "2026-12-22T01:00:00Z",
+            "organic": [{
+                "position": 1, "url": "https://chatgpt-found.example.ru/",
+                "title": "Найденный сайт", "snippet": "Описание",
+            }],
+            "ads": [{
+                "position": 1, "url": "https://chatgpt-ad.example.ru/",
+                "title": "Рекламное объявление", "ad_text": "Текст",
+                "advertiser": "Рекламодатель",
+            }],
+        }
+        result = import_chatgpt_snapshot(self.db_path, self.target, payload)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["organic_count"], 1)
+        self.assertEqual(result["ad_count"], 1)
+        rows = list_competitor_observations(
+            self.db_path, target_id=self.target["target_id"]
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["source"] for row in rows}, {"chatgpt_assisted"})
+        runs = list_competitor_runs(self.db_path, target_id=self.target["target_id"])
+        self.assertEqual(runs[0]["provider"], "chatgpt_assisted")
+        self.assertEqual(runs[0]["status"], "partial")
+
+    def test_chatgpt_import_rejects_wrong_target_before_writing(self):
+        payload = {
+            "query": "чужой запрос",
+            "location": self.target["location_name"],
+            "country_code": self.target["country_code"],
+            "search_engine": self.target["search_engine"],
+            "organic": [{
+                "position": 1, "url": "https://must-not-save.example.ru/",
+            }],
+            "ads": [],
+        }
+        with self.assertRaisesRegex(ValueError, "другой цели"):
+            import_chatgpt_snapshot(self.db_path, self.target, payload)
+        rows = list_competitor_observations(
+            self.db_path, target_id=self.target["target_id"]
+        )
+        self.assertEqual(rows, [])
+
+    def test_chatgpt_import_validates_entire_payload_before_writing(self):
+        payload = {
+            "query": self.target["keyword"],
+            "location": self.target["location_name"],
+            "country_code": self.target["country_code"],
+            "search_engine": self.target["search_engine"],
+            "organic": [
+                {"position": 1, "url": "https://valid.example.ru/"},
+                {"position": "bad", "url": "https://invalid.example.ru/"},
+            ],
+            "ads": [],
+        }
+        with self.assertRaisesRegex(ValueError, "позиция"):
+            import_chatgpt_snapshot(self.db_path, self.target, payload)
+        rows = list_competitor_observations(
+            self.db_path, target_id=self.target["target_id"]
+        )
+        self.assertEqual(rows, [])
 
     @patch("serp_monitor.serp_providers.fetch_target_serp")
     def test_scan_logs_provider_error_without_losing_existing_data(self, mocked):
