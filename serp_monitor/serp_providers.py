@@ -114,12 +114,28 @@ def _parse_yandex_html(encoded: str) -> tuple[list[dict[str, Any]], list[dict[st
     return organic, ads
 
 
+YANDEX_REGION_FALLBACKS = {
+    "армавир": "10987",
+    "россия": "225",
+    "краснодар": "35",
+    "краснодарский край": "10995",
+}
+SERPAPI_LOCATION_FALLBACKS = {
+    "армавир": "Armavir, Krasnodar Krai, Russia",
+    "россия": "Russia",
+    "краснодар": "Krasnodar, Russia",
+    "краснодарский край": "Krasnodar Krai, Russia",
+}
+
+
 def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
-                        folder_id: str, page: int = 0) -> dict[str, Any]:
+                        folder_id: str, page: int = 0,
+                        location_name: str = "") -> dict[str, Any]:
     if not api_key or not folder_id:
         raise SerpProviderError("Для Яндекса нужны YANDEX_SEARCH_API_KEY и YANDEX_SEARCH_FOLDER_ID.")
-    if not str(region_id).strip():
-        raise SerpProviderError("Для Яндекса не задан ID региона. Укажите его в цели мониторинга.")
+    effective_region = str(region_id or YANDEX_REGION_FALLBACKS.get(str(location_name or "").strip().lower(), "")).strip()
+    if not effective_region:
+        raise SerpProviderError("Для этого региона не найден ID Яндекса. Укажите его в цели мониторинга.")
     body = {
         "query": {
             "searchType": "SEARCH_TYPE_RU",
@@ -128,7 +144,7 @@ def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
             "page": str(max(0, int(page))),
         },
         "groupSpec": {"groupsOnPage": "10"},
-        "region": str(region_id),
+        "region": effective_region,
         "l10n": "LOCALIZATION_RU",
         "folderId": str(folder_id),
         "responseFormat": "FORMAT_HTML",
@@ -151,7 +167,7 @@ def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
         "ads": ads[:50],
         "raw_result_count": len(organic) + len(ads),
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "region_id": str(region_id),
+        "region_id": effective_region,
         "warnings": [
             "Рекламные блоки распознаются по HTML-разметке Яндекса; часть динамических объявлений может не попасть в снимок."
         ],
@@ -213,14 +229,14 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
     if engine == "yandex":
         return fetch_yandex_search(
             query=target["keyword"],
-            region_id=str(target.get("provider_region_id") or ""),
+            region_id=str(target.get("provider_region_id") or ""),\n            location_name=str(target.get("location_name") or ""),
             api_key=str(secrets.get("YANDEX_SEARCH_API_KEY", os.getenv("YANDEX_SEARCH_API_KEY", ""))),
             folder_id=str(secrets.get("YANDEX_SEARCH_FOLDER_ID", os.getenv("YANDEX_SEARCH_FOLDER_ID", ""))),
         )
     if engine == "google":
         return fetch_google_serpapi(
             query=target["keyword"],
-            location=target["location_name"],
+            location=SERPAPI_LOCATION_FALLBACKS.get(str(target.get("location_name") or "").strip().lower(), target["location_name"]),
             country_code=target.get("country_code") or "ru",
             language=target.get("language") or "ru",
             api_key=str(secrets.get("SERPAPI_API_KEY", os.getenv("SERPAPI_API_KEY", ""))),
