@@ -109,7 +109,12 @@ class _PostgresConnection:
         return self.raw.execute(self._sql(statement), parameters)
 
     def executemany(self, statement: str, parameters):
-        return self.raw.executemany(self._sql(statement), parameters)
+        # psycopg 3 exposes executemany() on Cursor, not Connection.
+        # Keep the SQLite-compatible adapter API while using the supported
+        # PostgreSQL cursor method and closing the cursor deterministically.
+        with self.raw.cursor() as cursor:
+            cursor.executemany(self._sql(statement), parameters)
+        return None
 
     def executescript(self, script: str):
         for statement in script.split(";"):
