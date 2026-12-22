@@ -2065,23 +2065,6 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     from serp_monitor.query_registry import render_query_registry
     render_query_registry(st, registry_db)
 
-    st.markdown("#### Стартовые поисковые запросы — Армавиртелеремонт")
-    serp_queries = [
-        "ремонт телевизоров Армавир",
-        "ремонт LED телевизоров Армавир",
-        "ремонт LCD телевизоров Армавир",
-        "мастер по ремонту телевизоров Армавир",
-        "ремонт телевизоров на дому Армавир",
-    ]
-    st.dataframe(
-        pd.DataFrame([
-            {"Поисковый запрос": query, "Регион": "Армавир", "Статус": "Черновик — источник не подключён"}
-            for query in serp_queries
-        ]),
-        use_container_width=True,
-        hide_index=True,
-    )
-
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(
         "- Все кампании оплачиваются из одного баланса Яндекс.Директа.\n"
