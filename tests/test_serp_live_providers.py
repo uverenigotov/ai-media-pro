@@ -103,7 +103,7 @@ class LiveSerpProviderTests(unittest.TestCase):
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0]["status"], "success")
 
-    @patch("serp_monitor.competitor_monitor.fetch_target_serp")
+    @patch("serp_monitor.serp_providers.fetch_target_serp")
     def test_scan_logs_provider_error_without_losing_existing_data(self, mocked):
         mocked.side_effect = SerpProviderError("ключ не настроен")
         with self.assertRaises(SerpProviderError):
