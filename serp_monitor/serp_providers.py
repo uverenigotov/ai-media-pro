@@ -69,6 +69,16 @@ def _clean(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+def _provider_error(result: dict[str, Any], fallback: str) -> SerpProviderError:
+    message = _clean(result.get("error") or result.get("message") or "")
+    message = re.sub(r"https?://\\S+", "[адрес скрыт]", message)
+    message = re.sub(r"(?i)(api[_ -]?key|token|secret)\\s*[:=]\\s*\\S+", r"\\1=[скрыто]", message)
+    error = SerpProviderError(fallback + (f": {message[:240]}" if message else ""))
+    error.http_status = result.get("_http_status")
+    error.error_type = "ProviderError"
+    return error
+
+
 class _YandexResultParser(HTMLParser):
     """Extract visible anchors and their nearby text from Yandex HTML snapshots."""
 
@@ -180,13 +190,14 @@ def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
         payload=body,
     )
     if result.get("error"):
-        raise SerpProviderError("Yandex Search API вернул ошибку. Проверьте ключ, каталог и квоты.")
+        raise _provider_error(result, "Yandex Search API вернул ошибку")
     raw_data = result.get("rawData")
     if not raw_data:
         raise SerpProviderError("В ответе Яндекса отсутствует HTML поисковой выдачи.")
     organic, ads = _parse_yandex_html(str(raw_data))
     return {
         "provider": "yandex_search_api",
+        "http_status": result.get("_http_status"),
         "organic": organic[:100],
         "ads": ads[:50],
         "raw_result_count": len(organic) + len(ads),
@@ -210,7 +221,7 @@ def fetch_google_serpapi(*, query: str, location: str, country_code: str,
     }
     result = _http_json("https://serpapi.com/search.json?" + urlencode(params), timeout=45)
     if result.get("error"):
-        raise SerpProviderError("Google SERP API вернул ошибку. Проверьте ключ и доступную квоту.")
+        raise _provider_error(result, "Google SERP API вернул ошибку")
     organic = []
     for index, item in enumerate(result.get("organic_results") or [], start=1):
         link = _clean(item.get("link"))
@@ -241,6 +252,7 @@ def fetch_google_serpapi(*, query: str, location: str, country_code: str,
         })
     return {
         "provider": "serpapi_google",
+        "http_status": result.get("_http_status"),
         "organic": organic[:100], "ads": ads[:50],
         "raw_result_count": len(organic) + len(ads),
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
