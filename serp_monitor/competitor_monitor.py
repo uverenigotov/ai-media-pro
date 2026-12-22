@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -395,6 +396,15 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
         raise
 
 
+
+def _configured_secret(st, key: str) -> str:
+    try:
+        value = st.secrets.get(key, "")
+    except Exception:
+        value = ""
+    return str(value or os.getenv(key, ""))
+
+
 def render_competitor_monitor(st, db_path: str | Path) -> None:
     from .query_registry import list_query_targets
 
@@ -433,8 +443,8 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             key=f"zmeelov_yandex_cost_{selected_target_id}",
         )
         ready = bool(
-            st.secrets.get("YANDEX_SEARCH_API_KEY", os.getenv("YANDEX_SEARCH_API_KEY", ""))
-            and st.secrets.get("YANDEX_SEARCH_FOLDER_ID", os.getenv("YANDEX_SEARCH_FOLDER_ID", ""))
+            _configured_secret(st, "YANDEX_SEARCH_API_KEY")
+            and _configured_secret(st, "YANDEX_SEARCH_FOLDER_ID")
         )
         st.caption("Ключ: " + ("настроен" if st.secrets.get("YANDEX_SEARCH_API_KEY", os.getenv("YANDEX_SEARCH_API_KEY", "")) else "не настроен")
                     + " · Каталог: " + ("настроен" if st.secrets.get("YANDEX_SEARCH_FOLDER_ID", os.getenv("YANDEX_SEARCH_FOLDER_ID", "")) else "не настроен")
@@ -445,7 +455,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             "Источник: SerpApi для Google. У провайдера есть бесплатный тариф до 250 поисков в месяц; "
             "платный тариф не включаем. После исчерпания бесплатной квоты сбор остановится с ошибкой."
         )
-        google_ready = bool(st.secrets.get("SERPAPI_API_KEY", os.getenv("SERPAPI_API_KEY", "")))
+        google_ready = bool(_configured_secret(st, "SERPAPI_API_KEY"))
         st.caption("API-ключ SerpApi: " + ("настроен" if google_ready else "не настроен"))
         can_scan = google_ready
     if st.button(
