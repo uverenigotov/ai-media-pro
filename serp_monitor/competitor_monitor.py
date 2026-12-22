@@ -718,7 +718,9 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     if journal:
         st.dataframe([{"Начало":r["started_at"],"Статус":r["status"],"HTTP":r["http_status"] or "—",
           "Источник":r["provider"],"Органика":r["organic_count"],"Реклама":r["ad_count"],
-          "Время, мс":r["duration_ms"],"Тип ошибки":r["error_type"],"Причина":r["error_message"]}
+          "Время, мс":r["duration_ms"],"Тип ошибки":r["error_type"],"Причина":r["error_message"],
+          "Neon":(r.get("metadata") or {}).get("snapshot_sync",{}).get("status")
+            or (r.get("metadata") or {}).get("neon_sync",{}).get("status") or "—"}
           for r in journal],use_container_width=True,hide_index=True)
     else: st.caption("Журнал появится после следующего запуска сканирования.")
     snapshots=list_serp_snapshots(db_path,selected_target_id)
