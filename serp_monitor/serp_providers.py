@@ -209,6 +209,165 @@ def fetch_yandex_search(*, query: str, region_id: str, api_key: str,
     }
 
 
+
+XMLSTOCK_REGION_FALLBACKS = {
+    "армавир": "10987",
+    "россия": "225",
+    "краснодар": "35",
+    "краснодарский край": "10995",
+}
+
+
+def get_yandex_provider_name(secrets: Any) -> str:
+    """Resolve the Yandex SERP provider; keep the existing API as the default."""
+    configured = _secret_value(secrets, "YANDEX_SERP_PROVIDER").strip().lower()
+    if configured in {"xmlstock", "yandex_search_api"}:
+        return configured
+    if configured:
+        raise SerpProviderError(
+            "YANDEX_SERP_PROVIDER должен быть xmlstock или yandex_search_api."
+        )
+    return "yandex_search_api"
+
+
+def fetch_yandex_xmlstock(
+    *, query: str, region_id: str, location_name: str,
+    user_id: str, api_key: str, page: int = 0, ads: bool = True,
+) -> dict[str, Any]:
+    """Fetch one live Yandex SERP page through XMLstock and normalize its JSON."""
+    if not user_id or not api_key:
+        raise SerpProviderError(
+            "Для XMLstock задайте XMLSTOCK_USER_ID и XMLSTOCK_API_KEY в Secrets."
+        )
+    effective_region = str(
+        region_id or XMLSTOCK_REGION_FALLBACKS.get(str(location_name or "").strip().lower(), "")
+    ).strip()
+    if not effective_region:
+        raise SerpProviderError(
+            "Для XMLstock не найден ID региона. Укажите provider_region_id в наборе мониторинга."
+        )
+    params = {
+        "user": str(user_id),
+        "key": str(api_key),
+        "query": str(query),
+        "lr": effective_region,
+        "page": str(max(0, int(page))),
+        "ads": "1" if ads else "0",
+    }
+    result = _http_json(
+        "https://xmlstock.com/yandexlive/json/?" + urlencode(params),
+        timeout=60,
+    )
+    api_error = result.get("error")
+    api_code = result.get("error_code") or result.get("errorCode")
+    if isinstance(api_error, dict):
+        api_code = api_code or api_error.get("code")
+        api_message = _clean(api_error.get("message") or api_error.get("description"))
+    else:
+        api_message = _clean(api_error)
+    if api_error not in (None, "", False, 0) or api_code not in (None, "", 0, "0"):
+        code_text = str(api_code or api_error or "").strip()
+        known = {
+            "15": "по запросу не найдена выдача",
+            "31": "неверный USER ID",
+            "32": "достигнут дневной лимит",
+            "42": "неверный API KEY",
+            "55": "слишком много запросов в секунду",
+            "101": "сервис временно недоступен",
+            "110": "нет свободных каналов",
+            "200": "недостаточно средств на балансе",
+        }
+        detail = known.get(code_text, api_message or "ошибка API")
+        error = SerpProviderError(f"XMLstock: {detail} (код {code_text}).")
+        error.http_status = result.get("_http_status")
+        error.error_type = "XMLstockAPIError"
+        raise error
+
+    raw_items = result.get("results") or {}
+    if isinstance(raw_items, dict):
+        items = list(raw_items.items())
+        items.sort(key=lambda pair: int(pair[0]) if str(pair[0]).isdigit() else 10**9)
+    elif isinstance(raw_items, list):
+        items = list(enumerate(raw_items, start=1))
+    else:
+        raise SerpProviderError("XMLstock вернул некорректную структуру results.")
+
+    organic: list[dict[str, Any]] = []
+    ad_results: list[dict[str, Any]] = []
+    skipped_types: set[str] = set()
+    for fallback_position, raw_item in items:
+        if not isinstance(raw_item, dict):
+            continue
+        kind = _clean(raw_item.get("contenttype") or raw_item.get("type")).lower()
+        if kind == "organic":
+            destination = organic
+        elif re.search(r"(?:^|[_ -])(ad|ads|adv|advert|advertising|direct|commercial)(?:$|[_ -])", kind):
+            destination = ad_results
+        else:
+            if kind:
+                skipped_types.add(kind)
+            continue
+        url = _clean(raw_item.get("url") or raw_item.get("link"))
+        domain = _domain(url)
+        if not url or not domain:
+            continue
+        try:
+            position = int(fallback_position)
+        except (TypeError, ValueError):
+            position = len(destination) + 1
+        title = _clean(raw_item.get("title") or raw_item.get("name"))
+        snippet = _clean(
+            raw_item.get("passage") or raw_item.get("snippet")
+            or raw_item.get("description") or raw_item.get("text")
+        )
+        advertiser = _clean(raw_item.get("advertiser") or raw_item.get("display_name"))
+        destination.append({
+            "domain": domain,
+            "url": url,
+            "title": title,
+            "snippet": snippet,
+            "ad_text": " ".join(part for part in (title, snippet) if part) if destination is ad_results else "",
+            "advertiser": advertiser,
+            "display_url": _clean(raw_item.get("display_url") or domain),
+            "position": position,
+            "contenttype": kind,
+        })
+
+    raw_date = _clean(result.get("date"))
+    checked_at = ""
+    if re.fullmatch(r"\d{8}T\d{6}", raw_date):
+        checked_at = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}T{raw_date[9:11]}:{raw_date[11:13]}:{raw_date[13:15]}"
+    if not checked_at:
+        checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    warnings = []
+    if skipped_types:
+        warnings.append(
+            "XMLstock вернул дополнительные типы блоков, не включённые в organic/ads: "
+            + ", ".join(sorted(skipped_types))
+        )
+    return {
+        "provider": "xmlstock_yandex",
+        "http_status": result.get("_http_status"),
+        "organic": organic,
+        "ads": ad_results,
+        "raw_result_count": len(organic) + len(ad_results),
+        "checked_at": checked_at,
+        "region_id": effective_region,
+        "warnings": warnings,
+        "provider_metadata": {
+            "query": _clean(result.get("query") or query),
+            "provider_date": raw_date,
+            "found": result.get("found"),
+            "found_human": _clean(result.get("found-human")),
+            "page": result.get("page", page),
+            "first": result.get("first"),
+            "last": result.get("last"),
+            "ads_requested": bool(ads),
+        },
+    }
+
+
 def fetch_google_serpapi(*, query: str, location: str, country_code: str,
                          language: str, api_key: str) -> dict[str, Any]:
     if not api_key:
@@ -353,6 +512,16 @@ def get_google_provider_name(secrets: Any) -> str:
 def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
     engine = str(target.get("search_engine") or "").lower()
     if engine == "yandex":
+        provider_name = get_yandex_provider_name(secrets)
+        if provider_name == "xmlstock":
+            return fetch_yandex_xmlstock(
+                query=target["keyword"],
+                region_id=str(target.get("provider_region_id") or ""),
+                location_name=str(target.get("location_name") or ""),
+                user_id=_secret_value(secrets, "XMLSTOCK_USER_ID"),
+                api_key=_secret_value(secrets, "XMLSTOCK_API_KEY"),
+                ads=True,
+            )
         return fetch_yandex_search(
             query=target["keyword"],
             region_id=str(target.get("provider_region_id") or ""),
