@@ -163,7 +163,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
     neon_run=mirror_run(db_path,run_key=run_key,target=target,provider=provider,status=status,
       started_at=started_at,finished_at=_now(),duration_ms=duration_ms,
       http_status=snapshot.get("http_status"),organic_count=len(organic),ad_count=len(ads),
-      metadata={"snapshot_id":snapshot_id,"snapshot_sync":neon_snapshot})
+      metadata={"snapshot_id":snapshot_id,"snapshot_sync":neon_snapshot,"provider_metadata":snapshot.get("provider_metadata") or {}})
     with _connect(db_path) as conn:
         conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
           (json.dumps({"snapshot_id":snapshot_id,"snapshot_sync":neon_snapshot,
