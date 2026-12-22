@@ -229,7 +229,8 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
     if engine == "yandex":
         return fetch_yandex_search(
             query=target["keyword"],
-            region_id=str(target.get("provider_region_id") or ""),\n            location_name=str(target.get("location_name") or ""),
+            region_id=str(target.get("provider_region_id") or ""),
+            location_name=str(target.get("location_name") or ""),
             api_key=str(secrets.get("YANDEX_SEARCH_API_KEY", os.getenv("YANDEX_SEARCH_API_KEY", ""))),
             folder_id=str(secrets.get("YANDEX_SEARCH_FOLDER_ID", os.getenv("YANDEX_SEARCH_FOLDER_ID", ""))),
         )
