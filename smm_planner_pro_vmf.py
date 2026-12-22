@@ -1723,6 +1723,9 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         try:
             storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
             st.caption(f"История отчётов сохраняется в: {storage_label}.")
+        except Exception:
+            st.caption("Хранилище истории отчётов пока не определено.")
+
         if st.button("Проверить сохранение в БД", key="zmeelov_test_report_storage"):
             try:
                 diagnostic = test_report_storage(registry_db)
@@ -1742,8 +1745,6 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                     f"Тест хранилища не пройден ({type(exc).__name__}). "
                     "Подробности скрыты, чтобы не раскрыть настройки подключения."
                 )
-        except Exception:
-            st.caption("Хранилище истории отчётов пока не определено.")
         st.caption(
             "Получение показов, кликов, расходов, CTR и средней цены клика. "
             "Запросы не меняют рекламные кампании."
