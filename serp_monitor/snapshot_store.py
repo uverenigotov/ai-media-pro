@@ -102,7 +102,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
          str(target.get("search_engine") or ""),str(target.get("language") or ""),snapshot.get("http_status"),
          len(organic),len(ads),int(snapshot.get("raw_result_count") or len(organic)+len(ads)),
          "provider_measured",json.dumps({"warnings":snapshot.get("warnings") or [],
-         "region_id":snapshot.get("region_id",""),"duration_ms":int(duration_ms)},ensure_ascii=False)))
+         "region_id":snapshot.get("region_id",""),"duration_ms":int(duration_ms),"provider_metadata":snapshot.get("provider_metadata") or {}},ensure_ascii=False)))
         for kind,items in (("organic",organic),("ad",ads)):
             for idx,item in enumerate(items,1):
                 url=str(item.get("url") or "").strip(); domain=_domain(url)
@@ -155,11 +155,11 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
     run_key=save_serp_run(db_path,target=target,provider=provider,status=status,started_at=started_at,finished_at=_now(),
       duration_ms=duration_ms,http_status=snapshot.get("http_status"),organic_count=len(organic),ad_count=len(ads),
       metadata={"snapshot_id":snapshot_id,"raw_result_count":snapshot.get("raw_result_count",len(organic)+len(ads)),
-      "warnings":snapshot.get("warnings") or []})
+      "warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {},"region_id":snapshot.get("region_id","")})
     from .neon_history import mirror_snapshot, mirror_run
     sites=_owned_sites_for_target(db_path,int(target["business_id"]))
     neon_snapshot=mirror_snapshot(db_path,snapshot_id=snapshot_id,target=target,snapshot=snapshot,
-      provider=provider,status=status,owned_sites=sites,metadata={"warnings":snapshot.get("warnings") or []})
+      provider=provider,status=status,owned_sites=sites,metadata={"warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {}})
     neon_run=mirror_run(db_path,run_key=run_key,target=target,provider=provider,status=status,
       started_at=started_at,finished_at=_now(),duration_ms=duration_ms,
       http_status=snapshot.get("http_status"),organic_count=len(organic),ad_count=len(ads),
@@ -167,7 +167,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
     with _connect(db_path) as conn:
         conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
           (json.dumps({"snapshot_id":snapshot_id,"snapshot_sync":neon_snapshot,
-                       "run_sync":neon_run,"warnings":snapshot.get("warnings") or []},ensure_ascii=False),run_key))
+                       "run_sync":neon_run,"warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {}},ensure_ascii=False),run_key))
     return {"snapshot_id":snapshot_id,"organic_count":len(organic),"ad_count":len(ads),
             "neon_sync":neon_snapshot,"neon_run_sync":neon_run}
 
