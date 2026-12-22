@@ -49,6 +49,12 @@ __all__ = [
     "record_competitor_observation",
     "render_competitor_monitor",
     "upsert_competitor",
+    "list_competitor_runs",
+    "scan_competitor_target",
+    "SerpProviderError",
+    "fetch_google_serpapi",
+    "fetch_target_serp",
+    "fetch_yandex_search",
 ]
 
 from .query_registry import (
@@ -68,4 +74,12 @@ from .competitor_monitor import (
     record_competitor_observation,
     render_competitor_monitor,
     upsert_competitor,
+)
+
+from .competitor_monitor import list_competitor_runs, scan_competitor_target
+from .serp_providers import (
+    SerpProviderError,
+    fetch_google_serpapi,
+    fetch_target_serp,
+    fetch_yandex_search,
 )
