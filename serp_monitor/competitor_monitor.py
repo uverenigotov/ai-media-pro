@@ -418,11 +418,34 @@ def import_chatgpt_snapshot(
             raw_payload = fenced.group(1).strip()
         try:
             data = json.loads(raw_payload)
-        except json.JSONDecodeError as exc:
-            raise ValueError(
-                f"Не удалось прочитать JSON: строка {exc.lineno}, "
-                f"позиция {exc.colno}. Проверьте кавычки, запятые и скобки."
-            ) from exc
+        except json.JSONDecodeError as original_error:
+            # ChatGPT often wraps the JSON in a short explanation. Accept exactly
+            # one complete JSON object embedded in that text; reject ambiguous input.
+            decoder = json.JSONDecoder()
+            candidates = []
+            for offset, char in enumerate(raw_payload):
+                if char != "{":
+                    continue
+                try:
+                    candidate, end = decoder.raw_decode(raw_payload[offset:])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(candidate, dict):
+                    candidates.append(candidate)
+            if len(candidates) == 1:
+                data = candidates[0]
+            elif len(candidates) > 1:
+                raise ValueError(
+                    "В тексте найдено несколько JSON-объектов. Оставьте один снимок "
+                    "или вставьте только JSON."
+                ) from original_error
+            else:
+                raise ValueError(
+                    f"Не удалось найти корректный JSON-объект. "
+                    f"Ошибка исходного разбора: строка {original_error.lineno}, "
+                    f"позиция {original_error.colno}. Вставьте объект с полями "
+                    "query, location, search_engine, organic и ads."
+                ) from original_error
         except TypeError as exc:
             raise ValueError("Снимок должен быть текстом JSON.") from exc
     elif isinstance(payload, dict):
@@ -545,7 +568,9 @@ def import_chatgpt_snapshot(
             "advertiser": item["advertiser"], "display_url": item["display_url"],
         } for item in prepared if item["result_type"] == "ad"],
     }
-    save_assisted_serp_snapshot(db_path, target=target, snapshot=assisted_snapshot, provider=source)
+    saved_snapshot = save_assisted_serp_snapshot(
+        db_path, target=target, snapshot=assisted_snapshot, provider=source
+    )
 
     record_competitor_run(
         db_path,
@@ -564,12 +589,19 @@ def import_chatgpt_snapshot(
             "warning": "Ассистированный снимок; не является воспроизводимым замером позиции API.",
         },
     )
+    neon_sync = saved_snapshot.get("neon_sync") or {"status": "not_reported"}
     return {
         "status": "partial",
         "organic_count": counts["organic"],
         "ad_count": counts["ad"],
         "source": source,
-        "warning": "Снимок ChatGPT сохранён как вспомогательное наблюдение, не как подтверждённая позиция SERP API.",
+        "snapshot_id": saved_snapshot.get("snapshot_id", ""),
+        "local_saved": True,
+        "neon_sync": neon_sync,
+        "warning": (
+            "Снимок ChatGPT сохранён как вспомогательное наблюдение, не как подтверждённая "
+            "позиция SERP API."
+        ),
     }
 
 def _configured_secret(st, key: str) -> str:
@@ -672,8 +704,20 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                     f"реклама — {imported['ad_count']}."
                 )
                 st.warning(imported["warning"])
+                sync = imported.get("neon_sync") or {}
+                sync_status = sync.get("status", "not_reported")
+                if sync_status == "saved":
+                    st.success("Neon: копия снимка и запись журнала сохранены.")
+                elif sync_status == "not_configured":
+                    st.info("Локальная копия сохранена. Neon не настроен — снимок останется в локальной истории.")
+                else:
+                    st.error(
+                        "Локальная копия сохранена, но синхронизация с Neon не подтверждена: "
+                        + str(sync.get("reason") or sync_status)
+                    )
+                st.caption(f"ID снимка: {imported.get('snapshot_id') or 'не указан'}")
                 st.rerun()
-            except ValueError as exc:
+            except (ValueError, RuntimeError) as exc:
                 st.error(str(exc))
     with st.expander("Добавить наблюдение / проверить структуру вручную"):
         st.caption("Используйте для тестовой записи или переноса уже полученного снимка выдачи.")
