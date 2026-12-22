@@ -13,7 +13,7 @@ class ReceiverUnitTests(unittest.TestCase):
 
     def test_target_key_is_stable(self):
         target = {"business_slug":"b","query":"q","location":"RU","search_engine":"google"}
-        self.assertEqual(receiver._target_key(target), hashlib.sha256("b\\x1fq\\x1fRU\\x1f\\x1fgoogle\\x1f".encode()).hexdigest())
+        self.assertEqual(receiver._target_key(target), hashlib.sha256("b\x1fq\x1fRU\x1f\x1fgoogle\x1f".encode()).hexdigest())
 
     def test_sql_literal_escapes(self):
         self.assertEqual(receiver._pg_literal("O'Reilly"), "'O''Reilly'")
