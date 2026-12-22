@@ -10,6 +10,9 @@ from serp_monitor.store import (
     get_report_snapshot_rows,
     list_report_snapshots,
     save_report_snapshot,
+    test_report_storage,
+    StorageDiagnosticError,
+    _safe_storage_error,
 )
 
 
@@ -118,6 +121,26 @@ class ZmeelovReportStoreTests(unittest.TestCase):
         result = list_report_snapshots(self.db_path, limit=0)
         self.assertEqual(len(result), 1)
         self.assertIn(result[0]["report_name"], {"first", "second"})
+
+    def test_storage_diagnostic_roundtrip_succeeds_and_cleans_up(self):
+        result = test_report_storage(self.db_path)
+        self.assertEqual(result["connection"], "ok")
+        self.assertEqual(result["write_read"], "ok")
+        self.assertEqual(result["cleanup"], "ok")
+        self.assertEqual(result["provider"], "sqlite")
+        self.assertEqual(list_report_snapshots(self.db_path), [])
+
+    def test_attribute_error_diagnostic_is_specific_but_does_not_expose_values(self):
+        secret_like_value = "postgresql://user:password@host/database"
+        error = AttributeError(f"'{secret_like_value}' has no attribute 'execute'")
+        error.name = "execute"
+        error.obj = object()
+        message = _safe_storage_error("запись", error)
+        self.assertIn("запись", message)
+        self.assertIn("execute", message)
+        self.assertIn("object", message)
+        self.assertNotIn(secret_like_value, message)
+        self.assertNotIn("password", message)
 
     def test_numeric_normalization_handles_commas_empty_values_and_invalid_values(self):
         self.assertEqual(_number("1 234", integer=True), 1234)
