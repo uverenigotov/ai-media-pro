@@ -173,7 +173,7 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
 
 
 def load_neon_serp_sources(db_path, *, business_slug=None, keyword=None, region=None,
-                           search_engine=None, date_from=None, date_to=None, limit=2000):
+                           search_engine=None, site_url=None, date_from=None, date_to=None, limit=2000):
     """Read the mirrored SERP history for analytics; never creates or mutates schema."""
     from publishing.store import get_database_provider, connect
     if get_database_provider() != "neon_postgresql":
@@ -232,8 +232,11 @@ def load_neon_serp_sources(db_path, *, business_slug=None, keyword=None, region=
                     "search_engine": header.get("search_engine"),
                 }
                 if row.get("result_type") == "organic" and reliability == "provider_measured":
-                    serp_rows.append(normalized)
+                    if not site_url or str(row.get("site_url") or "") == str(site_url):
+                        serp_rows.append(normalized)
                 if row.get("result_type") == "organic" and row.get("is_owned") and reliability == "provider_measured":
+                    if site_url and str(row.get("site_url") or "") != str(site_url):
+                        continue
                     owned_rows.append({
                         "snapshot_id": row["snapshot_id"], "site_url": row.get("site_url") or "",
                         "position": row.get("position"), "page_url": row.get("result_url") or "",

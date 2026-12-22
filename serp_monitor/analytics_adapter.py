@@ -392,6 +392,7 @@ def _load_registry_rows(
             db_path,
             business_slug=(selected_business or {}).get("slug"),
             keyword=keyword, region=region, search_engine=search_engine,
+            site_url=(sources.get("site") or {}).get("url"),
             date_from=date_from, date_to=date_to, limit=limit,
         )
         if neon.get("error"):
