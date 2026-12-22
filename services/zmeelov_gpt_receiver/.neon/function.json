@@ -1,4 +1,1 @@
-{
-  "runtime": "python314",
-  "entrypoint": "main:app"
-}
+{"format": 1, "app": "main:app", "python": "3.14"}
