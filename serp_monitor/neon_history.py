@@ -168,3 +168,102 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
         return {"status": "saved"}
     except Exception as exc:
         return {"status": "error", "reason": _safe_error(exc)}
+
+
+def load_neon_serp_sources(db_path, *, business_slug=None, keyword=None, region=None,
+                           search_engine=None, date_from=None, date_to=None, limit=2000):
+    """Read the mirrored SERP history for analytics; never creates or mutates schema."""
+    from publishing.store import get_database_provider, connect
+    if get_database_provider() != "neon_postgresql":
+        return {"available": False}
+    try:
+        conn = connect(db_path)
+        with conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            where = ["1=1"]
+            params = []
+            for column, value in (("business_slug", business_slug), ("query_text", keyword),
+                                  ("location_name", region), ("search_engine", search_engine)):
+                if value:
+                    where.append(f"{column}=?"); params.append(str(value))
+            if date_from:
+                where.append("substr(captured_at,1,10)>=?"); params.append(str(date_from))
+            if date_to:
+                where.append("substr(captured_at,1,10)<=?"); params.append(str(date_to))
+            headers = conn.execute(
+                f"SELECT * FROM zmeelov_serp_snapshots WHERE {' AND '.join(where)} "
+                "ORDER BY captured_at DESC LIMIT ?",
+                params + [max(1,min(int(limit),5000))]
+            ).fetchall()
+            headers = [dict(row) for row in headers]
+            if not headers:
+                return {"available": True, "has_data": False, "snapshot_headers": [],
+                        "snapshot_results": [], "serp_rows": [], "competitor_rows": [],
+                        "owned_site_rows": [], "run_journal": []}
+            ids = [str(row["snapshot_id"]) for row in headers]
+            marks = ",".join("?" for _ in ids)
+            raw_results = conn.execute(
+                f"SELECT * FROM zmeelov_serp_snapshot_results WHERE snapshot_id IN ({marks}) "
+                "ORDER BY snapshot_id,result_type,position", ids
+            ).fetchall()
+            results = [dict(row) for row in raw_results]
+            serp_rows, competitor_rows, owned_rows = [], [], []
+            header_by_id = {str(row["snapshot_id"]): row for row in headers}
+            for row in results:
+                header = header_by_id.get(str(row["snapshot_id"]), {})
+                metadata = {}
+                try:
+                    metadata = json.loads(row.get("raw_json") or "{}")
+                except (TypeError, ValueError):
+                    pass
+                reliability = str(header.get("reliability") or "")
+                normalized = {
+                    "snapshot_id": row["snapshot_id"], "position": row.get("position"),
+                    "url": row.get("result_url") or "", "domain": row.get("domain") or "",
+                    "page_url": row.get("result_url") or "", "result_title": row.get("result_title") or "",
+                    "snippet": row.get("snippet") or "", "ad_text": row.get("ad_text") or "",
+                    "display_url": row.get("display_url") or "", "advertiser_name": row.get("advertiser") or "",
+                    "result_type": row.get("result_type"), "source": header.get("provider") or "",
+                    "rank_reliability": reliability, "metadata": metadata,
+                    "is_owned": bool(row.get("is_owned")),
+                    "keyword": header.get("query_text"), "region": header.get("location_name"),
+                    "search_engine": header.get("search_engine"),
+                }
+                if row.get("result_type") == "organic" and reliability == "provider_measured":
+                    serp_rows.append(normalized)
+                if row.get("result_type") == "organic" and row.get("is_owned") and reliability == "provider_measured":
+                    owned_rows.append({
+                        "snapshot_id": row["snapshot_id"], "site_url": row.get("site_url") or "",
+                        "position": row.get("position"), "page_url": row.get("result_url") or "",
+                        "result_title": row.get("result_title") or "", "checked_at": header.get("captured_at"),
+                        "provider": header.get("provider"), "keyword": header.get("query_text"),
+                        "region": header.get("location_name"), "search_engine": header.get("search_engine"),
+                    })
+                elif row.get("result_type") == "ad" or (row.get("result_type") == "organic" and not row.get("is_owned")):
+                    normalized["canonical_domain"] = row.get("domain") or ""
+                    normalized["display_name"] = row.get("advertiser") or row.get("result_title") or ""
+                    competitor_rows.append(normalized)
+            run_where = ["1=1"]
+            run_params = []
+            for column, value in (("business_slug", business_slug), ("query_text", keyword),
+                                  ("location_name", region), ("search_engine", search_engine)):
+                if value:
+                    run_where.append(f"{column}=?"); run_params.append(str(value))
+            if date_from:
+                run_where.append("substr(started_at,1,10)>=?"); run_params.append(str(date_from))
+            if date_to:
+                run_where.append("substr(started_at,1,10)<=?"); run_params.append(str(date_to))
+            runs = conn.execute(
+                f"SELECT * FROM zmeelov_serp_run_journal WHERE {' AND '.join(run_where)} "
+                "ORDER BY started_at DESC LIMIT ?",
+                run_params + [max(1,min(int(limit),5000))]
+            ).fetchall()
+            return {"available": True, "has_data": True, "snapshot_headers": headers,
+                    "snapshot_results": results, "serp_rows": serp_rows,
+                    "competitor_rows": competitor_rows, "owned_site_rows": owned_rows,
+                    "run_journal": [dict(row) for row in runs]}
+    except Exception as exc:
+        return {"available": True, "has_data": False, "error": _safe_error(exc),
+                "snapshot_headers": [], "snapshot_results": [], "serp_rows": [],
+                "competitor_rows": [], "owned_site_rows": [], "run_journal": []}
+
