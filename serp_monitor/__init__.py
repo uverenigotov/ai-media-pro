@@ -36,4 +36,19 @@ __all__ = [
     "get_report_snapshot_rows",
     "list_report_snapshots",
     "save_report_snapshot",
+    "ensure_query_schema",
+    "list_position_history",
+    "list_query_targets",
+    "save_position_snapshot",
+    "save_query_target",
+    "set_query_target_active",
 ]
+
+from .query_registry import (
+    ensure_query_schema,
+    list_position_history,
+    list_query_targets,
+    save_position_snapshot,
+    save_query_target,
+    set_query_target_active,
+)
