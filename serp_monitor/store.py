@@ -114,7 +114,7 @@ def save_report_snapshot(
         ensure_ascii=False,
     )
     ensure_report_schema(db_path)
-    with connect(db_path) as conn:
+    with _report_connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO serp_report_snapshots
@@ -161,7 +161,7 @@ def list_report_snapshots(
 ) -> list[dict[str, Any]]:
     ensure_report_schema(db_path)
     safe_limit = max(1, min(int(limit), 100))
-    with connect(db_path) as conn:
+    with _report_connect(db_path) as conn:
         rows = conn.execute(
             """
             SELECT snapshot_id, report_name, date_from, date_to,
@@ -188,7 +188,7 @@ def get_report_snapshot_rows(
     snapshot_id: str,
 ) -> list[dict[str, Any]]:
     ensure_report_schema(db_path)
-    with connect(db_path) as conn:
+    with _report_connect(db_path) as conn:
         rows = conn.execute(
             """
             SELECT report_date, campaign_id, campaign_name, impressions,
@@ -278,7 +278,7 @@ def test_report_storage(db_path: str | Path) -> dict[str, Any]:
     finally:
         if snapshot_id:
             try:
-                with connect(db_path) as conn:
+                with _report_connect(db_path) as conn:
                     conn.execute(
                         "DELETE FROM serp_report_rows WHERE snapshot_id = ?",
                         (snapshot_id,),
