@@ -260,12 +260,94 @@ def fetch_google_serpapi(*, query: str, location: str, country_code: str,
     }
 
 
+
+def fetch_google_serper(*, query: str, location: str, country_code: str,
+                        language: str, api_key: str) -> dict[str, Any]:
+    """Fetch Google SERP through Serper and normalize it to the shared snapshot schema."""
+    if not api_key:
+        raise SerpProviderError("Для Google задайте SERPER_API_KEY.")
+    payload: dict[str, Any] = {
+        "q": str(query),
+        "gl": str(country_code or "ru").lower(),
+        "hl": str(language or "ru").split("-")[0],
+        "num": 10,
+    }
+    # Serper supports location customization; keep the configured target location
+    # so city-level targets do not silently become country-only checks.
+    if str(location or "").strip():
+        payload["location"] = str(location).strip()
+    result = _http_json(
+        "https://google.serper.dev/search",
+        method="POST",
+        headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+        payload=payload,
+        timeout=45,
+    )
+    if result.get("error"):
+        raise _provider_error(result, "Serper Google API вернул ошибку")
+    organic: list[dict[str, Any]] = []
+    for index, item in enumerate(result.get("organic") or [], start=1):
+        link = _clean(item.get("link"))
+        domain = _domain(link)
+        if not domain:
+            continue
+        organic.append({
+            "domain": domain, "url": link, "title": _clean(item.get("title")),
+            "snippet": _clean(item.get("snippet")), "position": item.get("position", index),
+            "ad_text": "", "advertiser": "", "display_url": domain,
+        })
+    ads: list[dict[str, Any]] = []
+    seen_ads: set[str] = set()
+    for index, item in enumerate(result.get("ads") or [], start=1):
+        link = _clean(item.get("link") or item.get("trackingLink") or item.get("tracking_link"))
+        domain = _domain(link)
+        if not domain or link in seen_ads:
+            continue
+        seen_ads.add(link)
+        title = _clean(item.get("title"))
+        description = _clean(item.get("description") or item.get("snippet"))
+        displayed = _clean(item.get("displayedLink") or item.get("displayed_link") or domain)
+        ads.append({
+            "domain": domain, "url": link, "title": title,
+            "snippet": description, "ad_text": " ".join(filter(None, [title, description])),
+            "advertiser": displayed, "display_url": displayed,
+            "position": item.get("position", index),
+        })
+    return {
+        "provider": "serper_google",
+        "http_status": result.get("_http_status"),
+        "organic": organic[:100], "ads": ads[:50],
+        "raw_result_count": len(organic) + len(ads),
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "warnings": [],
+        "provider_metadata": {
+            "search_parameters": result.get("searchParameters") or {},
+            "ads_field_present": "ads" in result,
+        },
+    }
+
+
+
 def _secret_value(secrets: Any, key: str) -> str:
     try:
         value = secrets.get(key, "")
     except Exception:
         value = ""
     return str(value or os.getenv(key, ""))
+
+
+
+def get_google_provider_name(secrets: Any) -> str:
+    """Resolve the configured Google provider without silently switching to a paid fallback."""
+    configured = _secret_value(secrets, "GOOGLE_SERP_PROVIDER").strip().lower()
+    if configured in {"serper", "serpapi"}:
+        return configured
+    if configured:
+        raise SerpProviderError("GOOGLE_SERP_PROVIDER должен быть serper или serpapi.")
+    if _secret_value(secrets, "SERPER_API_KEY"):
+        return "serper"
+    return "serpapi"
+
 
 
 def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
@@ -279,9 +361,18 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
             folder_id=_secret_value(secrets, "YANDEX_SEARCH_FOLDER_ID"),
         )
     if engine == "google":
+        location_name = str(target.get("location_name") or "")
+        location = SERPAPI_LOCATION_FALLBACKS.get(location_name.strip().lower(), location_name)
+        provider_name = get_google_provider_name(secrets)
+        if provider_name == "serper":
+            return fetch_google_serper(
+                query=target["keyword"], location=location,
+                country_code=target.get("country_code") or "ru",
+                language=target.get("language") or "ru",
+                api_key=_secret_value(secrets, "SERPER_API_KEY"),
+            )
         return fetch_google_serpapi(
-            query=target["keyword"],
-            location=SERPAPI_LOCATION_FALLBACKS.get(str(target.get("location_name") or "").strip().lower(), target["location_name"]),
+            query=target["keyword"], location=location,
             country_code=target.get("country_code") or "ru",
             language=target.get("language") or "ru",
             api_key=_secret_value(secrets, "SERPAPI_API_KEY"),
