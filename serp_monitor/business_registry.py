@@ -24,6 +24,43 @@ DEFAULT_BUSINESSES = (
     },
 )
 
+# Additional websites tracked under the existing ArmavirteleRemont business.
+DEFAULT_BUSINESS_SITES = (
+    {
+        "business_slug": "armavirtele-remont",
+        "url": "https://armavirteleremont.github.io/remontledtv/",
+        "label": "GitHub Pages — основной сайт",
+        "site_type": "website",
+        "priority": 1,
+        "is_primary": True,
+    },
+    {
+        "business_slug": "armavirtele-remont",
+        "url": "http://parfiloff.wixsite.com/armavirteleremont",
+        "label": "Wix — дополнительный сайт",
+        "site_type": "website",
+        "priority": 2,
+        "is_primary": False,
+    },
+    {
+        "business_slug": "armavirtele-remont",
+        "url": "https://armavirteleremont-tuapsinskaja-503.clients.site/",
+        "label": "Clients.site — Туапсинская",
+        "site_type": "business_landing",
+        "priority": 3,
+        "is_primary": False,
+    },
+    {
+        "business_slug": "armavirtele-remont",
+        "url": "https://remontledtv.clients.site/",
+        "label": "Clients.site — remontledtv",
+        "site_type": "business_landing",
+        "priority": 4,
+        "is_primary": False,
+    },
+)
+
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
