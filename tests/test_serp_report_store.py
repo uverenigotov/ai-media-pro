@@ -101,7 +101,7 @@ class ZmeelovReportStoreTests(unittest.TestCase):
         self.assertEqual(get_report_snapshot_rows(self.db_path, snapshot_id), [])
 
     def test_snapshot_history_limit_is_clamped_to_at_least_one(self):
-        first_id = save_report_snapshot(
+        save_report_snapshot(
             self.db_path,
             date_from="2026-12-01",
             date_to="2026-12-01",
@@ -118,10 +118,10 @@ class ZmeelovReportStoreTests(unittest.TestCase):
 
         result = list_report_snapshots(self.db_path, limit=0)
         self.assertEqual(len(result), 1)
-        self.assertIn(result[0]["snapshot_id"], {first_id, result[0]["snapshot_id"]})
+        self.assertIn(result[0]["report_name"], {"first", "second"})
 
     def test_numeric_normalization_handles_commas_empty_values_and_invalid_values(self):
-        self.assertEqual(_number("1 234".replace(" ", ""), integer=True), 1234)
+        self.assertEqual(_number("1 234", integer=True), 1234)
         self.assertEqual(_number("12,345"), "12.345")
         self.assertIsNone(_number(""))
         self.assertIsNone(_number("--"))
