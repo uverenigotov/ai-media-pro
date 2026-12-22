@@ -32,8 +32,8 @@ def _http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None 
                 body = exc.read(2048).decode("utf-8", errors="replace")
                 parsed_error = json.loads(body) if body.strip().startswith("{") else {}
                 provider_message = _clean(parsed_error.get("error") or parsed_error.get("message") or "")
-                provider_message = re.sub(r"https?://\\S+", "[адрес скрыт]", provider_message)
-                provider_message = re.sub(r"(?i)(api[_ -]?key|token|secret)\\s*[:=]\\s*\\S+", r"\\1=[скрыто]", provider_message)
+                provider_message = re.sub(r"https?://\S+", "[адрес скрыт]", provider_message)
+                provider_message = re.sub(r"(?i)(api[_ -]?key|token|secret)\s*[:=]\s*\S+", r"\1=[скрыто]", provider_message)
                 if provider_message:
                     detail += f": {provider_message[:240]}"
             except Exception:

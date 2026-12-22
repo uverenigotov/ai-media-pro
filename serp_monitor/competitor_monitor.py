@@ -689,49 +689,6 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     journal = list_serp_run_journal(db_path, selected_target_id)
     st.markdown("#### Полный журнал запусков")
     if journal:
-        st.dataframe([{
-            "Начало": row["started_at"], "Статус": row["status"],
-            "HTTP": row["http_status"] or "—", "Источник": row["provider"],
-            "Органика": row["organic_count"], "Реклама": row["ad_count"],
-            "Время, мс": row["duration_ms"], "Тип ошибки": row["error_type"],
-            "Причина": row["error_message"],
-        } for row in journal], use_container_width=True, hide_index=True)
-    else:
-        st.caption("Журнал появится после следующего запуска сканирования.")
-    snapshots = list_serp_snapshots(db_path, selected_target_id)
-    st.markdown("#### Паспорта SERP-снимков")
-    if snapshots:
-        st.dataframe([{
-            "Снимок": row["snapshot_id"][:12], "Дата": row["captured_at"],
-            "Запрос": row["query_text"], "Регион": row["location_name"],
-            "Поиск": row["search_engine"], "Источник": row["provider"],
-            "HTTP": row["http_status"] or "—", "Органика": row["organic_count"],
-            "Реклама": row["ad_count"], "Достоверность": row["reliability"],
-        } for row in snapshots], use_container_width=True, hide_index=True)
-        with st.expander("Результаты последнего снимка"):
-            latest = snapshots[0]
-            st.dataframe([{
-                "Тип": row["result_type"], "Позиция": row["position"],
-                "Домен": row["domain"], "Сайт компании": "Да" if row["is_owned"] else "Нет",
-                "Заголовок": row["result_title"], "URL": row["result_url"],
-                "Текст": row["ad_text"] or row["snippet"],
-            } for row in latest["results"]], use_container_width=True, hide_index=True)
-    owned_rows = [row for row in list_owned_site_observations(db_path)
-                  if int(row["target_id"]) == int(selected_target_id)]
-    st.markdown("#### Позиции собственных сайтов")
-    if owned_rows:
-        st.dataframe([{
-            "Сайт": row["site_label"] or row["site_url"], "Запрос": row["keyword"],
-            "Позиция": row["position"], "Дата": row["checked_at"],
-            "Поиск": row["search_engine"], "Страница": row["page_url"],
-        } for row in owned_rows], use_container_width=True, hide_index=True)
-    else:
-        st.caption("Собственные сайты пока не обнаружены в органической выдаче по выбранному запросу.")
-
-    from .snapshot_store import list_serp_run_journal, list_serp_snapshots, list_owned_site_observations
-    journal = list_serp_run_journal(db_path, selected_target_id)
-    st.markdown("#### Полный журнал запусков")
-    if journal:
         st.dataframe([{"Начало":r["started_at"],"Статус":r["status"],"HTTP":r["http_status"] or "—",
           "Источник":r["provider"],"Органика":r["organic_count"],"Реклама":r["ad_count"],
           "Время, мс":r["duration_ms"],"Тип ошибки":r["error_type"],"Причина":r["error_message"]}
