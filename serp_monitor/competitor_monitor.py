@@ -410,7 +410,7 @@ def import_chatgpt_snapshot(
         raw_payload = payload.lstrip("\ufeff").strip()
         # Accept a JSON object pasted either directly or inside a Markdown code fence.
         fenced = re.fullmatch(
-            r"```[^\\r\\n]*[\\r\\n]+(.*?)[\\r\\n]*```",
+            r"```[^\r\n]*[\r\n]+(.*?)[\r\n]*```",
             raw_payload,
             flags=re.DOTALL,
         )
