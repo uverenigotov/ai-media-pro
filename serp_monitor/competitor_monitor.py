@@ -407,7 +407,7 @@ def import_chatgpt_snapshot(
     canonical SERP endpoint or measured a reproducible rank.
     """
     if isinstance(payload, str):
-        raw_payload = payload.lstrip("\\ufeff").strip()
+        raw_payload = payload.lstrip("\ufeff").strip()
         # Accept a JSON object pasted either directly or inside a Markdown code fence.
         fenced = re.fullmatch(
             r"```[^\\r\\n]*[\\r\\n]+(.*?)[\\r\\n]*```",
