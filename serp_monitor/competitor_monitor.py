@@ -400,16 +400,17 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
 
 
 def import_chatgpt_snapshot(
-    db_path: str | Path, target: dict[str, Any] | None, payload: str | dict[str, Any]
+    db_path: str | Path, target: dict[str, Any], payload: str | dict[str, Any]
 ) -> dict[str, Any]:
-    """Legacy compatibility entry point for generic snapshot import.
+    """Import a structured, ChatGPT-assisted SERP observation for one configured target.
 
-    The selected target is intentionally ignored. Snapshot metadata comes only
-    from the imported payload and is stored in target-independent cache tables.
-    The Streamlit UI uses the one-click Neon receiver sync instead of JSON paste.
+    This is an assisted/manual source, not a claim that ChatGPT queried the provider's
+    canonical SERP endpoint or measured a reproducible rank.
     """
+    ensure_competitor_schema(db_path)
     if isinstance(payload, str):
         raw_payload = payload.lstrip("\ufeff").strip()
+        # Accept a JSON object pasted either directly or inside a Markdown code fence.
         fenced = re.fullmatch(
             r"```[^\r\n]*[\r\n]+(.*?)[\r\n]*```",
             raw_payload,
@@ -420,70 +421,190 @@ def import_chatgpt_snapshot(
         try:
             data = json.loads(raw_payload)
         except json.JSONDecodeError as original_error:
+            # ChatGPT often wraps the JSON in a short explanation. Accept exactly
+            # one complete JSON object embedded in that text; reject ambiguous input.
             decoder = json.JSONDecoder()
             candidates = []
             for offset, char in enumerate(raw_payload):
                 if char != "{":
                     continue
                 try:
-                    candidate, _ = decoder.raw_decode(raw_payload[offset:])
+                    candidate, end = decoder.raw_decode(raw_payload[offset:])
                 except json.JSONDecodeError:
                     continue
-                if isinstance(candidate, dict) and (
-                    "organic" in candidate or "ads" in candidate
-                ):
+                if isinstance(candidate, dict) and {"query", "organic"}.issubset(candidate):
                     candidates.append(candidate)
-            if len(candidates) != 1:
+            if len(candidates) == 1:
+                data = candidates[0]
+            elif len(candidates) > 1:
                 raise ValueError(
-                    "Не удалось однозначно распознать один снимок. "
-                    "Используйте кнопку автоматического импорта из ChatGPT."
+                    "В тексте найдено несколько JSON-объектов. Оставьте один снимок "
+                    "или вставьте только JSON."
                 ) from original_error
-            data = candidates[0]
+            else:
+                raise ValueError(
+                    f"Не удалось найти корректный JSON-объект. "
+                    f"Ошибка исходного разбора: строка {original_error.lineno}, "
+                    f"позиция {original_error.colno}. Вставьте объект с полями "
+                    "query, location, search_engine, organic и ads."
+                ) from original_error
+        except TypeError as exc:
+            raise ValueError("Снимок должен быть текстом JSON.") from exc
     elif isinstance(payload, dict):
         data = payload
     else:
-        raise ValueError("Снимок должен быть объектом или текстом.")
+        raise ValueError("Снимок должен быть JSON-объектом.")
+
     if not isinstance(data, dict):
-        raise ValueError("Снимок должен быть объектом.")
-    organic = data.get("organic") or []
-    ads = data.get("ads") or []
-    if not isinstance(organic, list) or not isinstance(ads, list):
-        raise ValueError("Списки результатов снимка имеют неверный формат.")
-    checked_at = str(data.get("checked_at") or _now()).strip()
-    snapshot_id = str(data.get("snapshot_id") or uuid.uuid4().hex)
-    entry = {
-        "snapshot_id": snapshot_id,
-        "target": {
-            "business_slug": str(data.get("business_slug") or ""),
-            "query": str(data.get("query") or ""),
-            "location": str(data.get("location") or data.get("region") or ""),
-            "country_code": str(data.get("country_code") or ""),
-            "search_engine": str(data.get("search_engine") or data.get("engine") or ""),
-            "language": str(data.get("language") or ""),
-        },
-        "snapshot": {
-            "checked_at": checked_at,
-            "organic": organic,
-            "ads": ads,
-            "raw_result_count": int(data.get("raw_result_count") or len(organic) + len(ads)),
-        },
-        "provider": str(data.get("provider") or "chatgpt_assisted"),
-        "status": "partial",
-        "reliability": "unverified_assistant_observation",
-        "metadata": {"collection_method": "manual_compatibility_import"},
+        raise ValueError("Корневой элемент снимка должен быть JSON-объектом.")
+
+    expected = {
+        "query": str(target.get("keyword") or "").strip(),
+        "location": str(target.get("location_name") or "").strip(),
+        "country_code": str(target.get("country_code") or "").strip().upper(),
+        "search_engine": str(target.get("search_engine") or "").strip().lower(),
     }
-    cached = cache_neon_assisted_snapshots(db_path, [entry])
+    supplied = {
+        "query": str(data.get("query") or "").strip(),
+        "location": str(data.get("location") or "").strip(),
+        "country_code": str(data.get("country_code") or "").strip().upper(),
+        "search_engine": str(data.get("search_engine") or "").strip().lower(),
+    }
+    for field, expected_value in expected.items():
+        if supplied[field] and supplied[field] != expected_value:
+            raise ValueError(
+                f"Снимок относится к другой цели: поле «{field}» не совпадает "
+                "с выбранным запросом/регионом."
+            )
+    if supplied["search_engine"] and supplied["search_engine"] not in {"yandex", "google"}:
+        raise ValueError("Поисковая система должна быть yandex или google.")
+
+    checked_at = str(data.get("checked_at") or _now()).strip()
+    try:
+        datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Дата checked_at должна быть в формате ISO 8601.") from exc
+
+    source = "chatgpt_assisted"
+    counts = {"organic": 0, "ad": 0}
+    prepared: list[dict[str, Any]] = []
+    for result_type, key in (("organic", "organic"), ("ad", "ads")):
+        items = data.get(key) or []
+        if not isinstance(items, list):
+            raise ValueError(f"Поле «{key}» должно быть массивом.")
+        if len(items) > 100:
+            raise ValueError(f"В поле «{key}» допускается не более 100 результатов.")
+        for index, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                raise ValueError(f"Элемент {index} в «{key}» должен быть объектом.")
+            url = str(item.get("url") or item.get("link") or "").strip()
+            if not url:
+                continue
+            normalize_domain(url)
+            try:
+                position = int(item.get("position", index))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Некорректная позиция в «{key}», элемент {index}.") from exc
+            if position < 1:
+                raise ValueError(f"Позиция в «{key}» должна быть положительной.")
+            prepared.append({
+                "result_type": result_type,
+                "url": url,
+                "position": position,
+                "title": str(item.get("title") or "").strip(),
+                "snippet": str(item.get("snippet") or item.get("description") or "").strip(),
+                "advertiser": str(item.get("advertiser") or item.get("advertiser_name") or "").strip(),
+                "ad_text": str(item.get("ad_text") or "").strip(),
+                "display_url": str(item.get("display_url") or "").strip(),
+            })
+            counts[result_type] += 1
+
+    if counts["organic"] + counts["ad"] == 0:
+        raise ValueError("В снимке нет результатов с корректными URL.")
+
+    from .snapshot_store import is_owned_site_url
+    for item in prepared:
+        # Keep company-owned organic URLs in the snapshot, not in competitor observations.
+        if item["result_type"] == "organic" and is_owned_site_url(
+            db_path, int(target["business_id"]), item["url"]
+        ):
+            continue
+        advertiser = item["advertiser"]
+        title = item["title"]
+        record_competitor_observation(
+            db_path,
+            target_id=int(target["target_id"]),
+            result_type=item["result_type"],
+            website=item["url"],
+            position=item["position"],
+            source=source,
+            display_name=advertiser or title,
+            page_url=item["url"],
+            result_title=title,
+            snippet=item["snippet"],
+            ad_text=item["ad_text"],
+            advertiser_name=advertiser,
+            display_url=item["display_url"],
+            checked_at=checked_at,
+            metadata={
+                "collection_method": "chatgpt_assisted_import",
+                "search_engine": expected["search_engine"],
+                "query": expected["query"],
+                "location": expected["location"],
+                "country_code": expected["country_code"],
+                "rank_reliability": "unverified_assistant_observation",
+            },
+        )
+
+    from .snapshot_store import save_assisted_serp_snapshot
+    assisted_snapshot = {
+        "checked_at": checked_at,
+        "organic": [{
+            "position": item["position"], "url": item["url"], "title": item["title"],
+            "snippet": item["snippet"], "ad_text": item["ad_text"],
+            "advertiser": item["advertiser"], "display_url": item["display_url"],
+        } for item in prepared if item["result_type"] == "organic"],
+        "ads": [{
+            "position": item["position"], "url": item["url"], "title": item["title"],
+            "snippet": item["snippet"], "ad_text": item["ad_text"],
+            "advertiser": item["advertiser"], "display_url": item["display_url"],
+        } for item in prepared if item["result_type"] == "ad"],
+    }
+    saved_snapshot = save_assisted_serp_snapshot(
+        db_path, target=target, snapshot=assisted_snapshot, provider=source
+    )
+
+    record_competitor_run(
+        db_path,
+        target_id=int(target["target_id"]),
+        provider=source,
+        status="partial",
+        organic_count=counts["organic"],
+        ad_count=counts["ad"],
+        checked_at=checked_at,
+        metadata={
+            "collection_method": "chatgpt_assisted_import",
+            "search_engine": expected["search_engine"],
+            "query": expected["query"],
+            "location": expected["location"],
+            "country_code": expected["country_code"],
+            "warning": "Ассистированный снимок; не является воспроизводимым замером позиции API.",
+        },
+    )
+    neon_sync = saved_snapshot.get("neon_sync") or {"status": "not_reported"}
     return {
         "status": "partial",
-        "organic_count": len(organic),
-        "ad_count": len(ads),
-        "source": entry["provider"],
-        "snapshot_id": snapshot_id,
-        "local_saved": cached["imported"] == 1 or cached["duplicates"] == 1,
-        "neon_sync": {"status": "not_attempted"},
-        "warning": "Вспомогательное наблюдение; не является подтверждённым замером API.",
+        "organic_count": counts["organic"],
+        "ad_count": counts["ad"],
+        "source": source,
+        "snapshot_id": saved_snapshot.get("snapshot_id", ""),
+        "local_saved": True,
+        "neon_sync": neon_sync,
+        "warning": (
+            "Снимок ChatGPT сохранён как вспомогательное наблюдение, не как подтверждённая "
+            "позиция SERP API."
+        ),
     }
-
 
 def cache_neon_assisted_snapshots(
     db_path: str | Path, snapshots: list[dict[str, Any]]
