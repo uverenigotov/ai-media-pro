@@ -83,10 +83,11 @@ def mirror_run(db_path, *, run_key, target, provider, status, started_at, finish
                duration_ms=0, http_status=None, organic_count=0, ad_count=0,
                error_type="", error_message="", metadata=None) -> dict[str, str]:
     try:
-        conn = _connection(db_path)
-        if conn is None:
+        from publishing.store import get_database_provider
+        if get_database_provider() != "neon_postgresql":
             return {"status": "not_configured"}
         ensure_neon_serp_schema(db_path)
+        conn = _connection(db_path)
         with conn:
             conn.execute("""INSERT INTO zmeelov_serp_run_journal
               (run_key,target_key,business_slug,query_text,location_name,country_code,search_engine,
