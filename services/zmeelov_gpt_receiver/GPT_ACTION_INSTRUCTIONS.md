@@ -23,7 +23,7 @@ It is not a provider-measured ranking and must not be mixed with Serper Google m
 3. In **Actions**, choose **Create new action**.
 4. Paste the complete contents of `openapi.yaml` into the schema editor.
 5. Set Authentication to **API Key** → **Bearer**.
-6. Enter the same value configured as the Neon Function secret `ZMELOV_RECEIVER_TOKEN`. Never place the token in this repository, GPT instructions, or a public document.
+6. Enter the exact `ZMELOV_RECEIVER_TOKEN` value created for the Neon Function. Keep it only in the Neon Function secret store and the GPT Action's encrypted Authentication settings; do not put it in repository files, GPT instructions, or public documents.
 7. Save and test `checkZmeelovReceiver`. It should return `ok: true`.
 
 The Action schema intentionally contains no credential. The bearer token is supplied through the GPT editor's encrypted Action authentication settings.
@@ -49,12 +49,7 @@ The Action transports observations; it does not itself fetch Yandex SERPs. The G
 
 ## Deployment and secret checks
 
-The receiver endpoint is deployed separately from the existing Yandex Cloud function. Before testing writes, verify in Neon that the function has both:
-
-- `DATABASE_URL` (Neon-managed branch connection)
-- `ZMELOV_RECEIVER_TOKEN` (write-only secret)
-
-The token entered in the GPT Action's Bearer authentication must match the Neon secret exactly. Do not paste the token into chat or commit it to GitHub.
+The receiver endpoint is deployed separately from the existing Yandex Cloud function. Before testing writes, verify that the function has `ZMELOV_RECEIVER_TOKEN` (write-only secret). Neon automatically injects `DATABASE_URL` for this PostgreSQL-enabled branch; it does not need to be added manually. The token entered in the GPT Action's Bearer authentication must match the Neon secret exactly. Never commit it to GitHub or put it in GPT instructions.
 
 ## Endpoint
 
