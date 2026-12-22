@@ -448,10 +448,16 @@ def migrate_sqlite_to_postgres(db_path: str | Path) -> dict[str, int]:
                     'INSERT INTO "' + table + '" (' + column_sql + ') VALUES (' + placeholders + ') '
                     "ON CONFLICT DO NOTHING"
                 )
-                destination.executemany(
-                    insert_sql,
-                    [tuple(row[name] for name in columns) for row in rows],
-                )
+                # Keep the migration compatible with every connection
+                # implementation: psycopg exposes batch execution on Cursor,
+                # while the shared store contract guarantees execute().
+                # Migration is a one-time operation, so predictable single-row
+                # writes are preferred over relying on executemany on Connection.
+                for row in rows:
+                    destination.execute(
+                        insert_sql,
+                        tuple(row[name] for name in columns),
+                    )
         finally:
             source.close()
 
