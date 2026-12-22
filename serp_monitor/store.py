@@ -128,14 +128,17 @@ def save_report_snapshot(
             ),
         )
         if clean_rows:
-            conn.executemany(
-                """
+            insert_sql = """
                 INSERT INTO serp_report_rows
                     (snapshot_id, report_date, campaign_id, campaign_name,
                      impressions, clicks, cost, ctr, avg_cpc, raw_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
+            """
+            # Use the adapter's single-row execute API. This avoids depending
+            # on executemany being exposed by a raw psycopg Connection.
+            for row in clean_rows:
+                conn.execute(
+                    insert_sql,
                     (
                         snapshot_id,
                         str(row.get("Date") or ""),
@@ -147,10 +150,8 @@ def save_report_snapshot(
                         _number(row.get("Ctr")),
                         _number(row.get("AvgCpc")),
                         json.dumps(row, ensure_ascii=False, default=str),
-                    )
-                    for row in clean_rows
-                ],
-            )
+                    ),
+                )
     return snapshot_id
 
 

@@ -84,13 +84,17 @@ class ZmeelovReportStoreTests(unittest.TestCase):
             )
 
         self.assertTrue(snapshot_id)
-        self.assertEqual(len(raw.cursor_instance.batch_calls), 1)
-        statement, parameters = raw.cursor_instance.batch_calls[0]
+        insert_calls = [
+            (statement, parameters)
+            for statement, parameters in raw.statements
+            if "INSERT INTO serp_report_rows" in statement
+        ]
+        self.assertEqual(len(insert_calls), 1)
+        statement, parameters = insert_calls[0]
         self.assertIn("VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", statement)
-        self.assertEqual(len(parameters), 1)
-        self.assertEqual(parameters[0][0], snapshot_id)
-        self.assertEqual(parameters[0][1:4], ("2026-12-14", "711025225", "Армавиртелеремонт"))
-        self.assertEqual(parameters[0][4:6], (12, 3))
+        self.assertEqual(parameters[0], snapshot_id)
+        self.assertEqual(parameters[1:4], ("2026-12-14", "711025225", "Армавиртелеремонт"))
+        self.assertEqual(parameters[4:6], (12, 3))
 
     def test_save_snapshot_persists_metadata_rows_and_raw_report_data(self):
         source_rows = [
