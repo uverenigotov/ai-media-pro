@@ -18,17 +18,21 @@ class ZmeelovBusinessSitesTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_seeds_four_armavir_sites_idempotently_and_keeps_github_primary(self):
+    def test_seeds_five_project_sites_idempotently_and_keeps_primary_per_project(self):
         ensure_business_schema(self.db_path)
         first = list_business_sites(self.db_path)
         ensure_business_schema(self.db_path)
         second = list_business_sites(self.db_path)
-        self.assertEqual(len(first), 4)
-        self.assertEqual(len(second), 4)
-        self.assertEqual({row["business_slug"] for row in second}, {"armavirtele-remont"})
-        primary = [row for row in second if row["is_primary"]]
-        self.assertEqual(len(primary), 1)
-        self.assertEqual(primary[0]["url"], "https://armavirteleremont.github.io/remontledtv/")
+        self.assertEqual(len(first), 5)
+        self.assertEqual(len(second), 5)
+        armavir = [row for row in second if row["business_slug"] == "armavirtele-remont"]
+        vibe = [row for row in second if row["business_slug"] == "vibe-coding"]
+        self.assertEqual(len(armavir), 4)
+        self.assertEqual(len(vibe), 1)
+        self.assertEqual([row["url"] for row in armavir if row["is_primary"]],
+                         ["https://armavirteleremont.github.io/remontledtv/"])
+        self.assertEqual([row["url"] for row in vibe if row["is_primary"]],
+                         ["https://uverenigotov.github.io/vibe-coding/"])
         self.assertEqual(
             {row["url"] for row in second},
             {
@@ -36,14 +40,17 @@ class ZmeelovBusinessSitesTests(unittest.TestCase):
                 "http://parfiloff.wixsite.com/armavirteleremont",
                 "https://armavirteleremont-tuapsinskaja-503.clients.site/",
                 "https://remontledtv.clients.site/",
+                "https://uverenigotov.github.io/vibe-coding/",
             },
         )
 
     def test_filter_by_business_id(self):
         ensure_business_schema(self.db_path)
         all_sites = list_business_sites(self.db_path)
-        armavir_id = all_sites[0]["business_id"]
+        armavir_id = next(row["business_id"] for row in all_sites if row["business_slug"] == "armavirtele-remont")
+        vibe_id = next(row["business_id"] for row in all_sites if row["business_slug"] == "vibe-coding")
         self.assertEqual(len(list_business_sites(self.db_path, armavir_id)), 4)
+        self.assertEqual(len(list_business_sites(self.db_path, vibe_id)), 1)
         self.assertEqual(list_business_sites(self.db_path, 99999), [])
 
 

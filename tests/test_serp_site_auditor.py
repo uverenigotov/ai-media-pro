@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import serp_monitor.site_auditor as site_auditor
 from pathlib import Path
 
 from serp_monitor.business_registry import ensure_business_schema, list_business_sites
@@ -62,6 +65,13 @@ class ZmeelovSiteAuditTests(unittest.TestCase):
                 "canonical": url, "robots": "robots.txt проверен.",
                 "sitemap": "найден", "meta_robots": "index,follow",
                 "lang": "ru", "truncated": False,
+                "internal_pages": [{
+                    "url": url.rstrip("/") + "/service/", "status": "ok", "http_status": 200,
+                    "title": "Ремонт телевизоров — услуги", "description": "Диагностика и ремонт",
+                    "h1": ["Ремонт телевизоров"], "h2": [], "h3": [],
+                    "text": "Ремонт телевизоров диагностика мастер", "canonical": url.rstrip("/") + "/service/",
+                    "meta_robots": "index,follow", "lang": "ru", "robots": "robots.txt проверен.",
+                }],
             }
 
         report = audit_registered_sites(self.db_path, sites, fetcher=fake_fetch)
@@ -70,7 +80,31 @@ class ZmeelovSiteAuditTests(unittest.TestCase):
         self.assertEqual(len(list_site_audit_runs(self.db_path)), 1)
         saved = list_site_audit_pages(self.db_path, report["run_id"])
         self.assertEqual(len(saved), 5)
+        self.assertTrue(saved[0]["report"]["internal_pages"])
+        self.assertIn("relevance", saved[0]["report"]["internal_pages"][0])
+        self.assertIn("recommendations", saved[0]["report"]["internal_pages"][0])
         self.assertEqual({row["url"] for row in list_business_sites(self.db_path)}, before_urls)
+
+
+    @patch.object(site_auditor, "_validate_public_url", side_effect=lambda value: value)
+    @patch.object(site_auditor, "_read_url")
+    def test_sitemap_discovery_is_same_host_and_bounded(self, read_url, _validate):
+        read_url.return_value = {
+            "status_code": 200,
+            "content": (
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                '<url><loc>https://example.test/service/</loc></url>'
+                '<url><loc>https://example.test/prices/</loc></url>'
+                '<url><loc>https://example.test/about/</loc></url>'
+                '<url><loc>https://other.test/escape/</loc></url>'
+                '</urlset>'
+            ),
+        }
+        with patch.object(site_auditor, "MAX_SITEMAP_PAGES", 2):
+            status, urls = site_auditor._sitemap_page_urls("https://example.test/")
+        self.assertIn("лимит 2", status)
+        self.assertEqual(urls, ["https://example.test/service/", "https://example.test/prices/"])
+        self.assertEqual(read_url.call_count, 1)
 
     def test_fetch_error_is_saved_as_partial_report(self):
         sites = list_business_sites(self.db_path)[:1]

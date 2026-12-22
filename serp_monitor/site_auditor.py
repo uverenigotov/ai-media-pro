@@ -9,6 +9,7 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any, Callable
 
 
 MAX_PAGE_BYTES = 1_500_000
+MAX_SITEMAP_PAGES = 8
 REQUEST_TIMEOUT = 8
 USER_AGENT = "AI-MEDIA-PRO-Zmeelov-Audit/1.0 (+https://github.com/uverenigotov/ai-media-pro)"
 LOCAL_KEYWORDS = (
@@ -134,7 +136,7 @@ def _robots_policy(base_url: str) -> tuple[bool, str]:
         # The longest matching rule wins; Allow wins ties.
         kind, _ = max(matches, key=lambda item: (len(item[1]), item[0] == "allow"))
         if kind == "disallow":
-            return False, "robots.txt запрещает проверку главной страницы; HTML не запрашивался."
+            return False, "robots.txt запрещает проверку этой страницы; HTML не запрашивался."
     return True, "robots.txt проверен."
 
 
@@ -223,16 +225,95 @@ def _relevance(text: str, business_name: str = "", category: str = "", region: s
     return {"score": score, "matched_terms": found, "context_terms": terms}
 
 
-def _sitemap_status(base_url: str) -> str:
-    parsed = urllib.parse.urlsplit(base_url)
-    sitemap_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "/sitemap.xml", "", ""))
+def _sitemap_page_urls(base_url: str) -> tuple[str, list[str]]:
+    """Read a bounded set of same-host page URLs from sitemap.xml."""
+    parsed_base = urllib.parse.urlsplit(base_url)
+    sitemap_url = urllib.parse.urlunsplit((parsed_base.scheme, parsed_base.netloc, "/sitemap.xml", "", ""))
     try:
-        result = _read_url(sitemap_url)
-        if result["status_code"] == 200 and ("<urlset" in result["content"].lower() or "<sitemapindex" in result["content"].lower()):
-            return "найден"
-        return f"HTTP {result['status_code']}"
+        sitemap = _read_url(sitemap_url)
+        if sitemap["status_code"] != 200:
+            return f"HTTP {sitemap['status_code']}", []
+        root = ET.fromstring(sitemap["content"])
+        root_name = root.tag.rsplit("}", 1)[-1].lower()
+        sitemap_documents = [sitemap["content"]]
+        if root_name == "sitemapindex":
+            sitemap_documents = []
+            for node in list(root)[:2]:
+                if node.tag.rsplit("}", 1)[-1].lower() != "sitemap":
+                    continue
+                loc = next((child.text for child in list(node)
+                            if child.tag.rsplit("}", 1)[-1].lower() == "loc" and child.text), "")
+                if not loc:
+                    continue
+                child_url = urllib.parse.urljoin(sitemap_url, loc.strip())
+                if urllib.parse.urlsplit(child_url).hostname != parsed_base.hostname:
+                    continue
+                child = _read_url(child_url)
+                if child["status_code"] == 200:
+                    sitemap_documents.append(child["content"])
+        elif root_name != "urlset":
+            return "формат sitemap не распознан", []
+
+        found: list[str] = []
+        seen: set[str] = set()
+        for document in sitemap_documents:
+            try:
+                document_root = ET.fromstring(document)
+            except ET.ParseError:
+                continue
+            for node in document_root.iter():
+                if node.tag.rsplit("}", 1)[-1].lower() != "loc" or not node.text:
+                    continue
+                candidate = urllib.parse.urldefrag(urllib.parse.urljoin(sitemap_url, node.text.strip()))[0]
+                parts = urllib.parse.urlsplit(candidate)
+                if parts.hostname != parsed_base.hostname or parts.scheme.lower() not in {"http", "https"} or parts.query:
+                    continue
+                try:
+                    candidate = _validate_public_url(candidate)
+                except ValueError:
+                    continue
+                if candidate.rstrip("/") == base_url.rstrip("/") or candidate in seen:
+                    continue
+                seen.add(candidate)
+                found.append(candidate)
+                if len(found) >= MAX_SITEMAP_PAGES:
+                    return f"найден · внутренних URL в выборке: {len(found)} (лимит {MAX_SITEMAP_PAGES})", found
+        return f"найден · внутренних URL: {len(found)}", found
     except Exception as exc:
-        return f"ошибка проверки: {exc}"
+        return f"ошибка проверки: {type(exc).__name__}: {exc}", []
+
+
+def _fetch_internal_page(url: str) -> dict[str, Any]:
+    allowed, robots_note = _robots_policy(url)
+    if not allowed:
+        return {"url": url, "status": "robots_blocked", "http_status": None,
+                "robots": robots_note, "title": "", "description": "",
+                "canonical": "", "meta_robots": "", "lang": "",
+                "h1": [], "h2": [], "h3": [], "text": ""}
+    page = _read_url(url)
+    if page["status_code"] < 200 or page["status_code"] >= 400:
+        return {"url": url, "status": "http_error", "http_status": page["status_code"],
+                "robots": robots_note, "title": "", "description": "",
+                "canonical": "", "meta_robots": "", "lang": "",
+                "h1": [], "h2": [], "h3": [], "text": ""}
+    if "html" not in str(page["content_type"]).lower() and "<html" not in page["content"].lower():
+        return {"url": url, "status": "non_html", "http_status": page["status_code"],
+                "robots": robots_note, "title": "", "description": "",
+                "canonical": "", "meta_robots": "", "lang": "",
+                "h1": [], "h2": [], "h3": [], "text": ""}
+    parser = _PageParser()
+    parser.feed(page["content"])
+    return {"url": url, "status": "ok", "http_status": page["status_code"],
+            "robots": robots_note, "title": parser.title,
+            "description": parser.description, "canonical": parser.canonical,
+            "meta_robots": parser.robots, "lang": parser.lang,
+            "h1": parser.headings["h1"], "h2": parser.headings["h2"],
+            "h3": parser.headings["h3"], "text": parser.text[:12000],
+            "truncated": page["truncated"]}
+
+
+def _sitemap_status(base_url: str) -> str:
+    return _sitemap_page_urls(base_url)[0]
 
 
 def fetch_site(url: str) -> dict[str, Any]:
@@ -260,15 +341,24 @@ def fetch_site(url: str) -> dict[str, Any]:
         raise ValueError("Главная страница не вернула HTML.")
     parser = _PageParser()
     parser.feed(page["content"])
+    sitemap_status, sitemap_urls = _sitemap_page_urls(safe_url)
+    internal_pages: list[dict[str, Any]] = []
+    for internal_url in sitemap_urls:
+        try:
+            internal_pages.append(_fetch_internal_page(internal_url))
+        except Exception as exc:
+            internal_pages.append({"url": internal_url, "status": "error",
+                                   "http_status": None, "error": f"{type(exc).__name__}: {exc}",
+                                   "title": "", "description": "", "h1": [], "h2": [], "h3": [], "text": ""})
     return {
         "status": "ok", "http_status": page["status_code"], "final_url": page["final_url"],
-        "robots": robots_note, "sitemap": _sitemap_status(safe_url),
+        "robots": robots_note, "sitemap": sitemap_status,
         "title": parser.title, "description": parser.description,
         "meta_robots": parser.robots, "canonical": parser.canonical,
         "lang": parser.lang, "h1": parser.headings["h1"],
         "h2": parser.headings["h2"], "h3": parser.headings["h3"],
         "text": parser.text[:30000], "truncated": page["truncated"],
-        "content_type": page["content_type"],
+        "content_type": page["content_type"], "internal_pages": internal_pages,
     }
 
 
@@ -368,6 +458,19 @@ def audit_registered_sites(
             result.setdefault("h2", [])
             result.setdefault("h3", [])
             result.setdefault("text", "")
+            result.setdefault("internal_pages", [])
+            for internal_page in result["internal_pages"]:
+                internal_page["_business_name"] = site.get("business_name", "")
+                internal_page["_business_category"] = site.get("business_category", "")
+                internal_page["_business_region"] = site.get("business_region", "")
+                internal_page["relevance"] = _relevance(
+                    " ".join([internal_page.get("title", ""), internal_page.get("description", ""),
+                              " ".join(internal_page.get("h1", [])), " ".join(internal_page.get("h2", [])),
+                              internal_page.get("text", "")]),
+                    internal_page["_business_name"], internal_page["_business_category"],
+                    internal_page["_business_region"],
+                )
+                internal_page["recommendations"] = _recommendations(internal_page)
             result["_business_name"] = site.get("business_name", "")
             result["_business_category"] = site.get("business_category", "")
             result["_business_region"] = site.get("business_region", "")
@@ -490,7 +593,7 @@ def render_site_audit(st, db_path: str | Path) -> None:
         } for row in sites],
         use_container_width=True, hide_index=True,
     )
-    st.caption("Проверяется главная страница: HTTP/HTTPS, robots.txt, sitemap.xml, title, description, H1–H3, canonical, тематическая и региональная релевантность, сходство текстов внутри проекта. Это не замер позиций в поиске.")
+    st.caption("Проверяется главная страница и до 8 внутренних URL из sitemap.xml: HTTP/HTTPS, robots.txt, title, description, H1–H3, canonical, тематическая и региональная релевантность, сходство текстов внутри проекта. Это не замер позиций в поиске.")
     from .business_registry import list_businesses, add_business_site
     businesses = list_businesses(db_path, include_inactive=False)
     with st.expander("➕ Добавить сайт в аудит"):
@@ -543,6 +646,8 @@ def render_site_audit(st, db_path: str | Path) -> None:
             "Статус": row["status"],
             "Релевантность (эвристика)": row["relevance_score"],
             "Замечаний": len(row["report"].get("recommendations", [])),
+            "Внутренних URL": len(row["report"].get("internal_pages", [])),
+            "Успешно внутренних": sum(1 for page in row["report"].get("internal_pages", []) if page.get("status") == "ok"),
             "Title": row["report"].get("title", "")[:100],
             "H1": " | ".join(row["report"].get("h1", []))[:100],
         } for row in pages],
@@ -561,6 +666,16 @@ def render_site_audit(st, db_path: str | Path) -> None:
         st.error(selected["error"])
     for note in selected.get("recommendations", []):
         st.warning(note)
+    internal_pages = selected.get("internal_pages", [])
+    if internal_pages:
+        with st.expander(f"Внутренние страницы из sitemap.xml ({len(internal_pages)})"):
+            st.dataframe([{
+                "URL": page.get("url", ""), "HTTP": page.get("http_status") or "—",
+                "Статус": page.get("status", ""), "Title": page.get("title", "")[:100],
+                "H1": " | ".join(page.get("h1", []))[:100],
+                "Релевантность": page.get("relevance", {}).get("score", 0),
+                "Замечаний": len(page.get("recommendations", [])),
+            } for page in internal_pages], use_container_width=True, hide_index=True)
     with st.expander("История аудитов"):
         st.dataframe(
             [{
