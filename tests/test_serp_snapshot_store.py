@@ -27,6 +27,44 @@ class SerpSnapshotStoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_import_accepts_json_surrounded_by_assistant_text_and_markdown(self):
+        payload = (
+            "Готово, вот снимок выдачи:\\n"
+            "```json\\n"
+            + __import__("json").dumps({
+                "query": self.target["keyword"],
+                "location": self.target["location_name"],
+                "country_code": self.target["country_code"],
+                "search_engine": self.target["search_engine"],
+                "checked_at": "2026-12-22T21:15:00Z",
+                "organic": [{"position": 1, "url": "https://wrapped.example/"}],
+                "ads": [],
+            }, ensure_ascii=False)
+            + "\\n```\\nСнимок подготовлен для импорта."
+        )
+        result = import_chatgpt_snapshot(self.db, self.target, payload)
+        self.assertEqual(result["organic_count"], 1)
+        self.assertTrue(result["local_saved"])
+
+    def test_import_reports_neon_sync_failure_without_losing_local_snapshot(self):
+        with patch("serp_monitor.neon_history.mirror_snapshot",
+                   return_value={"status": "error", "reason": "snapshot write failed"}), \\
+             patch("serp_monitor.neon_history.mirror_run",
+                   return_value={"status": "error", "reason": "run write failed"}):
+            result = import_chatgpt_snapshot(
+                self.db, self.target, {
+                    "query": self.target["keyword"],
+                    "location": self.target["location_name"],
+                    "country_code": self.target["country_code"],
+                    "search_engine": self.target["search_engine"],
+                    "organic": [{"position": 1, "url": "https://local-fallback.example/"}],
+                    "ads": [],
+                }
+            )
+        self.assertTrue(result["local_saved"])
+        self.assertEqual(result["neon_sync"]["status"], "error")
+        self.assertEqual(len(list_serp_snapshots(self.db, self.target["target_id"])), 1)
+
     @patch("serp_monitor.serp_providers.fetch_target_serp")
     def test_saves_full_snapshot_positions_and_separates_owned_site(self, mocked):
         mocked.return_value = {
@@ -81,6 +119,9 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         }
         result = import_chatgpt_snapshot(self.db, self.target, payload)
         self.assertEqual(result["status"], "partial")
+        self.assertTrue(result["local_saved"])
+        self.assertEqual(result["neon_sync"]["status"], "not_configured")
+        self.assertTrue(result["snapshot_id"])
         snapshots = list_serp_snapshots(self.db, self.target["target_id"])
         self.assertEqual(len(snapshots), 1)
         self.assertEqual(snapshots[0]["reliability"], "unverified_assistant_observation")
