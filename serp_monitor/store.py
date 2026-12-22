@@ -195,28 +195,48 @@ def get_report_snapshot_rows(
     return result
 
 
+class StorageDiagnosticError(RuntimeError):
+    """Safe diagnostic failure that never includes connection details."""
+
+    pass
+
+
+def _safe_storage_error(stage: str, exc: Exception) -> str:
+    """Describe the failing operation without repr(), values, or connection data."""
+    detail = type(exc).__name__
+    if isinstance(exc, AttributeError):
+        attribute = getattr(exc, "name", None)
+        target = getattr(exc, "obj", None)
+        target_type = type(target).__name__ if target is not None else "unknown"
+        if attribute:
+            detail += f": отсутствует атрибут {attribute!r} у объекта типа {target_type}"
+    return f"Этап: {stage}. {detail}"
+
+
 def test_report_storage(db_path: str | Path) -> dict[str, Any]:
     """Verify configured DB connection and report write/read/delete round-trip.
 
     Uses a uniquely named diagnostic snapshot and removes it immediately.
     No Yandex API calls or campaign changes are performed.
     """
-    from publishing.store import test_database_connection
+    from publishing.store import test_database_connection, get_database_provider
 
-    connection = test_database_connection(db_path)
+    stage = "проверка соединения"
     snapshot_id = None
     cleanup_ok = True
-    test_row = {
-        "Date": "2000-01-01",
-        "CampaignId": "__AI_MEDIA_PRO_STORAGE_TEST__",
-        "CampaignName": "AI MEDIA PRO storage diagnostic",
-        "Impressions": 1,
-        "Clicks": 1,
-        "Cost": "0.01",
-        "Ctr": "100",
-        "AvgCpc": "0.01",
-    }
     try:
+        connection = test_database_connection(db_path)
+        stage = "создание диагностического снимка"
+        test_row = {
+            "Date": "2000-01-01",
+            "CampaignId": "__AI_MEDIA_PRO_STORAGE_TEST__",
+            "CampaignName": "AI MEDIA PRO storage diagnostic",
+            "Impressions": 1,
+            "Clicks": 1,
+            "Cost": "0.01",
+            "Ctr": "100",
+            "AvgCpc": "0.01",
+        }
         snapshot_id = save_report_snapshot(
             db_path,
             date_from="2000-01-01",
@@ -226,6 +246,7 @@ def test_report_storage(db_path: str | Path) -> dict[str, Any]:
             campaign_ids=["__AI_MEDIA_PRO_STORAGE_TEST__"],
             request_id="local-diagnostic-only",
         )
+        stage = "чтение диагностического снимка"
         saved_rows = get_report_snapshot_rows(db_path, snapshot_id)
         if len(saved_rows) != 1:
             raise RuntimeError("Diagnostic snapshot row count mismatch")
@@ -234,6 +255,11 @@ def test_report_storage(db_path: str | Path) -> dict[str, Any]:
         history = list_report_snapshots(db_path, limit=100)
         if not any(item.get("snapshot_id") == snapshot_id for item in history):
             raise RuntimeError("Diagnostic snapshot is missing from report history")
+    except Exception as exc:
+        from publishing.store import DatabaseConnectionError
+        if isinstance(exc, DatabaseConnectionError):
+            raise
+        raise StorageDiagnosticError(_safe_storage_error(stage, exc)) from exc
     finally:
         if snapshot_id:
             try:
@@ -246,13 +272,17 @@ def test_report_storage(db_path: str | Path) -> dict[str, Any]:
                         "DELETE FROM serp_report_snapshots WHERE snapshot_id = ?",
                         (snapshot_id,),
                     )
-            except Exception:
+            except Exception as exc:
                 cleanup_ok = False
+                cleanup_error = _safe_storage_error("удаление диагностической записи", exc)
 
     if not cleanup_ok:
-        raise RuntimeError("Diagnostic data was written, but cleanup could not be confirmed")
+        raise StorageDiagnosticError(
+            f"{cleanup_error}. Проверьте историю: диагностическая запись могла остаться."
+        )
+    provider = connection.get("provider") if isinstance(connection, dict) else None
     return {
-        "provider": connection["provider"],
+        "provider": provider or get_database_provider(),
         "connection": "ok",
         "write_read": "ok",
         "cleanup": "ok",
