@@ -27,6 +27,14 @@ DEFAULT_BUSINESSES = (
 # Additional websites tracked under the existing ArmavirteleRemont business.
 DEFAULT_BUSINESS_SITES = (
     {
+        "business_slug": "vibe-coding",
+        "url": "https://uverenigotov.github.io/vibe-coding/",
+        "label": "Vibe Coding — основной сайт",
+        "site_type": "website",
+        "priority": 1,
+        "is_primary": True,
+    },
+    {
         "business_slug": "armavirtele-remont",
         "url": "https://armavirteleremont.github.io/remontledtv/",
         "label": "GitHub Pages — основной сайт",
@@ -160,6 +168,44 @@ def ensure_business_schema(db_path: str | Path) -> None:
             )
 
 
+def add_business_site(
+    db_path: str | Path,
+    *,
+    business_id: int,
+    url: str,
+    label: str = "",
+    site_type: str = "website",
+    priority: int = 100,
+    is_primary: bool = False,
+) -> int:
+    """Register another website for any existing project/business."""
+    clean_url = str(url or "").strip()
+    if not clean_url.startswith(("https://", "http://")):
+        raise ValueError("Адрес сайта должен начинаться с https:// или http://.")
+    now = _now()
+    with _connect(db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM serp_businesses WHERE business_id = ?", (int(business_id),)).fetchone()
+        if not exists:
+            raise ValueError("Проект или бизнес не найден.")
+        if is_primary:
+            conn.execute("UPDATE serp_business_sites SET is_primary = 0 WHERE business_id = ?", (int(business_id),))
+        conn.execute(
+            """
+            INSERT INTO serp_business_sites
+                (business_id, url, label, site_type, priority, is_primary, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+            ON CONFLICT(business_id, url) DO UPDATE SET
+                label=excluded.label, site_type=excluded.site_type, priority=excluded.priority,
+                is_primary=excluded.is_primary, is_active=1, updated_at=excluded.updated_at
+            """,
+            (int(business_id), clean_url, str(label or "").strip(), str(site_type or "website").strip(),
+             int(priority), int(bool(is_primary)), now, now),
+        )
+        row = conn.execute("SELECT site_id FROM serp_business_sites WHERE business_id=? AND url=?",
+                           (int(business_id), clean_url)).fetchone()
+        return int(row["site_id"])
+
+
 def list_business_sites(db_path: str | Path, business_id: int | None = None) -> list[dict[str, Any]]:
     """List independently tracked websites attached to a business."""
     ensure_business_schema(db_path)
@@ -171,7 +217,8 @@ def list_business_sites(db_path: str | Path, business_id: int | None = None) -> 
     with _connect(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT s.*, b.name AS business_name, b.slug AS business_slug
+            SELECT s.*, b.name AS business_name, b.slug AS business_slug,
+                   b.category AS business_category, b.region AS business_region
             FROM serp_business_sites AS s
             JOIN serp_businesses AS b ON b.business_id = s.business_id
             WHERE """ + " AND ".join(clauses) + "\nORDER BY b.name COLLATE NOCASE, s.priority, s.site_id",
@@ -239,7 +286,18 @@ def save_business(
                     str(region or "").strip(), int(bool(is_active)), now, now,
                 ),
             )
-            return int(cursor.lastrowid)
+            new_business_id = int(cursor.lastrowid)
+            if clean_website:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO serp_business_sites
+                        (business_id, url, label, site_type, priority, is_primary,
+                         is_active, created_at, updated_at)
+                    VALUES (?, ?, 'Основной сайт проекта', 'website', 1, 1, 1, ?, ?)
+                    """,
+                    (new_business_id, clean_website, now, now),
+                )
+            return new_business_id
 
         cursor = conn.execute(
             """

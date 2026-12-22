@@ -38,10 +38,15 @@ class ZmeelovSiteAuditTests(unittest.TestCase):
         self.assertEqual(parser.lang, "ru")
         self.assertIn("Мастер", parser.text)
 
-    def test_relevance_is_deterministic(self):
-        result = _relevance("Ремонт телевизоров в Армавире. Диагностика, мастер, выезд.")
-        self.assertGreater(result["score"], 0)
-        self.assertIn("армавир", result["matched_terms"])
+    def test_relevance_uses_context_for_repair_and_web_development(self):
+        repair = _relevance("Ремонт телевизоров в Армавире. Диагностика, мастер, выезд.",
+                            "Армавиртелеремонт", "Ремонт телевизоров", "Армавир")
+        coding = _relevance("Создание сайтов, веб-разработка, вайбкодинг и автоматизация бизнеса.",
+                            "Vibe Coding", "Создание сайтов и AI-разработка", "Россия")
+        self.assertGreater(repair["score"], 0)
+        self.assertIn("армавир", repair["matched_terms"])
+        self.assertGreater(coding["score"], 0)
+        self.assertTrue(any("сайт" in term or "разработ" in term for term in coding["matched_terms"]))
 
     def test_audit_persists_history_without_touching_other_registry_data(self):
         sites = list_business_sites(self.db_path)
@@ -60,11 +65,11 @@ class ZmeelovSiteAuditTests(unittest.TestCase):
             }
 
         report = audit_registered_sites(self.db_path, sites, fetcher=fake_fetch)
-        self.assertEqual(len(report["reports"]), 4)
+        self.assertEqual(len(report["reports"]), 5)
         self.assertEqual(report["status"], "success")
         self.assertEqual(len(list_site_audit_runs(self.db_path)), 1)
         saved = list_site_audit_pages(self.db_path, report["run_id"])
-        self.assertEqual(len(saved), 4)
+        self.assertEqual(len(saved), 5)
         self.assertEqual({row["url"] for row in list_business_sites(self.db_path)}, before_urls)
 
     def test_fetch_error_is_saved_as_partial_report(self):

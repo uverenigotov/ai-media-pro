@@ -203,11 +203,24 @@ class _PageParser(HTMLParser):
         return " ".join(self._text)
 
 
-def _relevance(text: str) -> dict[str, Any]:
+def _relevance(text: str, business_name: str = "", category: str = "", region: str = "") -> dict[str, Any]:
+    """Generic project relevance heuristic; does not assume a single industry or city."""
     normalized = re.sub(r"\s+", " ", text.lower().replace("ё", "е"))
-    found = [word for word in LOCAL_KEYWORDS if word in normalized]
-    score = min(100, round(len(found) / 8 * 100))
-    return {"score": score, "matched_terms": found}
+    terms = []
+    for value in (business_name, category, region):
+        for token in re.findall(r"[а-яa-z0-9]{4,}", str(value or "").lower().replace("ё", "е")):
+            if token not in terms:
+                terms.append(token)
+    domain_terms = {
+        "ремонт телевизоров": ["ремонт", "телевизор", "диагностик", "мастер", "армавир", "выезд"],
+        "создание сайтов и ai-разработка": ["сайт", "разработ", "веб", "лендинг", "кодинг", "автоматизац", "ии"],
+    }
+    for key, values in domain_terms.items():
+        if key in str(category or "").lower():
+            terms.extend(value for value in values if value not in terms)
+    found = [term for term in terms if term in normalized]
+    score = min(100, round(len(found) / max(1, min(len(terms), 8)) * 100))
+    return {"score": score, "matched_terms": found, "context_terms": terms}
 
 
 def _sitemap_status(base_url: str) -> str:
@@ -268,30 +281,35 @@ def _recommendations(result: dict[str, Any]) -> list[str]:
             notes.append("Проверить доступность сайта, HTTPS и ответ сервера.")
         return notes
     if not result.get("title"):
-        notes.append("Добавить уникальный title с услугой и географией.")
+        notes.append("Добавить уникальный title с основным направлением проекта и целевой географией, если она важна.")
     elif len(result["title"]) > 65:
         notes.append("Сократить title: сейчас он длиннее 65 символов.")
     if not result.get("description"):
-        notes.append("Добавить уникальный meta description с услугой и Армавиром.")
+        notes.append("Добавить уникальный meta description с услугой или продуктом проекта и целевой аудиторией.")
     if not result.get("h1"):
         notes.append("Добавить один понятный H1 с основной услугой.")
     elif len(result["h1"]) > 1:
         notes.append("Проверить структуру: на главной найдено несколько H1.")
-    if not any("армавир" in item.lower() for item in [result.get("title", ""), result.get("description", "")] + result.get("h1", [])):
-        notes.append("Уточнить локальную привязку к Армавиру в заголовке или описании.")
+    region = str(result.get("_business_region", "")).strip()
+    if region and region.lower() not in {"уточняется", "россия", "вся россия", "не указано"}:
+        seo_fields = [result.get("title", ""), result.get("description", "")] + result.get("h1", [])
+        if not any(region.lower() in item.lower() for item in seo_fields):
+            notes.append(f"Проверить географическую привязку к целевому региону: {region}.")
     if not result.get("canonical"):
         notes.append("Проверить canonical; указать канонический URL страницы.")
     if "noindex" in str(result.get("meta_robots", "")).lower():
         notes.append("Внимание: meta robots содержит noindex — страница может исключаться из индекса.")
     if result.get("sitemap", "").startswith("HTTP 404"):
         notes.append("Добавить sitemap.xml и указать его в robots.txt.")
-    relevance = _relevance(" ".join([
-        result.get("title", ""), result.get("description", ""),
-        " ".join(result.get("h1", [])), " ".join(result.get("h2", [])),
-        result.get("text", ""),
-    ]))
-    if relevance["score"] < 40:
-        notes.append("Усилить содержательную релевантность ремонту телевизоров в Армавире.")
+    relevance = result.get("relevance") or _relevance(
+        " ".join([result.get("title", ""), result.get("description", ""),
+                  " ".join(result.get("h1", [])), " ".join(result.get("h2", [])),
+                  result.get("text", "")]),
+        result.get("_business_name", ""), result.get("_business_category", ""),
+        result.get("_business_region", ""),
+    )
+    if relevance["score"] < 30:
+        notes.append("Усилить содержательную релевантность основному направлению этого проекта.")
     if result.get("truncated"):
         notes.append("HTML превысил лимит чтения; контентная оценка может быть неполной.")
     return notes
@@ -350,12 +368,15 @@ def audit_registered_sites(
             result.setdefault("h2", [])
             result.setdefault("h3", [])
             result.setdefault("text", "")
-            relevance = _relevance(" ".join([
-                result.get("title", ""), result.get("description", ""),
-                " ".join(result.get("h1", [])), " ".join(result.get("h2", [])),
-                result.get("text", ""),
-            ]))
-            result["relevance"] = relevance
+            result["_business_name"] = site.get("business_name", "")
+            result["_business_category"] = site.get("business_category", "")
+            result["_business_region"] = site.get("business_region", "")
+            result["relevance"] = _relevance(
+                " ".join([result.get("title", ""), result.get("description", ""),
+                          " ".join(result.get("h1", [])), " ".join(result.get("h2", [])),
+                          result.get("text", "")]),
+                result["_business_name"], result["_business_category"], result["_business_region"],
+            )
             result["recommendations"] = _recommendations(result)
         except Exception as exc:
             result = {
@@ -383,6 +404,8 @@ def audit_registered_sites(
         current["duplicate_matches"] = []
         current_tokens = set(re.findall(r"[а-яa-z0-9]{3,}", current_text))
         for other in successful[index + 1:]:
+            if int(other.get("business_id", -1)) != int(current.get("business_id", -2)):
+                continue
             other_text = " ".join([
                 other.get("title", ""), other.get("description", ""),
                 " ".join(other.get("h1", [])), other.get("text", ""),
@@ -453,8 +476,9 @@ def render_site_audit(st, db_path: str | Path) -> None:
     sites = list_business_sites(db_path)
     st.markdown("### 🔎 Аудит сайтов")
     st.caption(
-        "Техническая и контентная проверка зарегистрированных сайтов. "
-        "Проверка выполняется только по нажатию кнопки; платные API не используются."
+        "Единый аудит сайтов разных проектов: ремонт, веб-разработка и новые направления. "
+        "Релевантность рассчитывается по карточке проекта; дубли сравниваются внутри проекта. "
+        "Проверка запускается вручную, платные API не используются."
     )
     if not sites:
         st.info("Сначала добавьте сайты в реестр бизнеса.")
@@ -466,10 +490,40 @@ def render_site_audit(st, db_path: str | Path) -> None:
         } for row in sites],
         use_container_width=True, hide_index=True,
     )
-    st.caption("Проверяется главная страница: HTTP/HTTPS, robots.txt, sitemap.xml, title, description, H1–H3, canonical, локальная релевантность и сходство текстов. Это не замер позиций в поиске.")
-    if st.button("Проверить все зарегистрированные сайты", key="zmeelov_audit_all_sites", type="primary"):
+    st.caption("Проверяется главная страница: HTTP/HTTPS, robots.txt, sitemap.xml, title, description, H1–H3, canonical, тематическая и региональная релевантность, сходство текстов внутри проекта. Это не замер позиций в поиске.")
+    from .business_registry import list_businesses, add_business_site
+    businesses = list_businesses(db_path, include_inactive=False)
+    with st.expander("➕ Добавить сайт в аудит"):
+        if businesses:
+            with st.form("zmeelov_add_audit_site_form"):
+                project_id = st.selectbox(
+                    "Проект / бизнес", [item["business_id"] for item in businesses],
+                    format_func=lambda value: next(item["name"] for item in businesses if item["business_id"] == value),
+                )
+                new_site_url = st.text_input("Адрес сайта", placeholder="https://example.ru")
+                new_site_label = st.text_input("Название / назначение сайта")
+                new_site_primary = st.checkbox("Основной сайт проекта", value=False)
+                add_site_submit = st.form_submit_button("Добавить сайт")
+            if add_site_submit:
+                try:
+                    priority = max([int(item["priority"]) for item in sites if int(item["business_id"]) == int(project_id)] or [0]) + 1
+                    add_business_site(db_path, business_id=project_id, url=new_site_url,
+                                      label=new_site_label, priority=priority, is_primary=new_site_primary)
+                    st.success("Сайт добавлен в реестр аудита.")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+    project_filter = st.selectbox(
+        "Что проверять", ["Все проекты"] + [item["name"] for item in businesses],
+        key="zmeelov_audit_project_filter",
+    )
+    selected_sites = sites
+    if project_filter != "Все проекты":
+        selected_business = next(item for item in businesses if item["name"] == project_filter)
+        selected_sites = [item for item in sites if int(item["business_id"]) == int(selected_business["business_id"])]
+    if st.button("Проверить выбранные сайты", key="zmeelov_audit_all_sites", type="primary"):
         with st.spinner("Проверяю сайты. Каждый адрес проверяется отдельно…"):
-            report = audit_registered_sites(db_path, sites)
+            report = audit_registered_sites(db_path, selected_sites)
         ok_count = sum(1 for item in report["reports"] if item.get("status") == "ok")
         st.success(f"Проверка сохранена. Успешно: {ok_count} из {len(report['reports'])}. ID отчёта: {report['run_id']}.")
         st.rerun()
