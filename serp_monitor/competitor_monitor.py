@@ -373,11 +373,22 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
             status="error", error_message=message,
             metadata={"http_status": http_status, "error_type": error_type},
         )
-        save_serp_run(
+        run_key = save_serp_run(
             db_path, target=target, provider=provider, status="error",
             started_at=started_at, finished_at=finished_at, duration_ms=duration_ms,
             http_status=http_status, error_type=error_type, error_message=message,
         )
+        from .neon_history import mirror_run
+        neon_sync = mirror_run(
+            db_path, run_key=run_key, target=target, provider=provider, status="error",
+            started_at=started_at, finished_at=finished_at, duration_ms=duration_ms,
+            http_status=http_status, error_type=error_type, error_message=message,
+        )
+        import json
+        from .snapshot_store import _connect
+        with _connect(db_path) as conn:
+            conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
+                         (json.dumps({"neon_sync": neon_sync}, ensure_ascii=False), run_key))
         raise
 
 
