@@ -69,7 +69,7 @@ def _number(value: Any, *, integer: bool = False) -> int | str | None:
     if value is None or str(value).strip() in {"", "--", "-"}:
         return None
     try:
-        number = Decimal(str(value).replace(",", ".").strip())
+        number = Decimal("".join(str(value).split()).replace(",", "."))
     except (InvalidOperation, TypeError, ValueError):
         return None
     if not number.is_finite():
