@@ -275,3 +275,92 @@ def load_neon_serp_sources(db_path, *, business_slug=None, keyword=None, region=
                 "snapshot_headers": [], "snapshot_results": [], "serp_rows": [],
                 "competitor_rows": [], "owned_site_rows": [], "run_journal": []}
 
+def load_neon_assisted_snapshots(db_path, *, limit=100):
+    """Read GPT/assistant snapshots saved by the dedicated Neon receiver.
+
+    This is deliberately independent of the currently selected query target.
+    The receiver's Neon rows are the source of truth; the Streamlit app only
+    caches them locally after a successful read.
+    """
+    from publishing.store import get_database_provider, connect
+
+    if get_database_provider() != "neon_postgresql":
+        return {"available": False, "reason": "Neon не настроен.", "snapshots": []}
+    try:
+        cap = max(1, min(int(limit), 500))
+        with connect(db_path) as conn:
+            headers = conn.execute(
+                """SELECT snapshot_id, business_slug, query_text, location_name,
+                          country_code, search_engine, language, provider, status,
+                          captured_at, organic_count, ad_count, raw_result_count,
+                          reliability, metadata_json
+                   FROM zmeelov_serp_snapshots
+                   WHERE provider='chatgpt_assisted'
+                   ORDER BY captured_at DESC
+                   LIMIT ?""",
+                (cap,),
+            ).fetchall()
+            snapshots = []
+            for header_row in headers:
+                header = dict(header_row)
+                rows = conn.execute(
+                    """SELECT result_type, position, domain, result_url, result_title,
+                              snippet, ad_text, advertiser, display_url, raw_json
+                       FROM zmeelov_serp_snapshot_results
+                       WHERE snapshot_id=?
+                       ORDER BY result_type, position""",
+                    (str(header["snapshot_id"]),),
+                ).fetchall()
+                organic, ads = [], []
+                for result_row in rows:
+                    item = dict(result_row)
+                    try:
+                        raw = json.loads(item.get("raw_json") or "{}")
+                    except (TypeError, ValueError):
+                        raw = {}
+                    if not isinstance(raw, dict):
+                        raw = {}
+                    normalized = {
+                        **raw,
+                        "position": item.get("position"),
+                        "url": item.get("result_url") or raw.get("url") or "",
+                        "title": item.get("result_title") or raw.get("title") or "",
+                        "snippet": item.get("snippet") or raw.get("snippet") or "",
+                        "ad_text": item.get("ad_text") or raw.get("ad_text") or "",
+                        "advertiser": item.get("advertiser") or raw.get("advertiser") or "",
+                        "display_url": item.get("display_url") or raw.get("display_url") or "",
+                        "domain": item.get("domain") or "",
+                    }
+                    (ads if item.get("result_type") == "ad" else organic).append(normalized)
+                try:
+                    metadata = json.loads(header.get("metadata_json") or "{}")
+                except (TypeError, ValueError):
+                    metadata = {}
+                snapshots.append({
+                    "snapshot_id": str(header["snapshot_id"]),
+                    "target": {
+                        "business_slug": header.get("business_slug") or "",
+                        "query": header.get("query_text") or "",
+                        "location": header.get("location_name") or "",
+                        "country_code": header.get("country_code") or "",
+                        "search_engine": header.get("search_engine") or "",
+                        "language": header.get("language") or "",
+                    },
+                    "snapshot": {
+                        "checked_at": header.get("captured_at") or "",
+                        "organic": organic,
+                        "ads": ads,
+                        "raw_result_count": int(header.get("raw_result_count") or len(organic) + len(ads)),
+                    },
+                    "provider": header.get("provider") or "chatgpt_assisted",
+                    "status": header.get("status") or "partial",
+                    "reliability": header.get("reliability") or "unverified_assistant_observation",
+                    "metadata": metadata if isinstance(metadata, dict) else {},
+                    "organic_count": int(header.get("organic_count") or len(organic)),
+                    "ad_count": int(header.get("ad_count") or len(ads)),
+                })
+        return {"available": True, "snapshots": snapshots}
+    except Exception as exc:
+        return {"available": True, "snapshots": [],
+                "error": _safe_error(exc)}
+
