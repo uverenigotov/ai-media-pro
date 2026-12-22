@@ -6,6 +6,7 @@ campaigns, ads, bids, budgets, or account balance.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 from dataclasses import dataclass
@@ -238,7 +239,7 @@ class YandexDirectReportsClient:
         date_to: str,
         campaign_ids: list[str] | tuple[str, ...] | None = None,
         goal_ids: list[str] | tuple[str, ...] | None = None,
-        page_limit: int = 10000,
+        page_limit: int = 100000,
         include_vat: bool = True,
         report_name: str | None = None,
     ) -> YandexDirectReport:
@@ -278,6 +279,11 @@ class YandexDirectReportsClient:
         name = str(
             report_name or f"AI_MEDIA_PRO_Zmeelov_SearchQueries_{start}_{end}"
         ).strip()
+        if clean_goals:
+            goals_fingerprint = hashlib.sha256(
+                ",".join(clean_goals).encode("ascii")
+            ).hexdigest()[:12]
+            name = f"{name[:220]}_G_{goals_fingerprint}"
         if not name:
             raise ValueError("Укажите название отчета.")
 
