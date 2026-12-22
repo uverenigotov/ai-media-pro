@@ -31,13 +31,17 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         targets = list_query_targets(self.db_path)
         armavir = [row for row in targets if row["business_slug"] == "armavirtele-remont"]
         vibe = [row for row in targets if row["business_slug"] == "vibe-coding"]
-        self.assertEqual(len(armavir), 5)
+        self.assertEqual(len(armavir), 6)
         self.assertTrue(all(row["location_name"] == "Армавир" and row["country_code"] == "RU" for row in armavir))
         self.assertTrue(all(row["is_active"] == 1 for row in armavir))
+        google = [row for row in armavir if row["search_engine"] == "google"]
+        self.assertEqual(len(google), 1)
+        self.assertEqual(google[0]["keyword"], "ремонт телевизора в Армавире")
+        self.assertTrue(all(row["search_engine"] == "yandex" for row in armavir if row not in google))
         self.assertEqual(len(vibe), 4)
         self.assertTrue(all(row["location_name"] == "Россия" and row["is_active"] == 0 for row in vibe))
         ensure_query_schema(self.db_path)
-        self.assertEqual(len(list_query_targets(self.db_path)), 9)
+        self.assertEqual(len(list_query_targets(self.db_path)), 10)
 
     def test_supports_same_keyword_in_different_countries_and_engines(self):
         business_id = self.business_id("vibe-coding")

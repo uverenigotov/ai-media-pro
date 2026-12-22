@@ -17,6 +17,8 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
+    # Google is tracked as a separate target; never mix its ranks with Yandex.
+    ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "google", "ru", 1),
     # Vibe Coding targets are seeded as drafts and are not active until reviewed.
     ("vibe-coding", "разработка сайтов с помощью ИИ", "Россия", "RU", "", "yandex", "ru", 0),
     ("vibe-coding", "создание сайта нейросетью", "Россия", "RU", "", "yandex", "ru", 0),
