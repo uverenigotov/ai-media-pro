@@ -279,13 +279,13 @@ class YandexDirectReportsClient:
         name = str(
             report_name or f"AI_MEDIA_PRO_Zmeelov_SearchQueries_{start}_{end}"
         ).strip()
+        if not name:
+            raise ValueError("Укажите название отчета.")
         if clean_goals:
             goals_fingerprint = hashlib.sha256(
                 ",".join(clean_goals).encode("ascii")
             ).hexdigest()[:12]
             name = f"{name[:220]}_G_{goals_fingerprint}"
-        if not name:
-            raise ValueError("Укажите название отчета.")
 
         # When Goals is supplied, Yandex replaces aggregate conversion
         # fields with goal- and attribution-specific names. The default
