@@ -397,6 +397,134 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
 
 
 
+
+def import_chatgpt_snapshot(
+    db_path: str | Path, target: dict[str, Any], payload: str | dict[str, Any]
+) -> dict[str, Any]:
+    """Import a structured, ChatGPT-assisted SERP observation for one configured target.
+
+    This is an assisted/manual source, not a claim that ChatGPT queried the provider's
+    canonical SERP endpoint or measured a reproducible rank.
+    """
+    if isinstance(payload, str):
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Не удалось прочитать JSON. Проверьте формат снимка.") from exc
+    elif isinstance(payload, dict):
+        data = payload
+    else:
+        raise ValueError("Снимок должен быть JSON-объектом.")
+
+    if not isinstance(data, dict):
+        raise ValueError("Корневой элемент снимка должен быть JSON-объектом.")
+
+    expected = {
+        "query": str(target.get("keyword") or "").strip(),
+        "location": str(target.get("location_name") or "").strip(),
+        "country_code": str(target.get("country_code") or "").strip().upper(),
+        "search_engine": str(target.get("search_engine") or "").strip().lower(),
+    }
+    supplied = {
+        "query": str(data.get("query") or "").strip(),
+        "location": str(data.get("location") or "").strip(),
+        "country_code": str(data.get("country_code") or "").strip().upper(),
+        "search_engine": str(data.get("search_engine") or "").strip().lower(),
+    }
+    for field, expected_value in expected.items():
+        if supplied[field] and supplied[field] != expected_value:
+            raise ValueError(
+                f"Снимок относится к другой цели: поле «{field}» не совпадает "
+                "с выбранным запросом/регионом."
+            )
+    if supplied["search_engine"] and supplied["search_engine"] not in {"yandex", "google"}:
+        raise ValueError("Поисковая система должна быть yandex или google.")
+
+    checked_at = str(data.get("checked_at") or _now()).strip()
+    try:
+        datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Дата checked_at должна быть в формате ISO 8601.") from exc
+
+    source = "chatgpt_assisted"
+    counts = {"organic": 0, "ad": 0}
+    for result_type, key in (("organic", "organic"), ("ad", "ads")):
+        items = data.get(key) or []
+        if not isinstance(items, list):
+            raise ValueError(f"Поле «{key}» должно быть массивом.")
+        if len(items) > 100:
+            raise ValueError(f"В поле «{key}» допускается не более 100 результатов.")
+        for index, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                raise ValueError(f"Элемент {index} в «{key}» должен быть объектом.")
+            url = str(item.get("url") or item.get("link") or "").strip()
+            if not url:
+                continue
+            # Validate the URL/domain before writing any part of the snapshot.
+            normalize_domain(url)
+            position = item.get("position", index)
+            try:
+                position = int(position)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Некорректная позиция в «{key}», элемент {index}.") from exc
+            if position < 1:
+                raise ValueError(f"Позиция в «{key}» должна быть положительной.")
+            title = str(item.get("title") or "").strip()
+            snippet = str(item.get("snippet") or item.get("description") or "").strip()
+            advertiser = str(item.get("advertiser") or item.get("advertiser_name") or "").strip()
+            record_competitor_observation(
+                db_path,
+                target_id=int(target["target_id"]),
+                result_type=result_type,
+                website=url,
+                position=position,
+                source=source,
+                display_name=advertiser or title,
+                page_url=url,
+                result_title=title,
+                snippet=snippet,
+                ad_text=str(item.get("ad_text") or "").strip(),
+                advertiser_name=advertiser,
+                display_url=str(item.get("display_url") or "").strip(),
+                checked_at=checked_at,
+                metadata={
+                    "collection_method": "chatgpt_assisted_import",
+                    "search_engine": expected["search_engine"],
+                    "query": expected["query"],
+                    "location": expected["location"],
+                    "country_code": expected["country_code"],
+                    "rank_reliability": "unverified_assistant_observation",
+                },
+            )
+            counts[result_type] += 1
+
+    if counts["organic"] + counts["ad"] == 0:
+        raise ValueError("В снимке нет результатов с корректными URL.")
+    record_competitor_run(
+        db_path,
+        target_id=int(target["target_id"]),
+        provider=source,
+        status="partial",
+        organic_count=counts["organic"],
+        ad_count=counts["ad"],
+        checked_at=checked_at,
+        metadata={
+            "collection_method": "chatgpt_assisted_import",
+            "search_engine": expected["search_engine"],
+            "query": expected["query"],
+            "location": expected["location"],
+            "country_code": expected["country_code"],
+            "warning": "Ассистированный снимок; не является воспроизводимым замером позиции API.",
+        },
+    )
+    return {
+        "status": "partial",
+        "organic_count": counts["organic"],
+        "ad_count": counts["ad"],
+        "source": source,
+        "warning": "Снимок ChatGPT сохранён как вспомогательное наблюдение, не как подтверждённая позиция SERP API.",
+    }
+
 def _configured_secret(st, key: str) -> str:
     try:
         value = st.secrets.get(key, "")
@@ -479,6 +607,31 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             "Сбор пока не активен: настройте ключи источника. Для Яндекса также требуется "
             "подтвердить стоимость одного запроса перед запуском."
         )
+
+    with st.expander("Импорт снимка из ChatGPT"):
+        st.caption(
+            "Вставьте структурированный JSON, подготовленный по результатам поисковой проверки. "
+            "Импорт сохраняет сайты и объявления в общую историю, но помечает источник как "
+            "ассистированный: позиции не считаются подтверждённым замером API."
+        )
+        with st.form("zmeelov_chatgpt_snapshot_import"):
+            chatgpt_json = st.text_area(
+                "JSON снимка выдачи",
+                height=220,
+                placeholder='{"query":"ремонт телевизора в Армавире","location":"Армавир","country_code":"RU","search_engine":"yandex","organic":[{"position":1,"url":"https://example.ru","title":"Пример"}],"ads":[]}',
+            )
+            import_submitted = st.form_submit_button("Импортировать снимок ChatGPT")
+        if import_submitted:
+            try:
+                imported = import_chatgpt_snapshot(db_path, selected_target, chatgpt_json)
+                st.success(
+                    f"Импортировано: органика — {imported['organic_count']}, "
+                    f"реклама — {imported['ad_count']}."
+                )
+                st.warning(imported["warning"])
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
     with st.expander("Добавить наблюдение / проверить структуру вручную"):
         st.caption("Используйте для тестовой записи или переноса уже полученного снимка выдачи.")
         with st.form("zmeelov_competitor_observation_form"):
