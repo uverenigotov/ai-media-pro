@@ -83,6 +83,7 @@ class YandexDirectReportsTests(unittest.TestCase):
         payload = json.loads(request.data.decode("utf-8"))["params"]
         self.assertEqual(payload["ReportType"], "SEARCH_QUERY_PERFORMANCE_REPORT")
         self.assertEqual(payload["Goals"], ["1001", "1002"])
+        self.assertIn("_G_", payload["ReportName"])
         self.assertEqual(payload["SelectionCriteria"]["Filter"][0]["Values"], ["123"])
         self.assertIn("Query", payload["FieldNames"])
         self.assertIn("Conversions_1001_LC", payload["FieldNames"])
