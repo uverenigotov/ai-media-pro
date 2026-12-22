@@ -1558,8 +1558,9 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     from serp_monitor.store import (
         list_report_snapshots,
         save_report_snapshot,
+        test_report_storage,
     )
-    from publishing.store import get_database_provider
+    from publishing.store import DatabaseConnectionError, get_database_provider
 
     st.subheader("🐍 Змеелов — мониторинг конкурентов")
     st.caption("Модуль AI MEDIA PRO для нескольких бизнесов в одном кабинете Яндекс.Директа.")
@@ -1716,14 +1717,36 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
 
+    st.markdown("#### Хранилище истории отчётов")
+    try:
+        storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
+        st.caption(f"История отчётов сохраняется в: {storage_label}.")
+    except Exception:
+        st.caption("Хранилище истории отчётов пока не определено.")
+
+    if st.button("Проверить сохранение в БД", key="zmeelov_test_report_storage"):
+        try:
+            diagnostic = test_report_storage(registry_db)
+            provider_name = (
+                "Neon PostgreSQL"
+                if diagnostic["provider"] == "neon_postgresql"
+                else "локальная SQLite"
+            )
+            st.success(
+                f"Тест пройден: {provider_name}; соединение, запись и чтение — успешно. "
+                "Тестовая запись удалена."
+            )
+        except DatabaseConnectionError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(
+                f"Тест хранилища не пройден ({type(exc).__name__}). "
+                "Подробности скрыты, чтобы не раскрыть настройки подключения."
+            )
+
     if direct_config is not None:
         st.divider()
         st.markdown("#### Статистика кампаний — Reports API (только чтение)")
-        try:
-            storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
-            st.caption(f"История отчётов сохраняется в: {storage_label}.")
-        except Exception:
-            st.caption("Хранилище истории отчётов пока не определено.")
         st.caption(
             "Получение показов, кликов, расходов, CTR и средней цены клика. "
             "Запросы не меняют рекламные кампании."
@@ -1785,9 +1808,15 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                                 f"Отчёт готов: {len(report.rows)} строк. "
                                 "Снимок сохранён в истории."
                             )
-                        except Exception:
+                        except DatabaseConnectionError as exc:
                             st.success(f"Отчёт готов. Строк получено: {len(report.rows)}.")
-                            st.warning("Отчёт получен, но сохранить его историю не удалось.")
+                            st.warning(f"История не сохранена: {exc}")
+                        except Exception as exc:
+                            st.success(f"Отчёт готов. Строк получено: {len(report.rows)}.")
+                            st.warning(
+                                f"История не сохранена ({type(exc).__name__}). "
+                                "Подробности скрыты."
+                            )
                     else:
                         retry_note = f" Повторите через {report.retry_in} сек." if report.retry_in else ""
                         queue_note = (
@@ -1842,9 +1871,15 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                                     f"Отчёт получен: {len(report.rows)} строк. "
                                     "Снимок сохранён в истории."
                                 )
-                            except Exception:
+                            except DatabaseConnectionError as exc:
                                 st.success(f"Отчёт получен. Строк: {len(report.rows)}.")
-                                st.warning("Отчёт получен, но сохранить его историю не удалось.")
+                                st.warning(f"История не сохранена: {exc}")
+                            except Exception as exc:
+                                st.success(f"Отчёт получен. Строк: {len(report.rows)}.")
+                                st.warning(
+                                    f"История не сохранена ({type(exc).__name__}). "
+                                    "Подробности скрыты."
+                                )
                         else:
                             st.session_state["zmeelov_report_pending_params"] = report_params
                             retry_note = f" Повторите через {report.retry_in} сек." if report.retry_in else ""
