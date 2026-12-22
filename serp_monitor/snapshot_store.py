@@ -150,11 +150,24 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
               ad_text=str(item.get("ad_text") or ""),advertiser_name=str(item.get("advertiser") or ""),
               display_url=str(item.get("display_url") or ""),checked_at=captured,
               metadata={"snapshot_id":snapshot_id,"provider":provider,"reliability":"provider_measured"})
-    save_serp_run(db_path,target=target,provider=provider,status=status,started_at=started_at,finished_at=_now(),
+    run_key=save_serp_run(db_path,target=target,provider=provider,status=status,started_at=started_at,finished_at=_now(),
       duration_ms=duration_ms,http_status=snapshot.get("http_status"),organic_count=len(organic),ad_count=len(ads),
       metadata={"snapshot_id":snapshot_id,"raw_result_count":snapshot.get("raw_result_count",len(organic)+len(ads)),
       "warnings":snapshot.get("warnings") or []})
-    return {"snapshot_id":snapshot_id,"organic_count":len(organic),"ad_count":len(ads)}
+    from .neon_history import mirror_snapshot, mirror_run
+    sites=_owned_sites_for_target(db_path,int(target["business_id"]))
+    neon_snapshot=mirror_snapshot(db_path,snapshot_id=snapshot_id,target=target,snapshot=snapshot,
+      provider=provider,status=status,owned_sites=sites,metadata={"warnings":snapshot.get("warnings") or []})
+    neon_run=mirror_run(db_path,run_key=run_key,target=target,provider=provider,status=status,
+      started_at=started_at,finished_at=_now(),duration_ms=duration_ms,
+      http_status=snapshot.get("http_status"),organic_count=len(organic),ad_count=len(ads),
+      metadata={"snapshot_id":snapshot_id,"snapshot_sync":neon_snapshot})
+    with _connect(db_path) as conn:
+        conn.execute("UPDATE serp_run_journal SET metadata_json=? WHERE run_key=?",
+          (json.dumps({"snapshot_id":snapshot_id,"snapshot_sync":neon_snapshot,
+                       "run_sync":neon_run,"warnings":snapshot.get("warnings") or []},ensure_ascii=False),run_key))
+    return {"snapshot_id":snapshot_id,"organic_count":len(organic),"ad_count":len(ads),
+            "neon_sync":neon_snapshot,"neon_run_sync":neon_run}
 
 def _owned_sites_for_target(db_path,business_id):
     with _connect(db_path) as conn: return _owned_sites(conn,business_id)
