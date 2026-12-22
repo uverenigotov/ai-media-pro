@@ -12,7 +12,7 @@ import ssl
 import struct
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import unquote, urlsplit
 
 MAX_BODY = 2 * 1024 * 1024
 
@@ -41,15 +41,15 @@ def _target_key(target):
         str(target.get("search_engine") or ""),
         str(target.get("language") or ""),
     )
-    return hashlib.sha256("\\x1f".join(fields).encode()).hexdigest()
+    return hashlib.sha256("\x1f".join(fields).encode()).hexdigest()
 
 
 class PgWire:
     """Small stdlib-only PostgreSQL SCRAM-SHA-256 client for Neon Function runtime."""
     def __init__(self, dsn):
         self.parts = urlsplit(dsn)
-        self.user = self.parts.username or ""
-        self.password = self.parts.password or ""
+        self.user = unquote(self.parts.username or "")
+        self.password = unquote(self.parts.password or "")
         self.host = self.parts.hostname or ""
         self.port = self.parts.port or 5432
         self.database = (self.parts.path or "/neondb").lstrip("/") or "neondb"
@@ -79,18 +79,18 @@ class PgWire:
         if raw.recv(1) != b"S":
             raise RuntimeError("PostgreSQL SSL negotiation failed")
         self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
-        params = b"user\\x00" + self.user.encode() + b"\\x00database\\x00" + self.database.encode() + b"\\x00client_encoding\\x00UTF8\\x00\\x00"
+        params = b"user\x00" + self.user.encode() + b"\x00database\x00" + self.database.encode() + b"\x00client_encoding\x00UTF8\x00\x00"
         self.sock.sendall(struct.pack("!II", len(params) + 8, 196608) + params)
         tag, payload = self._message()
         if tag != b"R" or struct.unpack("!I", payload[:4])[0] != 10:
             raise RuntimeError("PostgreSQL server did not offer SCRAM-SHA-256")
-        mechanisms = payload[4:].split(b"\\x00")
+        mechanisms = payload[4:].split(b"\x00")
         if b"SCRAM-SHA-256" not in mechanisms:
             raise RuntimeError("SCRAM-SHA-256 unavailable")
         nonce = base64.b64encode(secrets.token_bytes(18)).decode().rstrip("=")
         bare = "n=" + self.user.replace("=", "=3D").replace(",", "=2C") + ",r=" + nonce
         first = "n,," + bare
-        mech = b"SCRAM-SHA-256\\x00"
+        mech = b"SCRAM-SHA-256\x00"
         first_bytes = first.encode()
         self._send(b"p", mech + struct.pack("!I", len(first_bytes)) + first_bytes)
         tag, payload = self._message()
@@ -129,7 +129,7 @@ class PgWire:
                 raise RuntimeError("PostgreSQL startup rejected")
 
     def query(self, sql):
-        self._send(b"Q", sql.encode() + b"\\x00")
+        self._send(b"Q", sql.encode() + b"\x00")
         error = None
         while True:
             tag, payload = self._message()
@@ -138,7 +138,7 @@ class PgWire:
                 pos = 0
                 while pos < len(payload) and payload[pos] != 0:
                     key = chr(payload[pos]); pos += 1
-                    end = payload.index(b"\\x00", pos)
+                    end = payload.index(b"\x00", pos)
                     fields[key] = payload[pos:end].decode(errors="replace")
                     pos = end + 1
                 error = fields.get("M", "PostgreSQL query failed")
@@ -167,7 +167,7 @@ def _persist(payload):
     if not target.get("query") or not target.get("location") or not target.get("search_engine"):
         raise ValueError("target must include query, location and search_engine")
     captured = str(snapshot.get("checked_at") or datetime.now(timezone.utc).isoformat())
-    sid = str(payload.get("snapshot_id") or uuid.uuid4().hex)
+    sid = uuid.uuid4().hex
     run_key = uuid.uuid4().hex
     target_key = _target_key(target)
     provider = "chatgpt_assisted"
@@ -258,7 +258,7 @@ async def app(scope, receive, send):
     if method != "POST" or path != "/v1/snapshots":
         await respond(404, {"ok": False, "error": "not_found"})
         return
-    expected = os.environ.get("ZMEелов_RECEIVER_TOKEN", "")
+    expected = os.environ.get("ZMELOV_RECEIVER_TOKEN", "")
     supplied = headers.get("authorization", "")
     if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
         await respond(401, {"ok": False, "error": "unauthorized"})
