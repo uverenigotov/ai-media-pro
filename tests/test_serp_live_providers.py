@@ -11,9 +11,9 @@ from serp_monitor.competitor_monitor import (
     ensure_competitor_schema,
     list_competitor_observations,
     list_competitor_runs,
-    list_query_targets,
     scan_competitor_target,
 )
+from serp_monitor.query_registry import list_query_targets
 from serp_monitor.serp_providers import (
     SerpProviderError,
     fetch_google_serpapi,
