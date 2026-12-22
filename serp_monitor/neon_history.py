@@ -111,10 +111,11 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                     reliability: str = "provider_measured",
                     metadata: dict[str, Any] | None = None) -> dict[str, str]:
     try:
-        conn = _connection(db_path)
-        if conn is None:
+        from publishing.store import get_database_provider
+        if get_database_provider() != "neon_postgresql":
             return {"status": "not_configured"}
         ensure_neon_serp_schema(db_path)
+        conn = _connection(db_path)
         target_key = _target_key(target)
         captured_at = str(snapshot.get("checked_at") or "")
         organic = list(snapshot.get("organic") or [])
