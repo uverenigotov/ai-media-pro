@@ -63,7 +63,7 @@ class ZmeelovReportStoreTests(unittest.TestCase):
         self.database_url_patch.stop()
         self.temp.cleanup()
 
-    def test_snapshot_batch_write_wraps_legacy_raw_psycopg_connection(self):
+    def test_snapshot_write_wraps_legacy_raw_psycopg_connection(self):
         raw = _LegacyRawPsycopgConnection()
         self.assertFalse(hasattr(raw, "executemany"))
 
@@ -207,6 +207,24 @@ class ZmeelovReportStoreTests(unittest.TestCase):
         self.assertIn("запись", message)
         self.assertIn("execute", message)
         self.assertIn("object", message)
+        self.assertNotIn(secret_like_value, message)
+        self.assertNotIn("password", message)
+
+    def test_safe_storage_error_includes_source_location_without_sensitive_values(self):
+        secret_like_value = "postgresql://user:password@host/database"
+
+        def failing_operation():
+            return object().executemany(secret_like_value, [])
+
+        try:
+            failing_operation()
+        except AttributeError as exc:
+            message = _safe_storage_error("создание снимка", exc)
+        else:
+            self.fail("Expected AttributeError")
+
+        self.assertIn("failing_operation", message)
+        self.assertIn("Код:", message)
         self.assertNotIn(secret_like_value, message)
         self.assertNotIn("password", message)
 
