@@ -625,6 +625,14 @@ def list_cached_assisted_snapshots(
     return output
 
 
+def _configured_secret(st, key: str) -> str:
+    try:
+        value = st.secrets.get(key, "")
+    except Exception:
+        value = ""
+    return str(value or os.getenv(key, ""))
+
+
 def render_competitor_monitor(st, db_path: str | Path) -> None:
     from .query_registry import list_query_targets
 
