@@ -193,3 +193,64 @@ def get_report_snapshot_rows(
             item["raw_data"] = {}
         result.append(item)
     return result
+
+
+def test_report_storage(db_path: str | Path) -> dict[str, Any]:
+    """Verify configured DB connection and report write/read/delete round-trip.
+
+    Uses a uniquely named diagnostic snapshot and removes it immediately.
+    No Yandex API calls or campaign changes are performed.
+    """
+    from publishing.store import test_database_connection
+
+    connection = test_database_connection(db_path)
+    snapshot_id = None
+    cleanup_ok = True
+    test_row = {
+        "Date": "2000-01-01",
+        "CampaignId": "__AI_MEDIA_PRO_STORAGE_TEST__",
+        "CampaignName": "AI MEDIA PRO storage diagnostic",
+        "Impressions": 1,
+        "Clicks": 1,
+        "Cost": "0.01",
+        "Ctr": "100",
+        "AvgCpc": "0.01",
+    }
+    try:
+        snapshot_id = save_report_snapshot(
+            db_path,
+            date_from="2000-01-01",
+            date_to="2000-01-01",
+            rows=[test_row],
+            report_name="__AI_MEDIA_PRO_STORAGE_DIAGNOSTIC__",
+            campaign_ids=["__AI_MEDIA_PRO_STORAGE_TEST__"],
+            request_id="local-diagnostic-only",
+        )
+        saved_rows = get_report_snapshot_rows(db_path, snapshot_id)
+        if len(saved_rows) != 1:
+            raise RuntimeError("Diagnostic snapshot row count mismatch")
+        if saved_rows[0].get("raw_data", {}).get("CampaignId") != test_row["CampaignId"]:
+            raise RuntimeError("Diagnostic snapshot read-back mismatch")
+    finally:
+        if snapshot_id:
+            try:
+                with connect(db_path) as conn:
+                    conn.execute(
+                        "DELETE FROM serp_report_rows WHERE snapshot_id = ?",
+                        (snapshot_id,),
+                    )
+                    conn.execute(
+                        "DELETE FROM serp_report_snapshots WHERE snapshot_id = ?",
+                        (snapshot_id,),
+                    )
+            except Exception:
+                cleanup_ok = False
+
+    if not cleanup_ok:
+        raise RuntimeError("Diagnostic data was written, but cleanup could not be confirmed")
+    return {
+        "provider": connection["provider"],
+        "connection": "ok",
+        "write_read": "ok",
+        "cleanup": "ok",
+    }
