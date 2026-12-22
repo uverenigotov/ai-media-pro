@@ -430,7 +430,7 @@ def import_chatgpt_snapshot(
                     candidate, end = decoder.raw_decode(raw_payload[offset:])
                 except json.JSONDecodeError:
                     continue
-                if isinstance(candidate, dict):
+                if isinstance(candidate, dict) and {"query", "organic"}.issubset(candidate):
                     candidates.append(candidate)
             if len(candidates) == 1:
                 data = candidates[0]
@@ -716,7 +716,6 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                         + str(sync.get("reason") or sync_status)
                     )
                 st.caption(f"ID снимка: {imported.get('snapshot_id') or 'не указан'}")
-                st.rerun()
             except (ValueError, RuntimeError) as exc:
                 st.error(str(exc))
     with st.expander("Добавить наблюдение / проверить структуру вручную"):
