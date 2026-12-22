@@ -64,7 +64,7 @@ class YandexDirectReportsTests(unittest.TestCase):
     @patch("serp_monitor.reports_api.urlopen")
     def test_search_query_report_includes_queries_and_conversion_metrics(self, mocked):
         mocked.return_value = _FakeResponse(
-            "Date\tCampaignId\tCampaignName\tAdGroupId\tAdGroupName\tQuery\tClicks\tConversions\n"
+            "Date\tCampaignId\tCampaignName\tAdGroupId\tAdGroupName\tQuery\tClicks\tConversions_1001_LC\n"
             "2026-12-20\t123\tTest campaign\t456\tGroup A\tремонт телевизоров\t12\t2\n",
             headers={"RequestId": "query-report-1"},
         )
@@ -76,7 +76,7 @@ class YandexDirectReportsTests(unittest.TestCase):
         )
         self.assertTrue(report.is_ready)
         self.assertEqual(report.rows[0]["Query"], "ремонт телевизоров")
-        self.assertEqual(report.rows[0]["Conversions"], "2")
+        self.assertEqual(report.rows[0]["Conversions_1001_LC"], "2")
         self.assertEqual(report.request_id, "query-report-1")
 
         request = mocked.call_args.args[0]
@@ -85,8 +85,10 @@ class YandexDirectReportsTests(unittest.TestCase):
         self.assertEqual(payload["Goals"], ["1001", "1002"])
         self.assertEqual(payload["SelectionCriteria"]["Filter"][0]["Values"], ["123"])
         self.assertIn("Query", payload["FieldNames"])
-        self.assertIn("Conversions", payload["FieldNames"])
-        self.assertIn("CostPerConversion", payload["FieldNames"])
+        self.assertIn("Conversions_1001_LC", payload["FieldNames"])
+        self.assertNotIn("Conversions", payload["FieldNames"])
+        self.assertIn("CostPerConversion_1001_LC", payload["FieldNames"])
+        self.assertIn("Revenue_1002_LC", payload["FieldNames"])
 
     def test_search_query_report_validates_goal_ids_and_limit(self):
         with self.assertRaisesRegex(ValueError, "ID целей"):
