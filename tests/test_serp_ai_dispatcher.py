@@ -44,3 +44,22 @@ def test_missing_direct_metrics_remain_unknown():
     assert result.metrics["conversions"] is None
     assert result.metrics["cost_per_conversion"] is None
     assert not any(item["code"] == "paid_spend_without_conversions" for item in result.findings)
+
+
+def test_chatgpt_competitor_observations_are_counted_separately_from_measured_ranks():
+    result = analyze_dataset(
+        context=AnalysisContext(search_engine="yandex"),
+        serp_rows=[{"position": 4, "url": "https://owned.example", "source": "yandex_search_api"}],
+        competitor_rows=[{
+            "source": "chatgpt_assisted",
+            "rank_reliability": "unverified_assistant_observation",
+            "result_type": "organic",
+            "position": 1,
+            "canonical_domain": "competitor.example",
+        }],
+    )
+    assert result.metrics["average_position"] == 4
+    assert result.metrics["chatgpt_assisted_competitor_observations"] == 1
+    assert result.metrics["chatgpt_assisted_competitor_domains"] == 1
+    assert result.metrics["chatgpt_assisted_organic"] == 1
+    assert any(item["code"] == "chatgpt_competitor_snapshot" for item in result.findings)

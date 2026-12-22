@@ -268,7 +268,7 @@ def _load_registry_rows(
                 f"""
                 SELECT o.observation_id, o.target_id, o.result_type, o.position,
                        o.page_url, o.result_title, o.checked_at, o.source,
-                       c.canonical_domain, c.display_name, t.keyword,
+                       o.metadata_json, c.canonical_domain, c.display_name, t.keyword,
                        t.location_name AS region, t.search_engine, t.business_id
                 FROM serp_competitor_observations o
                 JOIN serp_competitors c ON c.competitor_id=o.competitor_id
@@ -279,7 +279,13 @@ def _load_registry_rows(
                 """,
                 competitor_params + [max(1, min(int(limit), 10000))],
             ).fetchall()
-            sources["competitor_rows"] = [dict(row) for row in competitor_rows]
+            for raw in competitor_rows:
+                row = dict(raw)
+                metadata = _json_object(row.pop("metadata_json", "{}"))
+                row["metadata"] = metadata
+                row["rank_reliability"] = metadata.get("rank_reliability", "")
+                row["collection_method"] = metadata.get("collection_method", "")
+                sources["competitor_rows"].append(row)
         except sqlite3.OperationalError as exc:
             sources["source_errors"].append(f"Конкуренты: {type(exc).__name__}")
 
@@ -402,6 +408,11 @@ def collect_analytics_sources(
         "direct": len(data["direct_rows"]),
         "audit": len(data["audit_rows"]),
         "competitors": len(data["competitor_rows"]),
+        "chatgpt_assisted": sum(
+            1 for row in data["competitor_rows"]
+            if "chatgpt" in str(row.get("source") or "").lower()
+            or "unverified_assistant" in str(row.get("rank_reliability") or "").lower()
+        ),
         "search_queries": len(search_query_rows),
     }
     return data
@@ -581,6 +592,7 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             ("search_queries", "Детализация поисковых фраз"),
             ("audit", "Страницы аудита сайтов"),
             ("competitors", "Наблюдения конкурентов"),
+            ("chatgpt_assisted", "Снимки GPT (неподтверждённые)"),
         ]],
         use_container_width=True, hide_index=True,
     )

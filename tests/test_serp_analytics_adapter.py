@@ -49,7 +49,7 @@ def _registry(path):
     CREATE TABLE serp_competitor_observations (
         observation_id INTEGER PRIMARY KEY, target_id INTEGER, competitor_id INTEGER,
         result_type TEXT, position INTEGER, page_url TEXT, result_title TEXT,
-        checked_at TEXT, source TEXT
+        checked_at TEXT, source TEXT, metadata_json TEXT DEFAULT '{}'
     );
     CREATE TABLE serp_site_audit_pages (
         audit_id INTEGER PRIMARY KEY, run_id INTEGER, site_id INTEGER,
@@ -63,7 +63,8 @@ def _registry(path):
     INSERT INTO serp_business_sites VALUES (5,1,'https://demo.ru','Main',1,1,1);
     INSERT INTO serp_competitors VALUES (7,'competitor.ru','Competitor');
     INSERT INTO serp_competitor_observations VALUES
-      (1,10,7,'organic',2,'https://competitor.ru','Competitor','2026-12-01T10:00:00+00:00','yandex_search_api');
+      (1,10,7,'organic',2,'https://competitor.ru','Competitor','2026-12-01T10:00:00+00:00','chatgpt_assisted',
+       '{"collection_method":"chatgpt_assisted_import","rank_reliability":"unverified_assistant_observation"}');
     INSERT INTO serp_site_audit_pages VALUES
       (1,1,5,1,'https://demo.ru','ok',200,70,
        '{"recommendations":["Проверить title"],"relevance":{"score":70}}',
@@ -83,6 +84,9 @@ def test_read_only_adapter_joins_registry_serp_competitors_and_audit(tmp_path):
     )
     assert sources["source_counts"]["serp"] == 1
     assert sources["source_counts"]["competitors"] == 1
+    assert sources["source_counts"]["chatgpt_assisted"] == 1
+    assert sources["competitor_rows"][0]["rank_reliability"] == "unverified_assistant_observation"
+    assert sources["competitor_rows"][0]["collection_method"] == "chatgpt_assisted_import"
     assert sources["source_counts"]["audit"] == 1
     assert sources["serp_rows"][0]["rank_reliability"] == ""
     assert sources["audit_rows"][0]["issues"] == ["Проверить title"]
@@ -101,6 +105,9 @@ def test_ai_dispatcher_receives_context_and_data_quality(tmp_path):
     assert result.metrics["average_position"] == 4.0
     assert result.data_quality["read_only"] is True
     assert sources["source_counts"]["competitors"] == 1
+    assert result.metrics["chatgpt_assisted_competitor_observations"] == 1
+    assert result.metrics["chatgpt_assisted_organic"] == 1
+    assert any(item["code"] == "chatgpt_competitor_snapshot" for item in result.findings)
 
 
 def test_options_do_not_initialize_missing_database(tmp_path):

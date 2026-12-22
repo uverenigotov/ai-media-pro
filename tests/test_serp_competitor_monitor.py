@@ -7,6 +7,7 @@ from pathlib import Path
 from serp_monitor.business_registry import list_businesses
 from serp_monitor.competitor_monitor import (
     ensure_competitor_schema,
+    import_chatgpt_snapshot,
     list_competitor_observations,
     list_competitors,
     normalize_domain,
@@ -70,6 +71,38 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 self.db_path, target_id=self.target_id, result_type="organic",
                 website="example.ru", position=0, source="test",
             )
+
+    def test_imports_chatgpt_yandex_snapshot_as_unverified_observations(self):
+        target = next(
+            row for row in list_query_targets(self.db_path, include_inactive=True)
+            if row["search_engine"] == "yandex"
+        )
+        result = import_chatgpt_snapshot(
+            self.db_path,
+            target,
+            {
+                "query": target["keyword"],
+                "location": target["location_name"],
+                "country_code": target["country_code"],
+                "search_engine": "yandex",
+                "checked_at": "2026-12-22T10:00:00Z",
+                "organic": [{
+                    "position": 1,
+                    "url": "https://competitor.example/page",
+                    "title": "Конкурент",
+                    "snippet": "Описание",
+                }],
+                "ads": [],
+            },
+        )
+        observations = list_competitor_observations(self.db_path, target_id=target["target_id"])
+        self.assertEqual(result["organic_count"], 1)
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0]["source"], "chatgpt_assisted")
+        self.assertEqual(
+            observations[0]["metadata"]["rank_reliability"],
+            "unverified_assistant_observation",
+        )
 
 
 if __name__ == "__main__":
