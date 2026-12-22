@@ -48,7 +48,7 @@ class SerpSnapshotStoreTests(unittest.TestCase):
 
     def test_import_reports_neon_sync_failure_without_losing_local_snapshot(self):
         with patch("serp_monitor.neon_history.mirror_snapshot",
-                   return_value={"status": "error", "reason": "snapshot write failed"), \
+                   return_value={"status": "error", "reason": "snapshot write failed"}), \
              patch("serp_monitor.neon_history.mirror_run",
                    return_value={"status": "error", "reason": "run write failed"}):
             result = import_chatgpt_snapshot(
