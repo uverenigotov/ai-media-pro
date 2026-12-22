@@ -377,6 +377,55 @@ def _load_registry_rows(
         except sqlite3.OperationalError as exc:
             sources["source_errors"].append(f"Конкуренты: {type(exc).__name__}")
 
+    # Neon is the shared archive when DATABASE_URL is configured. Local SQLite
+    # remains the fallback and continues to own the editable project registry.
+    selected_business = sources.get("business")
+    if selected_business is None and sources.get("target"):
+        selected_business = next(
+            (item for item in options["businesses"]
+             if int(item["business_id"]) == int(sources["target"]["business_id"])),
+            None,
+        )
+    try:
+        from .neon_history import load_neon_serp_sources
+        neon = load_neon_serp_sources(
+            db_path,
+            business_slug=(selected_business or {}).get("slug"),
+            keyword=keyword, region=region, search_engine=search_engine,
+            date_from=date_from, date_to=date_to, limit=limit,
+        )
+        if neon.get("error"):
+            sources["source_errors"].append(neon["error"])
+        if neon.get("has_data"):
+            legacy_assisted = [
+                row for row in sources["competitor_rows"]
+                if "chatgpt" in str(row.get("source") or "").lower()
+                or "unverified_assistant" in str(row.get("rank_reliability") or "").lower()
+            ]
+            neon_competitors = list(neon.get("competitor_rows") or [])
+            existing_keys = {
+                (str(row.get("source") or ""), str(row.get("page_url") or ""),
+                 str(row.get("checked_at") or ""))
+                for row in neon_competitors
+            }
+            neon_competitors.extend(
+                row for row in legacy_assisted
+                if (str(row.get("source") or ""), str(row.get("page_url") or ""),
+                    str(row.get("checked_at") or "")) not in existing_keys
+            )
+            sources["serp_rows"] = list(neon.get("serp_rows") or [])
+            sources["competitor_rows"] = neon_competitors
+            sources["snapshot_headers"] = list(neon.get("snapshot_headers") or [])
+            sources["snapshot_results"] = list(neon.get("snapshot_results") or [])
+            sources["owned_site_rows"] = list(neon.get("owned_site_rows") or [])
+            sources["run_journal"] = list(neon.get("run_journal") or [])
+            sources["serp_storage"] = "neon_postgresql"
+        else:
+            sources["serp_storage"] = "sqlite_local"
+    except Exception as exc:
+        sources["source_errors"].append(f"Neon SERP: {type(exc).__name__}")
+        sources["serp_storage"] = "sqlite_local"
+
     return sources
 
 
@@ -492,6 +541,7 @@ def collect_analytics_sources(
     data["search_query_rows"] = search_query_rows
     data["source_errors"].extend(report_errors)
     data["source_counts"] = {
+        "serp_storage": data.get("serp_storage", "sqlite_local"),
         "serp": len(data["serp_rows"]),
         "serp_snapshots": len(data["snapshot_headers"]),
         "serp_snapshot_results": len(data["snapshot_results"]),
@@ -556,6 +606,7 @@ def analyze_from_stores(
     result.data_quality["owned_site_positions"] = len(sources["owned_site_rows"])
     result.data_quality["full_serp_snapshot_results"] = len(sources["snapshot_results"])
     result.data_quality["serp_run_journal_entries"] = len(sources["run_journal"])
+    result.data_quality["serp_storage"] = sources.get("serp_storage", "sqlite_local")
     result.data_quality["source_errors"] = list(sources["source_errors"])
     result.data_quality["direct_report_type"] = "search_query_detail" if keyword else "campaign_summary"
     result.data_quality["read_only"] = True
