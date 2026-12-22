@@ -613,6 +613,147 @@ def _configured_secret(st, key: str) -> str:
     return str(value or os.getenv(key, ""))
 
 
+
+def cache_neon_assisted_snapshots(
+    db_path: str | Path, snapshots: list[dict[str, Any]]
+) -> dict[str, int]:
+    """Cache snapshots already stored by the GPT receiver, without assigning a query target."""
+    ensure_competitor_schema(db_path)
+    imported = 0
+    duplicates = 0
+    with _connect(db_path) as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS serp_assisted_snapshot_cache (
+            snapshot_id TEXT PRIMARY KEY,
+            business_slug TEXT NOT NULL DEFAULT '',
+            query_text TEXT NOT NULL DEFAULT '',
+            location_name TEXT NOT NULL DEFAULT '',
+            country_code TEXT NOT NULL DEFAULT '',
+            search_engine TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT '',
+            provider TEXT NOT NULL DEFAULT 'chatgpt_assisted',
+            status TEXT NOT NULL DEFAULT 'partial',
+            captured_at TEXT NOT NULL,
+            reliability TEXT NOT NULL DEFAULT 'unverified_assistant_observation',
+            organic_count INTEGER NOT NULL DEFAULT 0,
+            ad_count INTEGER NOT NULL DEFAULT 0,
+            raw_snapshot_json TEXT NOT NULL DEFAULT '{}',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            cached_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS serp_assisted_snapshot_cache_results (
+            result_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            snapshot_id TEXT NOT NULL,
+            result_type TEXT NOT NULL CHECK(result_type IN ('organic','ad')),
+            position INTEGER,
+            domain TEXT NOT NULL DEFAULT '',
+            result_url TEXT NOT NULL DEFAULT '',
+            result_title TEXT NOT NULL DEFAULT '',
+            snippet TEXT NOT NULL DEFAULT '',
+            ad_text TEXT NOT NULL DEFAULT '',
+            advertiser TEXT NOT NULL DEFAULT '',
+            display_url TEXT NOT NULL DEFAULT '',
+            raw_json TEXT NOT NULL DEFAULT '{}',
+            UNIQUE(snapshot_id, result_type, position, result_url),
+            FOREIGN KEY(snapshot_id) REFERENCES serp_assisted_snapshot_cache(snapshot_id)
+                ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_serp_assisted_cache_time
+            ON serp_assisted_snapshot_cache(captured_at DESC);
+        """)
+        for entry in snapshots:
+            target = entry.get("target") or {}
+            snapshot = entry.get("snapshot") or {}
+            sid = str(entry.get("snapshot_id") or "").strip()
+            if not sid:
+                continue
+            organic = list(snapshot.get("organic") or [])
+            ads = list(snapshot.get("ads") or [])
+            raw_snapshot = json.dumps(snapshot, ensure_ascii=False, default=str)
+            metadata = json.dumps(entry.get("metadata") or {}, ensure_ascii=False, default=str)
+            cursor = conn.execute(
+                """INSERT OR IGNORE INTO serp_assisted_snapshot_cache
+                   (snapshot_id,business_slug,query_text,location_name,country_code,
+                    search_engine,language,provider,status,captured_at,reliability,
+                    organic_count,ad_count,raw_snapshot_json,metadata_json,cached_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    sid, str(target.get("business_slug") or ""),
+                    str(target.get("query") or ""), str(target.get("location") or ""),
+                    str(target.get("country_code") or ""), str(target.get("search_engine") or ""),
+                    str(target.get("language") or ""), str(entry.get("provider") or "chatgpt_assisted"),
+                    str(entry.get("status") or "partial"), str(snapshot.get("checked_at") or _now()),
+                    str(entry.get("reliability") or "unverified_assistant_observation"),
+                    len(organic), len(ads), raw_snapshot, metadata, _now(),
+                ),
+            )
+            if cursor.rowcount == 0:
+                duplicates += 1
+                continue
+            imported += 1
+            for kind, items in (("organic", organic), ("ad", ads)):
+                for index, item in enumerate(items, 1):
+                    if not isinstance(item, dict):
+                        continue
+                    url = str(item.get("url") or item.get("link") or "").strip()
+                    domain = ""
+                    if url:
+                        try:
+                            domain = normalize_domain(url)
+                        except ValueError:
+                            domain = ""
+                    try:
+                        position = int(item.get("position") or index)
+                    except (TypeError, ValueError):
+                        position = index
+                    conn.execute(
+                        """INSERT OR IGNORE INTO serp_assisted_snapshot_cache_results
+                           (snapshot_id,result_type,position,domain,result_url,result_title,
+                            snippet,ad_text,advertiser,display_url,raw_json)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        (sid, kind, position, domain, url, str(item.get("title") or ""),
+                         str(item.get("snippet") or item.get("description") or ""),
+                         str(item.get("ad_text") or ""),
+                         str(item.get("advertiser") or item.get("advertiser_name") or ""),
+                         str(item.get("display_url") or ""),
+                         json.dumps(item, ensure_ascii=False, default=str)),
+                    )
+    return {"imported": imported, "duplicates": duplicates}
+
+
+def list_cached_assisted_snapshots(
+    db_path: str | Path, *, limit: int = 100
+) -> list[dict[str, Any]]:
+    ensure_competitor_schema(db_path)
+    with _connect(db_path) as conn:
+        headers = conn.execute(
+            """SELECT * FROM serp_assisted_snapshot_cache
+               ORDER BY captured_at DESC, cached_at DESC LIMIT ?""",
+            (max(1, min(int(limit), 500)),),
+        ).fetchall()
+        output = []
+        for header_row in headers:
+            header = dict(header_row)
+            rows = conn.execute(
+                """SELECT result_type,position,domain,result_url,result_title,snippet,
+                          ad_text,advertiser,display_url,raw_json
+                   FROM serp_assisted_snapshot_cache_results
+                   WHERE snapshot_id=? ORDER BY result_type,position""",
+                (header["snapshot_id"],),
+            ).fetchall()
+            header["results"] = [dict(row) for row in rows]
+            try:
+                header["metadata"] = json.loads(header.pop("metadata_json") or "{}")
+            except (TypeError, ValueError):
+                header["metadata"] = {}
+            try:
+                header["snapshot"] = json.loads(header.pop("raw_snapshot_json") or "{}")
+            except (TypeError, ValueError):
+                header["snapshot"] = {}
+            output.append(header)
+    return output
+
+
 def render_competitor_monitor(st, db_path: str | Path) -> None:
     from .query_registry import list_query_targets
 
@@ -684,41 +825,72 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         if not can_scan:
             st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
 
-    with st.expander("Импорт снимка из ChatGPT"):
-        st.caption(
-            "Вставьте структурированный JSON, подготовленный по результатам поисковой проверки. "
-            "Импорт сохраняет сайты и объявления в общую историю, но помечает источник как "
-            "ассистированный: позиции не считаются подтверждённым замером API."
-        )
-        with st.form("zmeelov_chatgpt_snapshot_import"):
-            chatgpt_json = st.text_area(
-                "JSON снимка выдачи",
-                height=220,
-                placeholder='{"query":"ремонт телевизора в Армавире","location":"Армавир","country_code":"RU","search_engine":"yandex","organic":[{"position":1,"url":"https://example.ru","title":"Пример"}],"ads":[]}',
-            )
-            import_submitted = st.form_submit_button("Импортировать снимок ChatGPT")
-        if import_submitted:
-            try:
-                imported = import_chatgpt_snapshot(db_path, selected_target, chatgpt_json)
+    st.markdown("#### Импорт снимков из ChatGPT")
+    st.caption(
+        "Сначала отправь снимок из GPT через настроенное действие Змеелова. "
+        "Здесь приложение само заберёт новые снимки из Neon. Выбранная цель мониторинга "
+        "не влияет на импорт; запрос, регион и поисковик берутся из самого снимка."
+    )
+    if st.button("Забрать новые снимки из ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
+        try:
+            from .neon_history import load_neon_assisted_snapshots
+            remote = load_neon_assisted_snapshots(db_path, limit=500)
+            if not remote.get("available"):
+                st.info(remote.get("reason") or "Neon не настроен. Подключите базу данных.")
+            elif remote.get("error"):
+                st.error(remote["error"])
+            else:
+                counts = cache_neon_assisted_snapshots(db_path, remote.get("snapshots") or [])
                 st.success(
-                    f"Импортировано: органика — {imported['organic_count']}, "
-                    f"реклама — {imported['ad_count']}."
+                    f"Новых снимков: {counts['imported']}. "
+                    f"Уже были в локальной истории: {counts['duplicates']}."
                 )
-                st.warning(imported["warning"])
-                sync = imported.get("neon_sync") or {}
-                sync_status = sync.get("status", "not_reported")
-                if sync_status == "saved":
-                    st.success("Neon: копия снимка и запись журнала сохранены.")
-                elif sync_status == "not_configured":
-                    st.info("Локальная копия сохранена. Neon не настроен — снимок останется в локальной истории.")
-                else:
-                    st.error(
-                        "Локальная копия сохранена, но синхронизация с Neon не подтверждена: "
-                        + str(sync.get("reason") or sync_status)
-                    )
-                st.caption(f"ID снимка: {imported.get('snapshot_id') or 'не указан'}")
-            except (ValueError, RuntimeError) as exc:
-                st.error(str(exc))
+                st.rerun()
+        except Exception as exc:
+            st.error(
+                "Не удалось получить снимки из Neon. "
+                f"Причина: {type(exc).__name__}. Проверьте подключение базы данных."
+            )
+
+    cached_snapshots = list_cached_assisted_snapshots(db_path, limit=100)
+    if cached_snapshots:
+        st.markdown("#### Полученные снимки ChatGPT")
+        st.dataframe(
+            [{
+                "Дата": row["captured_at"],
+                "Запрос": row["query_text"] or "—",
+                "Регион": row["location_name"] or "—",
+                "Поиск": (row["search_engine"] or "—").title(),
+                "Органика": row["organic_count"],
+                "Реклама": row["ad_count"],
+                "Источник": row["provider"],
+                "Достоверность": row["reliability"],
+                "ID": row["snapshot_id"][:12],
+            } for row in cached_snapshots],
+            use_container_width=True, hide_index=True,
+        )
+        with st.expander("Результаты последнего импортированного снимка"):
+            latest = cached_snapshots[0]
+            st.caption(
+                f"{latest['query_text'] or 'Запрос не указан'} · "
+                f"{latest['location_name'] or 'Регион не указан'} · "
+                f"{latest['search_engine'] or 'Поисковик не указан'} · "
+                f"{latest['captured_at']}"
+            )
+            st.dataframe(
+                [{
+                    "Тип": "Реклама" if item["result_type"] == "ad" else "Органика",
+                    "Позиция": item["position"] or "—",
+                    "Домен": item["domain"] or "—",
+                    "Заголовок": item["result_title"],
+                    "URL": item["result_url"],
+                    "Описание": item["ad_text"] or item["snippet"],
+                } for item in latest["results"]],
+                use_container_width=True, hide_index=True,
+            )
+    else:
+        st.caption("Локальная история пока пуста. Нажмите кнопку после отправки снимка из GPT.")
+
     with st.expander("Добавить наблюдение / проверить структуру вручную"):
         st.caption("Используйте для тестовой записи или переноса уже полученного снимка выдачи.")
         with st.form("zmeelov_competitor_observation_form"):
