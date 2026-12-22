@@ -134,7 +134,9 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
         except (TypeError,ValueError): pos=idx
         save_position_snapshot(db_path,target_id=int(target["target_id"]),position=pos,source=provider,
           result_url=url,result_title=str(item.get("title") or ""),checked_at=captured,
-          metadata={"snapshot_id":snapshot_id,"reliability":"provider_measured","domain":_domain(url)})
+          metadata={"snapshot_id":snapshot_id,"reliability":"provider_measured","domain":_domain(url),
+                    "is_owned":bool(_owned_match(_domain(url),sites)),
+                    "site_id":(_owned_match(_domain(url),sites) or {}).get("site_id")})
     # Do not mix company-owned organic results into the competitor table.
     from .competitor_monitor import record_competitor_observation
     for kind,items in (("organic",organic),("ad",ads)):

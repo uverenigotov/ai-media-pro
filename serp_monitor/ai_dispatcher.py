@@ -64,14 +64,18 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
     } - {""}
     assisted_competitor_organic = sum(1 for row in assisted_competitors if row.get("result_type") == "organic")
     assisted_competitor_ads = sum(1 for row in assisted_competitors if row.get("result_type") == "ad")
-    positions, assisted, domains = [], 0, set()
+    positions, owned_positions, assisted, domains = [], [], 0, set()
     for row in serp:
         source = str(row.get("source") or row.get("method") or "").lower()
         reliability = str(row.get("rank_reliability") or "").lower()
-        if "chatgpt" in source or "unverified_assistant" in reliability: assisted += 1
+        if "chatgpt" in source or "unverified_assistant" in reliability:
+            assisted += 1
         else:
             pos = _number(row.get("position"))
-            if pos is not None: positions.append(pos)
+            if pos is not None:
+                positions.append(pos)
+                if bool(row.get("is_owned")) or bool((row.get("metadata") or {}).get("is_owned")):
+                    owned_positions.append(pos)
         domain = _domain(str(row.get("url") or row.get("website") or row.get("domain") or ""))
         if domain: domains.add(domain)
     clicks, impressions, costs, conversions = [], [], [], []
@@ -97,6 +101,13 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
         findings.append({"code":"organic_visibility_growth","severity":"medium","title":"Есть потенциал роста в органике",
                          "detail":f"Средняя позиция по измеренным наблюдениям: {avg_position}.",
                          "action":"Улучшить страницу и сниппет; проверить отличия от результатов выше."})
+    if owned_positions:
+        own_average = _mean(owned_positions)
+        if own_average is not None and own_average > 10:
+            findings.append({"code":"owned_site_visibility_low","severity":"high",
+                             "title":"Собственные сайты слабо видны в органике",
+                             "detail":f"Средняя позиция собственных сайтов по измеренным снимкам: {own_average}.",
+                             "action":"Проверить посадочные страницы и релевантность запросу; не смешивать эти данные с позициями конкурентов."})
     if assisted:
         findings.append({"code":"assisted_serp_not_comparable","severity":"info","title":"Вспомогательные снимки выдачи",
                          "detail":f"Исключено из расчёта точной позиции: {assisted} наблюдений ChatGPT-assisted.",
@@ -127,7 +138,9 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                          "detail":f"В наборе {len(competitor_domains)} уникальных доменов конкурентов.",
                          "action":"Сравнить их страницы и предложения с целевым сайтом по этому запросу."})
     metrics = {"serp_rows":len(serp),"measured_position_count":len(positions),"average_position":avg_position,
-               "assisted_serp_rows":assisted,"unique_serp_domains":len(domains),"direct_rows":len(direct),
+               "assisted_serp_rows":assisted,"unique_serp_domains":len(domains),
+               "owned_site_position_count":len(owned_positions),
+               "owned_site_average_position":_mean(owned_positions),"direct_rows":len(direct),
                "impressions":int(total_impressions) if total_impressions is not None else None,
                "clicks":int(total_clicks) if total_clicks is not None else None,"cost":total_cost,
                "conversions":total_conversions,"ctr_percent":ctr,"average_cpc":cpc,

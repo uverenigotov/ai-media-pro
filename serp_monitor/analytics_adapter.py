@@ -123,6 +123,7 @@ def _load_registry_rows(
 ) -> dict[str, Any]:
     sources: dict[str, Any] = {
         "serp_rows": [], "audit_rows": [], "competitor_rows": [],
+        "snapshot_headers": [], "snapshot_results": [], "owned_site_rows": [], "run_journal": [],
         "business": None, "target": None, "site": None,
         "campaign_ids": [], "source_errors": [],
     }
@@ -188,6 +189,8 @@ def _load_registry_rows(
                 row = dict(raw)
                 metadata = _json_object(row.pop("metadata_json", "{}"))
                 row["rank_reliability"] = metadata.get("rank_reliability", "")
+                row["is_owned"] = bool(metadata.get("is_owned", False))
+                row["site_id"] = metadata.get("site_id")
                 row["metadata"] = metadata
                 if site_id is not None:
                     selected_site = sources["site"] or {}
@@ -197,6 +200,67 @@ def _load_registry_rows(
                 sources["serp_rows"].append(row)
         except sqlite3.OperationalError as exc:
             sources["source_errors"].append(f"SERP: {type(exc).__name__}")
+
+        # Read the complete snapshot envelope and owned-site history when present.
+        # Older installations without these additive tables remain compatible.
+        try:
+            headers = conn.execute(
+                """SELECT h.* FROM serp_snapshot_headers h
+                   JOIN serp_query_targets t ON t.target_id=h.target_id
+                   WHERE 1=1
+                   ORDER BY h.captured_at DESC LIMIT ?""",
+                (max(1, min(int(limit), 5000)),),
+            ).fetchall()
+            sources["snapshot_headers"] = [dict(row) for row in headers]
+            if headers:
+                ids = [str(row["snapshot_id"]) for row in headers]
+                placeholders = ",".join("?" for _ in ids)
+                rows = conn.execute(
+                    f"""SELECT r.*, h.target_id, h.captured_at, h.provider, h.reliability,
+                               t.business_id, t.keyword, t.location_name AS region, t.search_engine
+                        FROM serp_snapshot_results r
+                        JOIN serp_snapshot_headers h ON h.snapshot_id=r.snapshot_id
+                        JOIN serp_query_targets t ON t.target_id=h.target_id
+                        WHERE r.snapshot_id IN ({placeholders})
+                        ORDER BY h.captured_at DESC, r.result_type, r.position""",
+                    ids,
+                ).fetchall()
+                sources["snapshot_results"] = [dict(row) for row in rows]
+            owned_where = "WHERE 1=1"
+            owned_params: list[Any] = []
+            if business_id is not None:
+                owned_where += " AND o.business_id=?"; owned_params.append(int(business_id))
+            if target_id is not None:
+                owned_where += " AND o.target_id=?"; owned_params.append(int(target_id))
+            owned_date_sql, owned_date_params = _date_clause("o.checked_at", date_from, date_to)
+            if owned_date_sql:
+                owned_where += " AND " + owned_date_sql; owned_params.extend(owned_date_params)
+            owned_rows = conn.execute(
+                f"""SELECT o.*, s.url AS site_url, s.label AS site_label, b.name AS business_name,
+                           t.keyword, t.location_name AS region, t.search_engine
+                    FROM serp_owned_site_observations o
+                    JOIN serp_business_sites s ON s.site_id=o.site_id
+                    JOIN serp_businesses b ON b.business_id=o.business_id
+                    JOIN serp_query_targets t ON t.target_id=o.target_id
+                    {owned_where} ORDER BY o.checked_at DESC LIMIT ?""",
+                owned_params + [max(1, min(int(limit), 5000))],
+            ).fetchall()
+            sources["owned_site_rows"] = [dict(row) for row in owned_rows]
+            run_where = "WHERE 1=1"
+            run_params: list[Any] = []
+            if target_id is not None:
+                run_where += " AND target_id=?"; run_params.append(int(target_id))
+            run_date_sql, run_date_params = _date_clause("started_at", date_from, date_to)
+            if run_date_sql:
+                run_where += " AND " + run_date_sql; run_params.extend(run_date_params)
+            run_rows = conn.execute(
+                f"SELECT * FROM serp_run_journal {run_where} ORDER BY started_at DESC LIMIT ?",
+                run_params + [max(1, min(int(limit), 5000))],
+            ).fetchall()
+            sources["run_journal"] = [dict(row) for row in run_rows]
+        except sqlite3.OperationalError as exc:
+            # One missing additive table should not hide legacy SERP data.
+            sources["source_errors"].append(f"Полные SERP-снимки: {type(exc).__name__}")
 
         audit_where: list[str] = []
         audit_params: list[Any] = []
@@ -405,6 +469,10 @@ def collect_analytics_sources(
     data["source_errors"].extend(report_errors)
     data["source_counts"] = {
         "serp": len(data["serp_rows"]),
+        "serp_snapshots": len(data["snapshot_headers"]),
+        "serp_snapshot_results": len(data["snapshot_results"]),
+        "owned_site_positions": len(data["owned_site_rows"]),
+        "serp_runs": len(data["run_journal"]),
         "direct": len(data["direct_rows"]),
         "audit": len(data["audit_rows"]),
         "competitors": len(data["competitor_rows"]),
@@ -461,6 +529,9 @@ def analyze_from_stores(
         competitor_rows=sources["competitor_rows"],
     )
     result.data_quality["source_counts"] = dict(sources["source_counts"])
+    result.data_quality["owned_site_positions"] = len(sources["owned_site_rows"])
+    result.data_quality["full_serp_snapshot_results"] = len(sources["snapshot_results"])
+    result.data_quality["serp_run_journal_entries"] = len(sources["run_journal"])
     result.data_quality["source_errors"] = list(sources["source_errors"])
     result.data_quality["direct_report_type"] = "search_query_detail" if keyword else "campaign_summary"
     result.data_quality["read_only"] = True
