@@ -1,0 +1,180 @@
+openapi: 3.1.0
+info:
+  title: Zmeelov SERP Snapshot API
+  version: 1.0.0
+  description: >-
+    Stores assistant-prepared Yandex search snapshots in Zmeelov Neon history.
+    Imported observations are always marked unverified_assistant_observation
+    and are never represented as provider-measured rankings.
+servers:
+  - url: https://br-polished-hall-bgf63wkv-zmeelovgpt.compute.c-9.eu-central-1.aws.neon.tech
+    description: Zmeelov GPT receiver (Neon Frankfurt)
+security:
+  - BearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: checkZmeelovReceiver
+      summary: Check receiver availability
+      security: []
+      responses:
+        "200":
+          description: Receiver is available
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  service:
+                    type: string
+                required: [ok, service]
+  /v1/snapshots:
+    post:
+      operationId: saveYandexSerpSnapshot
+      summary: Save a Yandex search results snapshot to Zmeelov
+      description: >-
+        Submit a snapshot only when the results were actually observed from
+        Yandex for the specified query and region. Do not invent positions,
+        ads, titles, URLs, or snippets. This endpoint stores assistant-assisted
+        observations, not verified API measurements.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SnapshotImport'
+      responses:
+        "201":
+          description: Snapshot stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        "400":
+          description: Invalid snapshot payload
+        "401":
+          description: Missing or invalid bearer token
+        "413":
+          description: Payload too large
+        "503":
+          description: Neon storage unavailable
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    SnapshotImport:
+      type: object
+      additionalProperties: false
+      required: [target, snapshot]
+      properties:
+        target:
+          type: object
+          additionalProperties: false
+          required: [query, location, search_engine]
+          properties:
+            business_slug:
+              type: string
+              description: Stable Zmeelov business identifier when known.
+            query:
+              type: string
+              minLength: 1
+            location:
+              type: string
+              minLength: 1
+            country_code:
+              type: string
+              default: RU
+            search_engine:
+              type: string
+              const: yandex
+            language:
+              type: string
+              default: ru
+        snapshot:
+          type: object
+          additionalProperties: false
+          required: [organic, ads]
+          properties:
+            snapshot_id:
+              type: string
+              format: uuid
+            checked_at:
+              type: string
+              format: date-time
+            raw_result_count:
+              type: integer
+              minimum: 0
+            organic:
+              type: array
+              maxItems: 250
+              items:
+                $ref: '#/components/schemas/SearchResult'
+            ads:
+              type: array
+              maxItems: 250
+              items:
+                $ref: '#/components/schemas/AdResult'
+    SearchResult:
+      type: object
+      additionalProperties: false
+      required: [position, url]
+      properties:
+        position:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          format: uri
+        title:
+          type: string
+        snippet:
+          type: string
+    AdResult:
+      type: object
+      additionalProperties: false
+      required: [position, url]
+      properties:
+        position:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          format: uri
+        title:
+          type: string
+        snippet:
+          type: string
+        ad_text:
+          type: string
+        advertiser:
+          type: string
+        display_url:
+          type: string
+    ImportResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        duplicate:
+          type: boolean
+        snapshot_id:
+          type: string
+        run_key:
+          type: string
+        provider:
+          type: string
+          const: chatgpt_assisted
+        reliability:
+          type: string
+          const: unverified_assistant_observation
+        organic_count:
+          type: integer
+        ad_count:
+          type: integer
+        stored_in:
+          type: string
+      required: [ok, snapshot_id, provider, stored_in]
