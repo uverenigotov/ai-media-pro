@@ -17,11 +17,23 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
-    # Vibe Coding targets are seeded as drafts and are not active until reviewed.
+    # Google targets are separate from Yandex and cover the same local keyword set.
+    ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "ремонт телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "ремонт LED телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "google", "ru", 1),
+    # Vibe Coding targets remain drafts until their query set is reviewed.
     ("vibe-coding", "разработка сайтов с помощью ИИ", "Россия", "RU", "", "yandex", "ru", 0),
     ("vibe-coding", "создание сайта нейросетью", "Россия", "RU", "", "yandex", "ru", 0),
     ("vibe-coding", "вайбкодинг", "Россия", "RU", "", "yandex", "ru", 0),
     ("vibe-coding", "vibe coding разработка сайтов", "Россия", "RU", "", "yandex", "ru", 0),
+    # Matching Google drafts are kept inactive as well.
+    ("vibe-coding", "разработка сайтов с помощью ИИ", "Россия", "RU", "", "google", "ru", 0),
+    ("vibe-coding", "создание сайта нейросетью", "Россия", "RU", "", "google", "ru", 0),
+    ("vibe-coding", "вайбкодинг", "Россия", "RU", "", "google", "ru", 0),
+    ("vibe-coding", "vibe coding разработка сайтов", "Россия", "RU", "", "google", "ru", 0),
 )
 
 
