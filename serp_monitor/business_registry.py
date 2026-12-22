@@ -72,6 +72,24 @@ def ensure_business_schema(db_path: str | Path) -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS serp_business_sites (
+                site_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                business_id INTEGER NOT NULL,
+                url TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                site_type TEXT NOT NULL DEFAULT 'website',
+                priority INTEGER NOT NULL DEFAULT 100,
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (business_id) REFERENCES serp_businesses(business_id),
+                UNIQUE (business_id, url)
+            )
+            """
+        )
         now = _now()
         for item in DEFAULT_BUSINESSES:
             conn.execute(
@@ -85,6 +103,44 @@ def ensure_business_schema(db_path: str | Path) -> None:
                     item["category"], item["region"], now, now,
                 ),
             )
+        business_ids = {
+            row["slug"]: row["business_id"]
+            for row in conn.execute("SELECT business_id, slug FROM serp_businesses").fetchall()
+        }
+        for site in DEFAULT_BUSINESS_SITES:
+            business_id = business_ids.get(site["business_slug"])
+            if business_id is None:
+                continue
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO serp_business_sites
+                    (business_id, url, label, site_type, priority, is_primary,
+                     is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (business_id, site["url"], site["label"], site["site_type"],
+                 site["priority"], int(site["is_primary"]), now, now),
+            )
+
+
+def list_business_sites(db_path: str | Path, business_id: int | None = None) -> list[dict[str, Any]]:
+    """List independently tracked websites attached to a business."""
+    ensure_business_schema(db_path)
+    clauses = ["s.is_active = 1"]
+    params: list[Any] = []
+    if business_id is not None:
+        clauses.append("s.business_id = ?")
+        params.append(int(business_id))
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT s.*, b.name AS business_name, b.slug AS business_slug
+            FROM serp_business_sites AS s
+            JOIN serp_businesses AS b ON b.business_id = s.business_id
+            WHERE """ + " AND ".join(clauses) + "\nORDER BY b.name COLLATE NOCASE, s.priority, s.site_id",
+            params,
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def list_businesses(db_path: str | Path, include_inactive: bool = True) -> list[dict[str, Any]]:
@@ -253,6 +309,27 @@ def render_business_registry(st, db_path: str | Path, campaigns: list[dict[str, 
                 "Статус": "Активен" if item["is_active"] else "Архив",
             }
             for item in businesses
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    site_rows = list_business_sites(db_path)
+    st.markdown("#### Сайты и площадки проектов")
+    st.caption(
+        "Каждый сайт учитывается отдельно. Приоритет — порядок первоначальной проверки, "
+        "а не подтверждённая позиция в поисковой выдаче."
+    )
+    st.dataframe(
+        [
+            {
+                "Бизнес": item["business_name"],
+                "Сайт": item["url"],
+                "Описание": item["label"],
+                "Приоритет проверки": item["priority"],
+                "Основной": "Да" if item["is_primary"] else "Нет",
+            }
+            for item in site_rows
         ],
         use_container_width=True,
         hide_index=True,
