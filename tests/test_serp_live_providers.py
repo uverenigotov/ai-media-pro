@@ -18,6 +18,9 @@ from serp_monitor.query_registry import list_query_targets
 from serp_monitor.serp_providers import (
     SerpProviderError,
     fetch_google_serpapi,
+    fetch_google_serper,
+    fetch_target_serp,
+    get_google_provider_name,
     fetch_yandex_search,
 )
 
@@ -68,6 +71,56 @@ class LiveSerpProviderTests(unittest.TestCase):
         self.assertEqual(result["organic"][0]["domain"], "example.ru")
         self.assertEqual(result["ads"][0]["domain"], "advertiser.ru")
         self.assertEqual(result["ads"][0]["ad_text"], "Объявление Реклама")
+
+    @patch("serp_monitor.serp_providers._http_json")
+    def test_serper_results_are_normalized_and_include_location(self, mocked):
+        mocked.return_value = {
+            "searchParameters": {"q": "ремонт телевизоров Армавир", "gl": "ru", "hl": "ru"},
+            "organic": [
+                {"position": 1, "link": "https://www.example.ru/page", "title": "Сайт", "snippet": "Описание"}
+            ],
+            "ads": [
+                {"position": 1, "link": "https://advertiser.ru/", "title": "Объявление",
+                 "description": "Реклама", "displayedLink": "advertiser.ru"}
+            ],
+        }
+        result = fetch_google_serper(
+            query="ремонт телевизоров Армавир", location="Armavir, Russia",
+            country_code="ru", language="ru", api_key="test-key",
+        )
+        self.assertEqual(result["provider"], "serper_google")
+        self.assertEqual(result["organic"][0]["domain"], "example.ru")
+        self.assertEqual(result["organic"][0]["position"], 1)
+        self.assertEqual(result["ads"][0]["domain"], "advertiser.ru")
+        self.assertEqual(result["ads"][0]["ad_text"], "Объявление Реклама")
+        call = mocked.call_args
+        self.assertEqual(call.args[0], "https://google.serper.dev/search")
+        self.assertEqual(call.kwargs["payload"]["location"], "Armavir, Russia")
+        self.assertEqual(call.kwargs["headers"]["X-API-KEY"], "test-key")
+
+    def test_google_provider_selection_prefers_serper_key_and_can_be_switched(self):
+        self.assertEqual(get_google_provider_name({"SERPER_API_KEY": "serper-test"}), "serper")
+        self.assertEqual(
+            get_google_provider_name({
+                "SERPER_API_KEY": "serper-test",
+                "SERPAPI_API_KEY": "serpapi-test",
+                "GOOGLE_SERP_PROVIDER": "serpapi",
+            }),
+            "serpapi",
+        )
+        self.assertEqual(
+            get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serper"}),
+            "serper",
+        )
+
+    @patch("serp_monitor.serp_providers.fetch_google_serper")
+    def test_google_target_uses_serper_when_serper_key_is_configured(self, mocked):
+        mocked.return_value = {"provider": "serper_google", "organic": [], "ads": []}
+        target = dict(self.target, search_engine="google", keyword="ремонт телевизоров Армавир",
+                      location_name="Армавир", country_code="ru", language="ru")
+        result = fetch_target_serp(target, {"SERPER_API_KEY": "serper-test"})
+        self.assertEqual(result["provider"], "serper_google")
+        self.assertEqual(mocked.call_args.kwargs["api_key"], "serper-test")
 
     def test_yandex_requires_credentials_and_region(self):
         with self.assertRaises(SerpProviderError):
