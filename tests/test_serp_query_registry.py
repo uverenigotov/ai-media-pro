@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from serp_monitor.business_registry import list_businesses
+from serp_monitor.query_registry import (
+    ensure_query_schema,
+    list_position_history,
+    list_query_targets,
+    save_position_snapshot,
+    save_query_target,
+    set_query_target_active,
+)
+
+
+class ZmeelovQueryRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temp.name) / "data" / "serp_monitor.sqlite3"
+        ensure_query_schema(self.db_path)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def business_id(self, slug):
+        return next(row["business_id"] for row in list_businesses(self.db_path) if row["slug"] == slug)
+
+    def test_seeds_armavir_five_and_vibe_coding_drafts_without_duplicates(self):
+        targets = list_query_targets(self.db_path)
+        armavir = [row for row in targets if row["business_slug"] == "armavirtele-remont"]
+        vibe = [row for row in targets if row["business_slug"] == "vibe-coding"]
+        self.assertEqual(len(armavir), 5)
+        self.assertTrue(all(row["location_name"] == "Армавир" and row["country_code"] == "RU" for row in armavir))
+        self.assertTrue(all(row["is_active"] == 1 for row in armavir))
+        self.assertEqual(len(vibe), 4)
+        self.assertTrue(all(row["location_name"] == "Россия" and row["is_active"] == 0 for row in vibe))
+        ensure_query_schema(self.db_path)
+        self.assertEqual(len(list_query_targets(self.db_path)), 9)
+
+    def test_supports_same_keyword_in_different_countries_and_engines(self):
+        business_id = self.business_id("vibe-coding")
+        first = save_query_target(
+            self.db_path, business_id=business_id, keyword="создание сайтов с ИИ",
+            location_name="Россия", country_code="RU", search_engine="yandex",
+        )
+        second = save_query_target(
+            self.db_path, business_id=business_id, keyword="создание сайтов с ИИ",
+            location_name="Казахстан", country_code="KZ", search_engine="google",
+        )
+        self.assertNotEqual(first, second)
+        self.assertEqual(len(list_query_targets(self.db_path, business_id=business_id)), 6)
+
+    def test_rejects_duplicate_invalid_engine_and_invalid_country(self):
+        business_id = self.business_id("vibe-coding")
+        kwargs = dict(
+            business_id=business_id, keyword="создание сайтов с ИИ",
+            location_name="Россия", country_code="RU", search_engine="yandex",
+        )
+        save_query_target(self.db_path, **kwargs)
+        with self.assertRaises(ValueError):
+            save_query_target(self.db_path, **kwargs)
+        with self.assertRaises(ValueError):
+            save_query_target(
+                self.db_path, business_id=business_id, keyword="x",
+                location_name="Россия", country_code="RUS", search_engine="yandex",
+            )
+        with self.assertRaises(ValueError):
+            save_query_target(
+                self.db_path, business_id=business_id, keyword="x",
+                location_name="Россия", country_code="RU", search_engine="bing",
+            )
+
+    def test_toggle_active_and_keep_position_history(self):
+        target = list_query_targets(self.db_path)[0]
+        snapshot_id = save_position_snapshot(
+            self.db_path, target_id=target["target_id"], position=7,
+            source="test-provider", result_url="https://example.ru/",
+            metadata={"device": "desktop"},
+        )
+        set_query_target_active(self.db_path, target["target_id"], False)
+        history = list_position_history(self.db_path, target["target_id"])
+        self.assertEqual(history[0]["snapshot_id"], snapshot_id)
+        self.assertEqual(history[0]["position"], 7)
+        self.assertEqual(history[0]["metadata"], {"device": "desktop"})
+        self.assertEqual(list_query_targets(self.db_path, include_inactive=False)[0]["target_id"] != target["target_id"], True)
+
+    def test_snapshot_requires_valid_target_and_positive_position(self):
+        with self.assertRaises(ValueError):
+            save_position_snapshot(self.db_path, target_id=9999, position=1, source="provider")
+        target = list_query_targets(self.db_path)[0]
+        with self.assertRaises(ValueError):
+            save_position_snapshot(self.db_path, target_id=target["target_id"], position=0, source="provider")
+
+
+if __name__ == "__main__":
+    unittest.main()
