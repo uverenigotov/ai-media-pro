@@ -407,10 +407,24 @@ def import_chatgpt_snapshot(
     canonical SERP endpoint or measured a reproducible rank.
     """
     if isinstance(payload, str):
+        raw_payload = payload.lstrip("\ufeff").strip()
+        # Accept a JSON object pasted either directly or inside a Markdown code fence.
+        fenced = re.fullmatch(
+            r"```[^\r\n]*[\r\n]+(.*?)[\r\n]*```",
+            raw_payload,
+            flags=re.DOTALL,
+        )
+        if fenced:
+            raw_payload = fenced.group(1).strip()
         try:
-            data = json.loads(payload)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Не удалось прочитать JSON. Проверьте формат снимка.") from exc
+            data = json.loads(raw_payload)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"Не удалось прочитать JSON: строка {exc.lineno}, "
+                f"позиция {exc.colno}. Проверьте кавычки, запятые и скобки."
+            ) from exc
+        except TypeError as exc:
+            raise ValueError("Снимок должен быть текстом JSON.") from exc
     elif isinstance(payload, dict):
         data = payload
     else:
