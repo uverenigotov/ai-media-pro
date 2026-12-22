@@ -16,6 +16,41 @@ from serp_monitor.store import (
 )
 
 
+class _FakePsycopgCursor:
+    def __init__(self):
+        self.batch_calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return False
+
+    def executemany(self, statement, parameters):
+        self.batch_calls.append((statement, list(parameters)))
+
+
+class _LegacyRawPsycopgConnection:
+    """Reproduce the raw psycopg Connection shape: no executemany method."""
+
+    def __init__(self):
+        self.statements = []
+        self.cursor_instance = _FakePsycopgCursor()
+
+    def execute(self, statement, parameters=()):
+        self.statements.append((statement, parameters))
+        return None
+
+    def cursor(self):
+        return self.cursor_instance
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return False
+
+
 class ZmeelovReportStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -27,6 +62,35 @@ class ZmeelovReportStoreTests(unittest.TestCase):
     def tearDown(self):
         self.database_url_patch.stop()
         self.temp.cleanup()
+
+    def test_snapshot_batch_write_wraps_legacy_raw_psycopg_connection(self):
+        raw = _LegacyRawPsycopgConnection()
+        self.assertFalse(hasattr(raw, "executemany"))
+
+        with patch("serp_monitor.store.connect", return_value=raw):
+            snapshot_id = save_report_snapshot(
+                self.db_path,
+                date_from="2026-12-14",
+                date_to="2026-12-14",
+                rows=[{
+                    "Date": "2026-12-14",
+                    "CampaignId": "711025225",
+                    "CampaignName": "Армавиртелеремонт",
+                    "Impressions": 12,
+                    "Clicks": 3,
+                    "Cost": "4.50",
+                }],
+                report_name="legacy-raw-connection-regression",
+            )
+
+        self.assertTrue(snapshot_id)
+        self.assertEqual(len(raw.cursor_instance.batch_calls), 1)
+        statement, parameters = raw.cursor_instance.batch_calls[0]
+        self.assertIn("VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", statement)
+        self.assertEqual(len(parameters), 1)
+        self.assertEqual(parameters[0][0], snapshot_id)
+        self.assertEqual(parameters[0][1:4], ("2026-12-14", "711025225", "Армавиртелеремонт"))
+        self.assertEqual(parameters[0][4:6], (12, 3))
 
     def test_save_snapshot_persists_metadata_rows_and_raw_report_data(self):
         source_rows = [
