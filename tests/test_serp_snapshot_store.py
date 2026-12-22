@@ -71,8 +71,12 @@ class SerpSnapshotStoreTests(unittest.TestCase):
             "country_code": self.target["country_code"],
             "search_engine": self.target["search_engine"],
             "checked_at": "2026-12-22T21:00:00Z",
-            "organic": [{"position": 1, "url": "https://assistant-observation.example/",
-                         "title": "Вспомогательное наблюдение"}],
+            "organic": [
+                {"position": 1, "url": "https://assistant-observation.example/",
+                 "title": "Вспомогательное наблюдение"},
+                {"position": 2, "url": "https://armavirteleremont.github.io/remontledtv/",
+                 "title": "Собственный сайт — GPT наблюдение"},
+            ],
             "ads": [],
         }
         result = import_chatgpt_snapshot(self.db, self.target, payload)
@@ -80,8 +84,14 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         snapshots = list_serp_snapshots(self.db, self.target["target_id"])
         self.assertEqual(len(snapshots), 1)
         self.assertEqual(snapshots[0]["reliability"], "unverified_assistant_observation")
-        self.assertEqual(snapshots[0]["results"][0]["result_url"],
-                         "https://assistant-observation.example/")
+        self.assertEqual(len(snapshots[0]["results"]), 2)
+        owned = [row for row in snapshots[0]["results"] if row["is_owned"]]
+        self.assertEqual(len(owned), 1)
+        self.assertEqual(owned[0]["result_url"],
+                         "https://armavirteleremont.github.io/remontledtv/")
+        competitors = list_competitor_observations(self.db, target_id=self.target["target_id"])
+        self.assertEqual([row["canonical_domain"] for row in competitors],
+                         ["assistant-observation.example"])
         self.assertEqual(list_position_history(self.db, self.target["target_id"]), [])
         journal = list_serp_run_journal(self.db, self.target["target_id"])
         self.assertEqual(journal[0]["status"], "partial")
