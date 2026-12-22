@@ -224,6 +224,14 @@ def fetch_google_serpapi(*, query: str, location: str, country_code: str,
     }
 
 
+def _secret_value(secrets: Any, key: str) -> str:
+    try:
+        value = secrets.get(key, "")
+    except Exception:
+        value = ""
+    return str(value or os.getenv(key, ""))
+
+
 def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
     engine = str(target.get("search_engine") or "").lower()
     if engine == "yandex":
@@ -231,8 +239,8 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
             query=target["keyword"],
             region_id=str(target.get("provider_region_id") or ""),
             location_name=str(target.get("location_name") or ""),
-            api_key=str(secrets.get("YANDEX_SEARCH_API_KEY", os.getenv("YANDEX_SEARCH_API_KEY", ""))),
-            folder_id=str(secrets.get("YANDEX_SEARCH_FOLDER_ID", os.getenv("YANDEX_SEARCH_FOLDER_ID", ""))),
+            api_key=_secret_value(secrets, "YANDEX_SEARCH_API_KEY"),
+            folder_id=_secret_value(secrets, "YANDEX_SEARCH_FOLDER_ID"),
         )
     if engine == "google":
         return fetch_google_serpapi(
@@ -240,6 +248,6 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
             location=SERPAPI_LOCATION_FALLBACKS.get(str(target.get("location_name") or "").strip().lower(), target["location_name"]),
             country_code=target.get("country_code") or "ru",
             language=target.get("language") or "ru",
-            api_key=str(secrets.get("SERPAPI_API_KEY", os.getenv("SERPAPI_API_KEY", ""))),
+            api_key=_secret_value(secrets, "SERPAPI_API_KEY"),
         )
     raise SerpProviderError(f"Поисковая система «{engine}» не поддерживается.")
