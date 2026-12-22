@@ -281,14 +281,31 @@ class YandexDirectReportsClient:
         if not name:
             raise ValueError("Укажите название отчета.")
 
+        # When Goals is supplied, Yandex replaces aggregate conversion
+        # fields with goal- and attribution-specific names. The default
+        # attribution model is LC, so request those exact column names.
+        conversion_fields = (
+            [
+                f"{metric}_{goal_id}_LC"
+                for goal_id in clean_goals
+                for metric in (
+                    "Conversions", "ConversionRate", "CostPerConversion",
+                    "Revenue", "GoalsRoi",
+                )
+            ]
+            if clean_goals
+            else [
+                "Conversions", "ConversionRate", "CostPerConversion",
+                "Revenue", "GoalsRoi",
+            ]
+        )
         params: dict[str, Any] = {
             "SelectionCriteria": selection,
             "FieldNames": [
                 "Date", "CampaignId", "CampaignName",
                 "AdGroupId", "AdGroupName", "Query",
                 "Impressions", "Clicks", "Cost", "Ctr", "AvgCpc",
-                "Conversions", "ConversionRate", "CostPerConversion",
-                "Revenue", "GoalsRoi",
+                *conversion_fields,
             ],
             "Page": {"Limit": page_limit},
             "OrderBy": [
