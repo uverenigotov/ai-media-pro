@@ -71,8 +71,8 @@ def _clean(value: Any) -> str:
 
 def _provider_error(result: dict[str, Any], fallback: str) -> SerpProviderError:
     message = _clean(result.get("error") or result.get("message") or "")
-    message = re.sub(r"https?://\\S+", "[адрес скрыт]", message)
-    message = re.sub(r"(?i)(api[_ -]?key|token|secret)\\s*[:=]\\s*\\S+", r"\\1=[скрыто]", message)
+    message = re.sub(r"https?://\S+", "[адрес скрыт]", message)
+    message = re.sub(r"(?i)(api[_ -]?key|token|secret)\s*[:=]\s*\S+", r"\1=[скрыто]", message)
     error = SerpProviderError(fallback + (f": {message[:240]}" if message else ""))
     error.http_status = result.get("_http_status")
     error.error_type = "ProviderError"
