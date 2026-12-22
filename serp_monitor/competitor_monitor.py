@@ -170,15 +170,16 @@ def record_competitor_observation(
         raise ValueError("Укажите источник наблюдения.")
     ensure_competitor_schema(db_path)
     timestamp = str(checked_at or _now()).strip()
-    competitor_id = upsert_competitor(
-        db_path, website=website, display_name=display_name, seen_at=timestamp
-    )
-    payload = json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True)
     with _connect(db_path) as conn:
         if not conn.execute(
             "SELECT 1 FROM serp_query_targets WHERE target_id=?", (int(target_id),)
         ).fetchone():
             raise ValueError("Цель мониторинга не найдена.")
+    competitor_id = upsert_competitor(
+        db_path, website=website, display_name=display_name, seen_at=timestamp
+    )
+    payload = json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True)
+    with _connect(db_path) as conn:
         cursor = conn.execute(
             """
             INSERT INTO serp_competitor_observations
@@ -199,23 +200,22 @@ def record_competitor_observation(
 
 def list_competitors(db_path: str | Path, *, target_id: int | None = None) -> list[dict[str, Any]]:
     ensure_competitor_schema(db_path)
-    join = ""
     params: list[Any] = []
+    where = ""
     if target_id is not None:
-        join = "JOIN serp_competitor_observations filter_obs ON filter_obs.competitor_id=c.competitor_id"
+        where = "WHERE EXISTS (SELECT 1 FROM serp_competitor_observations f WHERE f.competitor_id=c.competitor_id AND f.target_id=?)"
         params.append(int(target_id))
     with _connect(db_path) as conn:
         rows = conn.execute(
             f"""
             SELECT c.*,
-                   COUNT(DISTINCT o.observation_id) AS observation_count,
+                   COUNT(o.observation_id) AS observation_count,
                    SUM(CASE WHEN o.result_type='organic' THEN 1 ELSE 0 END) AS organic_count,
                    SUM(CASE WHEN o.result_type='ad' THEN 1 ELSE 0 END) AS ad_count,
                    MAX(o.checked_at) AS last_observed_at
             FROM serp_competitors c
-            {join}
             LEFT JOIN serp_competitor_observations o ON o.competitor_id=c.competitor_id
-            {"WHERE filter_obs.target_id=?" if target_id is not None else ""}
+            {where}
             GROUP BY c.competitor_id
             ORDER BY last_observed_at DESC, c.canonical_domain
             """,
