@@ -229,3 +229,79 @@ class YandexDirectReportsClient:
             }
         }
         return self._post_report(payload)
+
+
+    def get_search_query_statistics(
+        self,
+        *,
+        date_from: str,
+        date_to: str,
+        campaign_ids: list[str] | tuple[str, ...] | None = None,
+        goal_ids: list[str] | tuple[str, ...] | None = None,
+        page_limit: int = 10000,
+        include_vat: bool = True,
+        report_name: str | None = None,
+    ) -> YandexDirectReport:
+        """Get search queries with click, spend and Metrica conversion metrics.
+
+        Uses SEARCH_QUERY_PERFORMANCE_REPORT. When goal_ids are supplied,
+        Yandex returns goal-specific metric columns named with goal IDs and
+        the default attribution model. A 201/202 response must be retried
+        with exactly the same arguments.
+        """
+        start = _validate_date(date_from, "Начальная дата")
+        end = _validate_date(date_to, "Конечная дата")
+        if start > end:
+            raise ValueError("Начальная дата не может быть позже конечной.")
+        if not isinstance(page_limit, int) or not 1 <= page_limit <= 100000:
+            raise ValueError("page_limit должен быть целым числом от 1 до 100000.")
+
+        selection: dict[str, Any] = {"DateFrom": start, "DateTo": end}
+        clean_ids = [str(item).strip() for item in (campaign_ids or []) if str(item).strip()]
+        if clean_ids:
+            if any(not item.isdigit() for item in clean_ids):
+                raise ValueError("ID кампаний должны состоять только из цифр.")
+            selection["Filter"] = [{
+                "Field": "CampaignId",
+                "Operator": "IN",
+                "Values": list(dict.fromkeys(clean_ids)),
+            }]
+
+        clean_goals = list(dict.fromkeys(
+            str(item).strip() for item in (goal_ids or []) if str(item).strip()
+        ))
+        if len(clean_goals) > 10:
+            raise ValueError("Можно указать не более 10 целей Яндекс Метрики.")
+        if any(not item.isdigit() for item in clean_goals):
+            raise ValueError("ID целей Яндекс Метрики должны состоять только из цифр.")
+
+        name = str(
+            report_name or f"AI_MEDIA_PRO_Zmeelov_SearchQueries_{start}_{end}"
+        ).strip()
+        if not name:
+            raise ValueError("Укажите название отчета.")
+
+        params: dict[str, Any] = {
+            "SelectionCriteria": selection,
+            "FieldNames": [
+                "Date", "CampaignId", "CampaignName",
+                "AdGroupId", "AdGroupName", "Query",
+                "Impressions", "Clicks", "Cost", "Ctr", "AvgCpc",
+                "Conversions", "ConversionRate", "CostPerConversion",
+                "Revenue", "GoalsRoi",
+            ],
+            "Page": {"Limit": page_limit},
+            "OrderBy": [
+                {"Field": "Clicks", "SortOrder": "DESCENDING"},
+                {"Field": "Cost", "SortOrder": "DESCENDING"},
+            ],
+            "ReportName": name,
+            "ReportType": "SEARCH_QUERY_PERFORMANCE_REPORT",
+            "DateRangeType": "CUSTOM_DATE",
+            "Format": "TSV",
+            "IncludeVAT": "YES" if include_vat else "NO",
+        }
+        if clean_goals:
+            params["Goals"] = clean_goals
+
+        return self._post_report({"params": params})
