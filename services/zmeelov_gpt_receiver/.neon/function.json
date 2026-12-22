@@ -1,0 +1,4 @@
+{
+  "runtime": "python314",
+  "entrypoint": "main:app"
+}
