@@ -64,20 +64,29 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
     } - {""}
     assisted_competitor_organic = sum(1 for row in assisted_competitors if row.get("result_type") == "organic")
     assisted_competitor_ads = sum(1 for row in assisted_competitors if row.get("result_type") == "ad")
-    positions, owned_positions, assisted, domains = [], [], 0, set()
+    owned_positions, legacy_positions, assisted, domains = [], [], 0, set()
+    explicit_ownership_seen = False
     for row in serp:
         source = str(row.get("source") or row.get("method") or "").lower()
         reliability = str(row.get("rank_reliability") or "").lower()
+        metadata = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
         if "chatgpt" in source or "unverified_assistant" in reliability:
             assisted += 1
         else:
             pos = _number(row.get("position"))
             if pos is not None:
-                positions.append(pos)
-                if bool(row.get("is_owned")) or bool((row.get("metadata") or {}).get("is_owned")):
-                    owned_positions.append(pos)
+                ownership_value = row.get("is_owned", metadata.get("is_owned"))
+                if ownership_value is not None:
+                    explicit_ownership_seen = True
+                    if bool(ownership_value):
+                        owned_positions.append(pos)
+                else:
+                    legacy_positions.append(pos)
         domain = _domain(str(row.get("url") or row.get("website") or row.get("domain") or ""))
         if domain: domains.add(domain)
+    # Once explicit ownership flags exist, never average competitor ranks as if
+    # they were the company's position. Legacy snapshots without flags remain usable.
+    positions = owned_positions if explicit_ownership_seen else legacy_positions
     clicks, impressions, costs, conversions = [], [], [], []
     for row in direct:
         for dest, keys in ((clicks, ("Clicks", "clicks")), (impressions, ("Impressions", "impressions")),
