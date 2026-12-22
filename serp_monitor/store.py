@@ -12,7 +12,22 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable
 
-from publishing.store import connect
+from publishing.store import _PostgresConnection, connect
+
+
+def _report_connect(db_path: str | Path):
+    """Normalize legacy raw psycopg connections to the shared adapter API.
+
+    A raw psycopg Connection has execute() and cursor(), but no executemany().
+    Wrap that legacy object so qmark SQL and batch writes use the supported
+    cursor API. SQLite and current adapters are returned unchanged.
+    """
+    connection = connect(db_path)
+    if not callable(getattr(connection, "executemany", None)) and callable(
+        getattr(connection, "cursor", None)
+    ):
+        return _PostgresConnection(connection)
+    return connection
 
 
 def _now() -> str:
@@ -20,7 +35,7 @@ def _now() -> str:
 
 
 def ensure_report_schema(db_path: str | Path) -> None:
-    with connect(db_path) as conn:
+    with _report_connect(db_path) as conn:
         row_id = (
             "BIGSERIAL PRIMARY KEY"
             if getattr(conn, "is_postgres", False)
