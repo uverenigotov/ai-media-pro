@@ -53,6 +53,17 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
     """Analyze provided snapshots. ChatGPT-assisted SERP is excluded from rank averages."""
     serp, direct = [dict(x) for x in serp_rows], [dict(x) for x in direct_rows]
     audits, competitors = [dict(x) for x in audit_rows], [dict(x) for x in competitor_rows]
+    assisted_competitors = [
+        row for row in competitors
+        if "chatgpt" in str(row.get("source") or "").lower()
+        or "unverified_assistant" in str(row.get("rank_reliability") or "").lower()
+    ]
+    assisted_competitor_domains = {
+        _domain(str(row.get("canonical_domain") or row.get("page_url") or ""))
+        for row in assisted_competitors
+    } - {""}
+    assisted_competitor_organic = sum(1 for row in assisted_competitors if row.get("result_type") == "organic")
+    assisted_competitor_ads = sum(1 for row in assisted_competitors if row.get("result_type") == "ad")
     positions, assisted, domains = [], 0, set()
     for row in serp:
         source = str(row.get("source") or row.get("method") or "").lower()
@@ -105,6 +116,11 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
             findings.append({"code":"site_audit_attention","severity":"high","title":"Технический аудит требует внимания",
                              "detail":str(audit.get("url") or audit.get("page_url") or context.site_url or "Страница"),
                              "action":"Разобрать конкретные ошибки аудита и исправлять по приоритету."})
+    if assisted_competitors:
+        findings.append({"code":"chatgpt_competitor_snapshot","severity":"info",
+                         "title":"Снимки GPT включены в аналитику",
+                         "detail":f"Учтено {len(assisted_competitors)} вспомогательных наблюдений по {len(assisted_competitor_domains)} доменам: органика — {assisted_competitor_organic}, реклама — {assisted_competitor_ads}.",
+                         "action":"Использовать для изучения конкурентов и структуры выдачи; не трактовать позиции как подтверждённый замер Яндекса."})
     if competitors:
         competitor_domains = {_domain(str(r.get("website") or r.get("domain") or r.get("canonical_domain") or "")) for r in competitors} - {""}
         findings.append({"code":"competitor_landscape","severity":"info","title":"Конкурентное окружение учтено",
@@ -115,11 +131,15 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                "impressions":int(total_impressions) if total_impressions is not None else None,
                "clicks":int(total_clicks) if total_clicks is not None else None,"cost":total_cost,
                "conversions":total_conversions,"ctr_percent":ctr,"average_cpc":cpc,
-               "cost_per_conversion":cpa,"audit_pages":len(audits),"competitor_observations":len(competitors)}
+               "cost_per_conversion":cpa,"audit_pages":len(audits),"competitor_observations":len(competitors),
+               "chatgpt_assisted_competitor_observations":len(assisted_competitors),
+               "chatgpt_assisted_competitor_domains":len(assisted_competitor_domains),
+               "chatgpt_assisted_organic":assisted_competitor_organic,
+               "chatgpt_assisted_ads":assisted_competitor_ads}
     quality = {"has_serp":bool(serp),"has_measured_serp":bool(positions),"has_direct":bool(direct),
                "has_audit":bool(audits),"has_competitors":bool(competitors),
                "limitations":["Отсутствующие данные не считаются нулевыми.",
-                              "ChatGPT-assisted позиции не включаются в среднюю позицию.",
+                              "ChatGPT-assisted позиции не включаются в среднюю позицию; такие наблюдения учитываются отдельно в конкурентной аналитике.",
                               "Нулевые конверсии могут означать отсутствие целей или задержку атрибуции.",
                               "Рекомендации не изменяют рекламные настройки."]}
     summary = (f"Проанализировано: SERP {len(serp)}, рекламных строк {len(direct)}, "
