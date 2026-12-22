@@ -204,12 +204,27 @@ def _load_registry_rows(
         # Read the complete snapshot envelope and owned-site history when present.
         # Older installations without these additive tables remain compatible.
         try:
+            snapshot_where = ["1=1"]
+            snapshot_params: list[Any] = []
+            if business_id is not None:
+                snapshot_where.append("t.business_id=?"); snapshot_params.append(int(business_id))
+            if target_id is not None:
+                snapshot_where.append("h.target_id=?"); snapshot_params.append(int(target_id))
+            if keyword:
+                snapshot_where.append("t.keyword=?"); snapshot_params.append(str(keyword))
+            if region:
+                snapshot_where.append("t.location_name=?"); snapshot_params.append(str(region))
+            if search_engine:
+                snapshot_where.append("t.search_engine=?"); snapshot_params.append(str(search_engine).lower())
+            snapshot_date_sql, snapshot_date_params = _date_clause("h.captured_at", date_from, date_to)
+            if snapshot_date_sql:
+                snapshot_where.append(snapshot_date_sql); snapshot_params.extend(snapshot_date_params)
             headers = conn.execute(
-                """SELECT h.* FROM serp_snapshot_headers h
-                   JOIN serp_query_targets t ON t.target_id=h.target_id
-                   WHERE 1=1
-                   ORDER BY h.captured_at DESC LIMIT ?""",
-                (max(1, min(int(limit), 5000)),),
+                f"""SELECT h.* FROM serp_snapshot_headers h
+                    JOIN serp_query_targets t ON t.target_id=h.target_id
+                    WHERE {" AND ".join(snapshot_where)}
+                    ORDER BY h.captured_at DESC LIMIT ?""",
+                snapshot_params + [max(1, min(int(limit), 5000))],
             ).fetchall()
             sources["snapshot_headers"] = [dict(row) for row in headers]
             if headers:
@@ -250,6 +265,15 @@ def _load_registry_rows(
             run_params: list[Any] = []
             if target_id is not None:
                 run_where += " AND target_id=?"; run_params.append(int(target_id))
+            if business_id is not None:
+                run_where += " AND target_id IN (SELECT target_id FROM serp_query_targets WHERE business_id=?)"
+                run_params.append(int(business_id))
+            if keyword:
+                run_where += " AND query_text=?"; run_params.append(str(keyword))
+            if region:
+                run_where += " AND location_name=?"; run_params.append(str(region))
+            if search_engine:
+                run_where += " AND search_engine=?"; run_params.append(str(search_engine).lower())
             run_date_sql, run_date_params = _date_clause("started_at", date_from, date_to)
             if run_date_sql:
                 run_where += " AND " + run_date_sql; run_params.extend(run_date_params)
@@ -664,6 +688,10 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             ("audit", "Страницы аудита сайтов"),
             ("competitors", "Наблюдения конкурентов"),
             ("chatgpt_assisted", "Снимки GPT (неподтверждённые)"),
+            ("serp_snapshots", "Полные SERP-снимки"),
+            ("serp_snapshot_results", "Результаты полных снимков"),
+            ("owned_site_positions", "Позиции собственных сайтов"),
+            ("serp_runs", "Журнал запусков SERP"),
         ]],
         use_container_width=True, hide_index=True,
     )
