@@ -1,0 +1,36 @@
+from serp_monitor.ai_dispatcher import AIDispatcher, AnalysisContext, analyze_dataset
+
+def test_assisted_yandex_rows_are_excluded_from_measured_positions():
+    result = analyze_dataset(context=AnalysisContext(project_name="ArmavirteleRemont"),
+        serp_rows=[{"position":2,"url":"https://a.example","source":"serpapi"},
+                   {"position":1,"url":"https://b.example","source":"chatgpt_assisted"}])
+    assert result.metrics["average_position"] == 2
+    assert result.metrics["assisted_serp_rows"] == 1
+    assert result.dispatcher["external_api_called"] is False
+
+def test_direct_metrics_and_no_conversion_warning():
+    result = analyze_dataset(context=AnalysisContext(),
+        direct_rows=[{"Impressions":"1000","Clicks":"20","Cost":"100.00","Conversions":"0"}])
+    assert result.metrics["ctr_percent"] == 2
+    assert result.metrics["average_cpc"] == 5
+    assert result.metrics["cost_per_conversion"] is None
+    assert any(x["code"] == "paid_spend_without_conversions" for x in result.findings)
+
+def test_missing_data_is_not_treated_as_zero():
+    result = analyze_dataset(context=AnalysisContext())
+    assert result.metrics["ctr_percent"] is None
+    assert result.metrics["average_position"] is None
+    assert result.data_quality["has_direct"] is False
+
+def test_dispatcher_requires_opt_in():
+    called = []
+    dispatcher = AIDispatcher({"gemini":lambda payload: called.append(payload) or "ok"})
+    result = dispatcher.analyze({"x":1}, preferred="gemini", allow_external=False)
+    assert result["mode"] == "deterministic_local" and called == []
+
+def test_dispatcher_calls_only_explicitly_enabled_provider():
+    called = []
+    dispatcher = AIDispatcher({"approved_gateway":lambda payload: called.append(payload) or "summary"})
+    result = dispatcher.analyze({"x":1}, preferred="approved_gateway", allow_external=True)
+    assert result["analysis_text"] == "summary"
+    assert result["external_api_called"] is True and len(called) == 1
