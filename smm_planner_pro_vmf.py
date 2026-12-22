@@ -2062,6 +2062,8 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
             st.caption("Поисковые фразы и конверсии появятся здесь после первого успешного запроса.")
 
     render_business_registry(st, registry_db, campaigns=loaded_campaigns)
+    from serp_monitor.query_registry import render_query_registry
+    render_query_registry(st, registry_db)
 
     st.markdown("#### Стартовые поисковые запросы — Армавиртелеремонт")
     serp_queries = [
