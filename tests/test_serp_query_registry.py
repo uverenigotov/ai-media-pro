@@ -27,21 +27,25 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
     def business_id(self, slug):
         return next(row["business_id"] for row in list_businesses(self.db_path) if row["slug"] == slug)
 
-    def test_seeds_armavir_five_and_vibe_coding_drafts_without_duplicates(self):
+    def test_seeds_google_and_yandex_targets_for_both_projects_without_duplicates(self):
         targets = list_query_targets(self.db_path)
         armavir = [row for row in targets if row["business_slug"] == "armavirtele-remont"]
         vibe = [row for row in targets if row["business_slug"] == "vibe-coding"]
-        self.assertEqual(len(armavir), 6)
+        armavir_yandex = {row["keyword"] for row in armavir if row["search_engine"] == "yandex"}
+        armavir_google = {row["keyword"] for row in armavir if row["search_engine"] == "google"}
+        self.assertEqual(len(armavir_yandex), 5)
+        self.assertEqual(len(armavir_google), 6)
+        self.assertTrue(armavir_yandex.issubset(armavir_google))
+        self.assertIn("ремонт телевизора в Армавире", armavir_google)
         self.assertTrue(all(row["location_name"] == "Армавир" and row["country_code"] == "RU" for row in armavir))
         self.assertTrue(all(row["is_active"] == 1 for row in armavir))
-        google = [row for row in armavir if row["search_engine"] == "google"]
-        self.assertEqual(len(google), 1)
-        self.assertEqual(google[0]["keyword"], "ремонт телевизора в Армавире")
-        self.assertTrue(all(row["search_engine"] == "yandex" for row in armavir if row not in google))
-        self.assertEqual(len(vibe), 4)
+        vibe_yandex = {row["keyword"] for row in vibe if row["search_engine"] == "yandex"}
+        vibe_google = {row["keyword"] for row in vibe if row["search_engine"] == "google"}
+        self.assertEqual(len(vibe_yandex), 4)
+        self.assertEqual(vibe_google, vibe_yandex)
         self.assertTrue(all(row["location_name"] == "Россия" and row["is_active"] == 0 for row in vibe))
         ensure_query_schema(self.db_path)
-        self.assertEqual(len(list_query_targets(self.db_path)), 10)
+        self.assertEqual(len(list_query_targets(self.db_path)), 19)
 
     def test_supports_same_keyword_in_different_countries_and_engines(self):
         business_id = self.business_id("vibe-coding")
@@ -54,7 +58,7 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
             location_name="Казахстан", country_code="KZ", search_engine="google",
         )
         self.assertNotEqual(first, second)
-        self.assertEqual(len(list_query_targets(self.db_path, business_id=business_id)), 6)
+        self.assertEqual(len(list_query_targets(self.db_path, business_id=business_id)), 10)
 
     def test_rejects_duplicate_invalid_engine_and_invalid_country(self):
         business_id = self.business_id("vibe-coding")
