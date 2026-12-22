@@ -62,6 +62,45 @@ class YandexDirectReportsTests(unittest.TestCase):
         self.assertIn("Cost", payload["FieldNames"])
 
     @patch("serp_monitor.reports_api.urlopen")
+    def test_search_query_report_includes_queries_and_conversion_metrics(self, mocked):
+        mocked.return_value = _FakeResponse(
+            "Date\\tCampaignId\\tCampaignName\\tAdGroupId\\tAdGroupName\\tQuery\\tClicks\\tConversions\\n"
+            "2026-12-20\\t123\\tTest campaign\\t456\\tGroup A\\tремонт телевизоров\\t12\\t2\\n",
+            headers={"RequestId": "query-report-1"},
+        )
+        report = self.client.get_search_query_statistics(
+            date_from="2026-12-20",
+            date_to="2026-12-20",
+            campaign_ids=["123"],
+            goal_ids=["1001", "1002"],
+        )
+        self.assertTrue(report.is_ready)
+        self.assertEqual(report.rows[0]["Query"], "ремонт телевизоров")
+        self.assertEqual(report.rows[0]["Conversions"], "2")
+        self.assertEqual(report.request_id, "query-report-1")
+
+        request = mocked.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))["params"]
+        self.assertEqual(payload["ReportType"], "SEARCH_QUERY_PERFORMANCE_REPORT")
+        self.assertEqual(payload["Goals"], ["1001", "1002"])
+        self.assertEqual(payload["SelectionCriteria"]["Filter"][0]["Values"], ["123"])
+        self.assertIn("Query", payload["FieldNames"])
+        self.assertIn("Conversions", payload["FieldNames"])
+        self.assertIn("CostPerConversion", payload["FieldNames"])
+
+    def test_search_query_report_validates_goal_ids_and_limit(self):
+        with self.assertRaisesRegex(ValueError, "ID целей"):
+            self.client.get_search_query_statistics(
+                date_from="2026-12-01", date_to="2026-12-20", goal_ids=["goal-x"]
+            )
+        with self.assertRaisesRegex(ValueError, "не более 10"):
+            self.client.get_search_query_statistics(
+                date_from="2026-12-01",
+                date_to="2026-12-20",
+                goal_ids=[str(i) for i in range(11)],
+            )
+
+    @patch("serp_monitor.reports_api.urlopen")
     def test_offline_report_returns_retry_metadata_without_polling(self, mocked):
         mocked.return_value = _FakeResponse(
             "", status=201, headers={"retryIn": "15", "reportsInQueue": "2"}
