@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from serp_monitor.competitor_monitor import ensure_competitor_schema, scan_competitor_target, list_competitor_observations
+from serp_monitor.competitor_monitor import (
+    ensure_competitor_schema, scan_competitor_target, list_competitor_observations,
+    import_chatgpt_snapshot,
+)
 from serp_monitor.query_registry import list_query_targets, list_position_history
 from serp_monitor.snapshot_store import (
     list_owned_site_observations, list_serp_run_journal, list_serp_snapshots,
@@ -60,6 +63,29 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         self.assertEqual(len(journal), 1)
         self.assertEqual(journal[0]["http_status"], 200)
         self.assertEqual(journal[0]["status"], "success")
+
+    def test_chatgpt_snapshot_is_stored_as_unverified_and_not_measured_position(self):
+        payload = {
+            "query": self.target["keyword"],
+            "location": self.target["location_name"],
+            "country_code": self.target["country_code"],
+            "search_engine": self.target["search_engine"],
+            "checked_at": "2026-12-22T21:00:00Z",
+            "organic": [{"position": 1, "url": "https://assistant-observation.example/",
+                         "title": "Вспомогательное наблюдение"}],
+            "ads": [],
+        }
+        result = import_chatgpt_snapshot(self.db, self.target, payload)
+        self.assertEqual(result["status"], "partial")
+        snapshots = list_serp_snapshots(self.db, self.target["target_id"])
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(snapshots[0]["reliability"], "unverified_assistant_observation")
+        self.assertEqual(snapshots[0]["results"][0]["result_url"],
+                         "https://assistant-observation.example/")
+        self.assertEqual(list_position_history(self.db, self.target["target_id"]), [])
+        journal = list_serp_run_journal(self.db, self.target["target_id"])
+        self.assertEqual(journal[0]["status"], "partial")
+        self.assertEqual(journal[0]["provider"], "chatgpt_assisted")
 
     @patch("serp_monitor.serp_providers.fetch_target_serp")
     def test_failed_provider_request_is_written_to_run_journal(self, mocked):
