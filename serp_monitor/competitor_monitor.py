@@ -401,6 +401,7 @@ def import_chatgpt_snapshot(
     This is an assisted/manual source, not a claim that ChatGPT queried the provider's
     canonical SERP endpoint or measured a reproducible rank.
     """
+    ensure_competitor_schema(db_path)
     if isinstance(payload, str):
         raw_payload = payload.lstrip("\ufeff").strip()
         # Accept a JSON object pasted either directly or inside a Markdown code fence.
@@ -492,7 +493,13 @@ def import_chatgpt_snapshot(
     if counts["organic"] + counts["ad"] == 0:
         raise ValueError("В снимке нет результатов с корректными URL.")
 
+    from .snapshot_store import is_owned_site_url
     for item in prepared:
+        # Keep company-owned organic URLs in the snapshot, not in competitor observations.
+        if item["result_type"] == "organic" and is_owned_site_url(
+            db_path, int(target["business_id"]), item["url"]
+        ):
+            continue
         advertiser = item["advertiser"]
         title = item["title"]
         record_competitor_observation(

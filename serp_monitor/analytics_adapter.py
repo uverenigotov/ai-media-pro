@@ -547,6 +547,11 @@ def collect_analytics_sources(
         "serp_snapshots": len(data["snapshot_headers"]),
         "serp_snapshot_results": len(data["snapshot_results"]),
         "owned_site_positions": len(data["owned_site_rows"]),
+        "assisted_owned_site_observations": sum(
+            1 for row in data["snapshot_results"]
+            if bool(row.get("is_owned"))
+            and str(row.get("reliability") or "") == "unverified_assistant_observation"
+        ),
         "serp_runs": len(data["run_journal"]),
         "direct": len(data["direct_rows"]),
         "audit": len(data["audit_rows"]),
@@ -749,6 +754,7 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             ("serp_snapshots", "Полные SERP-снимки"),
             ("serp_snapshot_results", "Результаты полных снимков"),
             ("owned_site_positions", "Позиции собственных сайтов"),
+            ("assisted_owned_site_observations", "GPT-наблюдения по своим сайтам"),
             ("serp_runs", "Журнал запусков SERP"),
         ]],
         use_container_width=True, hide_index=True,

@@ -226,6 +226,10 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
 def _owned_sites_for_target(db_path,business_id):
     with _connect(db_path) as conn: return _owned_sites(conn,business_id)
 
+def is_owned_site_url(db_path,business_id,url):
+    domain=_domain(url)
+    return bool(domain and _owned_match(domain,_owned_sites_for_target(db_path,business_id)))
+
 def list_serp_run_journal(db_path,target_id,limit=50):
     ensure_serp_snapshot_schema(db_path)
     with _connect(db_path) as conn:
