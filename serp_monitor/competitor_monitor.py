@@ -448,6 +448,7 @@ def import_chatgpt_snapshot(
 
     source = "chatgpt_assisted"
     counts = {"organic": 0, "ad": 0}
+    prepared: list[dict[str, Any]] = []
     for result_type, key in (("organic", "organic"), ("ad", "ads")):
         items = data.get(key) or []
         if not isinstance(items, list):
@@ -460,46 +461,56 @@ def import_chatgpt_snapshot(
             url = str(item.get("url") or item.get("link") or "").strip()
             if not url:
                 continue
-            # Validate the URL/domain before writing any part of the snapshot.
             normalize_domain(url)
-            position = item.get("position", index)
             try:
-                position = int(position)
+                position = int(item.get("position", index))
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Некорректная позиция в «{key}», элемент {index}.") from exc
             if position < 1:
                 raise ValueError(f"Позиция в «{key}» должна быть положительной.")
-            title = str(item.get("title") or "").strip()
-            snippet = str(item.get("snippet") or item.get("description") or "").strip()
-            advertiser = str(item.get("advertiser") or item.get("advertiser_name") or "").strip()
-            record_competitor_observation(
-                db_path,
-                target_id=int(target["target_id"]),
-                result_type=result_type,
-                website=url,
-                position=position,
-                source=source,
-                display_name=advertiser or title,
-                page_url=url,
-                result_title=title,
-                snippet=snippet,
-                ad_text=str(item.get("ad_text") or "").strip(),
-                advertiser_name=advertiser,
-                display_url=str(item.get("display_url") or "").strip(),
-                checked_at=checked_at,
-                metadata={
-                    "collection_method": "chatgpt_assisted_import",
-                    "search_engine": expected["search_engine"],
-                    "query": expected["query"],
-                    "location": expected["location"],
-                    "country_code": expected["country_code"],
-                    "rank_reliability": "unverified_assistant_observation",
-                },
-            )
+            prepared.append({
+                "result_type": result_type,
+                "url": url,
+                "position": position,
+                "title": str(item.get("title") or "").strip(),
+                "snippet": str(item.get("snippet") or item.get("description") or "").strip(),
+                "advertiser": str(item.get("advertiser") or item.get("advertiser_name") or "").strip(),
+                "ad_text": str(item.get("ad_text") or "").strip(),
+                "display_url": str(item.get("display_url") or "").strip(),
+            })
             counts[result_type] += 1
 
     if counts["organic"] + counts["ad"] == 0:
         raise ValueError("В снимке нет результатов с корректными URL.")
+
+    for item in prepared:
+        advertiser = item["advertiser"]
+        title = item["title"]
+        record_competitor_observation(
+            db_path,
+            target_id=int(target["target_id"]),
+            result_type=item["result_type"],
+            website=item["url"],
+            position=item["position"],
+            source=source,
+            display_name=advertiser or title,
+            page_url=item["url"],
+            result_title=title,
+            snippet=item["snippet"],
+            ad_text=item["ad_text"],
+            advertiser_name=advertiser,
+            display_url=item["display_url"],
+            checked_at=checked_at,
+            metadata={
+                "collection_method": "chatgpt_assisted_import",
+                "search_engine": expected["search_engine"],
+                "query": expected["query"],
+                "location": expected["location"],
+                "country_code": expected["country_code"],
+                "rank_reliability": "unverified_assistant_observation",
+            },
+        )
+
     record_competitor_run(
         db_path,
         target_id=int(target["target_id"]),
