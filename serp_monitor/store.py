@@ -231,6 +231,9 @@ def test_report_storage(db_path: str | Path) -> dict[str, Any]:
             raise RuntimeError("Diagnostic snapshot row count mismatch")
         if saved_rows[0].get("raw_data", {}).get("CampaignId") != test_row["CampaignId"]:
             raise RuntimeError("Diagnostic snapshot read-back mismatch")
+        history = list_report_snapshots(db_path, limit=100)
+        if not any(item.get("snapshot_id") == snapshot_id for item in history):
+            raise RuntimeError("Diagnostic snapshot is missing from report history")
     finally:
         if snapshot_id:
             try:
