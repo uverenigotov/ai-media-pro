@@ -1717,34 +1717,36 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
 
+    st.markdown("#### Хранилище истории отчётов")
+    try:
+        storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
+        st.caption(f"История отчётов сохраняется в: {storage_label}.")
+    except Exception:
+        st.caption("Хранилище истории отчётов пока не определено.")
+
+    if st.button("Проверить сохранение в БД", key="zmeelov_test_report_storage"):
+        try:
+            diagnostic = test_report_storage(registry_db)
+            provider_name = (
+                "Neon PostgreSQL"
+                if diagnostic["provider"] == "neon_postgresql"
+                else "локальная SQLite"
+            )
+            st.success(
+                f"Тест пройден: {provider_name}; соединение, запись и чтение — успешно. "
+                "Тестовая запись удалена."
+            )
+        except DatabaseConnectionError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(
+                f"Тест хранилища не пройден ({type(exc).__name__}). "
+                "Подробности скрыты, чтобы не раскрыть настройки подключения."
+            )
+
     if direct_config is not None:
         st.divider()
         st.markdown("#### Статистика кампаний — Reports API (только чтение)")
-        try:
-            storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
-            st.caption(f"История отчётов сохраняется в: {storage_label}.")
-        except Exception:
-            st.caption("Хранилище истории отчётов пока не определено.")
-
-        if st.button("Проверить сохранение в БД", key="zmeelov_test_report_storage"):
-            try:
-                diagnostic = test_report_storage(registry_db)
-                provider_name = (
-                    "Neon PostgreSQL"
-                    if diagnostic["provider"] == "neon_postgresql"
-                    else "локальная SQLite"
-                )
-                st.success(
-                    f"Тест пройден: {provider_name}; соединение, запись и чтение — успешно. "
-                    "Тестовая запись удалена."
-                )
-            except DatabaseConnectionError as exc:
-                st.error(str(exc))
-            except Exception as exc:
-                st.error(
-                    f"Тест хранилища не пройден ({type(exc).__name__}). "
-                    "Подробности скрыты, чтобы не раскрыть настройки подключения."
-                )
         st.caption(
             "Получение показов, кликов, расходов, CTR и средней цены клика. "
             "Запросы не меняют рекламные кампании."
