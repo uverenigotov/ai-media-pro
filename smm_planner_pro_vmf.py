@@ -1928,6 +1928,139 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         except Exception:
             st.warning("Не удалось прочитать историю отчётов из хранилища.")
 
+    if direct_config is not None:
+        st.divider()
+        st.markdown("#### Поисковые фразы и конверсии — Reports API (только чтение)")
+        st.caption(
+            "Фактические запросы, по которым пользователи увидели объявления, "
+            "с кликами, расходами и доступными данными Яндекс Метрики. "
+            "Это не список добавленных ключевых фраз."
+        )
+        goal_ids_text = st.text_input(
+            "ID целей Яндекс Метрики (необязательно, через запятую)",
+            value=st.session_state.get("zmeelov_goal_ids_text", ""),
+            key="zmeelov_goal_ids_input",
+            help="Если оставить пустым, запрашиваются общие показатели конверсий. "
+                 "Для детализации укажите до 10 числовых ID целей из Яндекс Метрики.",
+        )
+        st.session_state["zmeelov_goal_ids_text"] = goal_ids_text
+
+        query_pending = st.session_state.get("zmeelov_query_pending_params")
+        if query_pending:
+            st.info(
+                "Отчёт поисковых фраз поставлен Яндексом в очередь. "
+                "Параметры запроса сохранены; проверяйте готовность теми же параметрами."
+            )
+            if st.button("Проверить готовность отчёта поисковых фраз", key="zmeelov_query_report_check"):
+                try:
+                    query_client = YandexDirectReportsClient(direct_config)
+                    query_report = query_client.get_search_query_statistics(**query_pending)
+                    if query_report.is_ready:
+                        st.session_state["zmeelov_query_report_rows"] = list(query_report.rows)
+                        st.session_state["zmeelov_query_pending_params"] = None
+                        try:
+                            query_snapshot = save_report_snapshot(
+                                registry_db,
+                                date_from=query_pending["date_from"],
+                                date_to=query_pending["date_to"],
+                                rows=query_report.rows,
+                                report_name=query_pending["report_name"],
+                                campaign_ids=query_pending.get("campaign_ids"),
+                                request_id=query_report.request_id,
+                            )
+                            st.session_state["zmeelov_query_snapshot_id"] = query_snapshot
+                            st.success(
+                                f"Отчёт готов: {len(query_report.rows)} строк. "
+                                "История сохранена в Neon/SQLite."
+                            )
+                        except Exception as exc:
+                            st.success(f"Отчёт готов: {len(query_report.rows)} строк.")
+                            st.warning(
+                                f"Не удалось сохранить историю ({type(exc).__name__}). "
+                                "Сами полученные строки доступны на экране."
+                            )
+                    else:
+                        retry_note = f" Повторите через {query_report.retry_in} сек." if query_report.retry_in else ""
+                        st.info(f"Отчёт ещё формируется.{retry_note}")
+                except YandexDirectReportError as exc:
+                    request_note = f" RequestId: {exc.request_id}." if exc.request_id else ""
+                    st.error(f"Ошибка Reports API: {exc}.{request_note}")
+                except Exception:
+                    st.error("Не удалось проверить отчёт. Подробности скрыты.")
+        else:
+            if st.button("Собрать поисковые фразы и конверсии", key="zmeelov_search_query_request"):
+                if not report_start or not report_end or report_start > report_end:
+                    st.warning("Проверьте начальную и конечную даты периода.")
+                else:
+                    clean_goal_ids = [
+                        value.strip() for value in goal_ids_text.split(",") if value.strip()
+                    ]
+                    selected_ids = campaign_options[selected_campaign_label]
+                    query_params = {
+                        "date_from": report_start.isoformat(),
+                        "date_to": report_end.isoformat(),
+                        "campaign_ids": selected_ids or None,
+                        "goal_ids": clean_goal_ids or None,
+                        "report_name": (
+                            f"AI_MEDIA_PRO_Zmeelov_SearchQueries_{report_start.isoformat()}_"
+                            f"{report_end.isoformat()}_{selected_ids[0] if selected_ids else 'all'}"
+                        ),
+                    }
+                    try:
+                        query_client = YandexDirectReportsClient(direct_config)
+                        query_report = query_client.get_search_query_statistics(**query_params)
+                        if query_report.is_ready:
+                            st.session_state["zmeelov_query_report_rows"] = list(query_report.rows)
+                            try:
+                                query_snapshot = save_report_snapshot(
+                                    registry_db,
+                                    date_from=query_params["date_from"],
+                                    date_to=query_params["date_to"],
+                                    rows=query_report.rows,
+                                    report_name=query_params["report_name"],
+                                    campaign_ids=query_params.get("campaign_ids"),
+                                    request_id=query_report.request_id,
+                                )
+                                st.session_state["zmeelov_query_snapshot_id"] = query_snapshot
+                                st.success(
+                                    f"Получено поисковых фраз: {len(query_report.rows)}. "
+                                    "Снимок сохранён в истории."
+                                )
+                            except Exception as exc:
+                                st.success(f"Получено поисковых фраз: {len(query_report.rows)}.")
+                                st.warning(
+                                    f"История не сохранена ({type(exc).__name__}). "
+                                    "Результат остаётся доступен на экране."
+                                )
+                        else:
+                            st.session_state["zmeelov_query_pending_params"] = query_params
+                            retry_note = f" Повторите через {query_report.retry_in} сек." if query_report.retry_in else ""
+                            st.info(f"Отчёт поставлен в очередь.{retry_note}")
+                    except YandexDirectReportError as exc:
+                        request_note = f" RequestId: {exc.request_id}." if exc.request_id else ""
+                        st.error(f"Ошибка Reports API: {exc}.{request_note}")
+                    except ValueError as exc:
+                        st.warning(str(exc))
+                    except Exception:
+                        st.error("Не удалось получить поисковые фразы. Подробности скрыты.")
+
+        query_rows = st.session_state.get("zmeelov_query_report_rows", [])
+        if query_rows:
+            query_frame = pd.DataFrame(query_rows)
+            st.dataframe(query_frame, use_container_width=True, hide_index=True)
+            if len(query_rows) >= 100000:
+                st.warning(
+                    "Достигнут предел одной страницы отчёта (100 000 строк). "
+                    "Полнота выборки не гарантирована — сузьте период или выберите отдельную кампанию."
+                )
+            st.caption(
+                "Показатели конверсий поступают из Яндекс Метрики. "
+                "Если цели не связаны с рекламным аккаунтом или не настроены, "
+                "поля конверсий могут быть пустыми."
+            )
+        elif not query_pending:
+            st.caption("Поисковые фразы и конверсии появятся здесь после первого успешного запроса.")
+
     render_business_registry(st, registry_db, campaigns=loaded_campaigns)
 
     st.markdown("#### Стартовые поисковые запросы — Армавиртелеремонт")
