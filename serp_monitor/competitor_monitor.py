@@ -794,110 +794,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         "поисковым запросам, регионам и поисковикам."
     )
     targets = list_query_targets(db_path, include_inactive=True)
-    st.markdown("#### Импорт снимков из ChatGPT")
-    st.caption(
-        "Кнопка ниже только читает Neon и не запускает ChatGPT или GPT Action. "
-        "Снимок отправляет настроенное действие из отдельного пользовательского GPT. "
-        "Выбранная цель мониторинга не влияет на импорт: запрос, регион и поисковик "
-        "берутся из самого снимка."
-    )
-    if st.button("Забрать новые снимки из ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
-        try:
-            from .neon_history import load_neon_assisted_snapshots
-            remote = load_neon_assisted_snapshots(db_path, limit=500)
-            if not remote.get("available"):
-                st.session_state["zmeelov_chatgpt_import_notice"] = {
-                    "kind": "info",
-                    "text": remote.get("reason") or "Neon не настроен. Подключите базу данных.",
-                }
-            elif remote.get("error"):
-                st.session_state["zmeelov_chatgpt_import_notice"] = {
-                    "kind": "error",
-                    "text": f"Не удалось прочитать снимки из Neon: {remote['error']}",
-                }
-            else:
-                remote_snapshots = remote.get("snapshots") or []
-                counts = cache_neon_assisted_snapshots(db_path, remote_snapshots)
-                if not remote_snapshots:
-                    st.session_state["zmeelov_chatgpt_import_notice"] = {
-                        "kind": "info",
-                        "text": (
-                            "Neon доступен, но в нём пока нет снимков от GPT Action (0). "
-                            "Ничего не импортировано. Сначала отдельный пользовательский GPT "
-                            "должен вызвать действие saveSerpSnapshot и получить ответ об успешной записи."
-                        ),
-                    }
-                else:
-                    st.session_state["zmeelov_chatgpt_import_notice"] = {
-                        "kind": "success",
-                        "text": (
-                            f"В Neon найдено снимков: {len(remote_snapshots)}. "
-                            f"Новых в локальной истории: {counts['imported']}. "
-                            f"Уже были: {counts['duplicates']}."
-                        ),
-                    }
-        except Exception as exc:
-            st.session_state["zmeelov_chatgpt_import_notice"] = {
-                "kind": "error",
-                "text": (
-                    "Не удалось получить снимки из Neon. "
-                    f"Причина: {type(exc).__name__}: {exc}"
-                ),
-            }
-
-    import_notice = st.session_state.get("zmeelov_chatgpt_import_notice")
-    if import_notice:
-        notice_kind = import_notice.get("kind")
-        notice_text = import_notice.get("text") or ""
-        if notice_kind == "success":
-            st.success(notice_text)
-        elif notice_kind == "error":
-            st.error(notice_text)
-        else:
-            st.info(notice_text)
-
-    cached_snapshots = list_cached_assisted_snapshots(db_path, limit=100)
-    if cached_snapshots:
-        st.markdown("#### Полученные снимки ChatGPT")
-        st.dataframe(
-            [{
-                "Дата": row["captured_at"],
-                "Запрос": row["query_text"] or "—",
-                "Регион": row["location_name"] or "—",
-                "Поиск": (row["search_engine"] or "—").title(),
-                "Органика": row["organic_count"],
-                "Реклама": row["ad_count"],
-                "Источник": (row.get("metadata") or {}).get("source", {}).get("name") or row["provider"],
-                "Достоверность": row["reliability"],
-                "ID": row["snapshot_id"][:12],
-            } for row in cached_snapshots],
-            use_container_width=True, hide_index=True,
-        )
-        with st.expander("Результаты последнего импортированного снимка"):
-            latest = cached_snapshots[0]
-            st.caption(
-                f"{latest['query_text'] or 'Запрос не указан'} · "
-                f"{latest['location_name'] or 'Регион не указан'} · "
-                f"{latest['search_engine'] or 'Поисковик не указан'} · "
-                f"{latest['captured_at']}"
-            )
-            st.dataframe(
-                [{
-                    "Тип": "Реклама" if item["result_type"] == "ad" else "Органика",
-                    "Позиция": item["position"] or "—",
-                    "Домен": item["domain"] or "—",
-                    "Заголовок": item["result_title"],
-                    "URL": item["result_url"],
-                    "Описание": item["ad_text"] or item["snippet"],
-                } for item in latest["results"]],
-                use_container_width=True, hide_index=True,
-            )
-    else:
-        st.caption(
-            "Локальная история пока пуста. Импорт читает уже отправленные в Neon снимки "
-            "и сам по себе не запускает GPT Action."
-        )
-
+    targets = list_query_targets(db_path, include_inactive=True)
     if not targets:
         st.info("Сначала создайте поисковые цели в реестре Змеелова.")
         return
@@ -912,38 +809,38 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         key="zmeelov_competitor_target",
     )
     selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
-    st.markdown("#### Автоматический сбор поисковой выдачи")
     engine = str(selected_target.get("search_engine") or "").lower()
+
     if engine == "yandex":
+        st.markdown("#### Снимок Яндекса через XMLstock")
         try:
             yandex_provider, yandex_ready = _yandex_scan_configuration(st)
-            if yandex_provider == "xmlstock":
-                st.info(
-                    "Источник: XMLstock Yandex Live. Один ручной запуск = один запрос "
-                    "к провайдеру; скрытых повторных запросов и автозапуска нет."
-                )
+            can_scan = yandex_provider == "xmlstock" and yandex_ready
+            if can_scan:
+                st.info("Источник: XMLstock Yandex Live. Нажатие кнопки выполняет один реальный API-запрос к Яндексу.")
                 st.caption(
-                    "XMLstock учитывает запрос и регион выбранной цели. "
-                    "Результаты сохраняются в историю Змеелова и Neon как provider_measured."
+                    f'Запрос: «{selected_target.get("keyword") or ""}» · '
+                    f'Регион: {selected_target.get("location_name") or "не указан"}. '
+                    "Результат записывается в историю Змеелова и синхронизируется с Neon."
                 )
             else:
-                st.info(
-                    "Прямой сбор Яндекса отключён: официальный Yandex Search API платный. "
-                    "Чтобы использовать уже подключённый XMLstock, явно задайте "
-                    "YANDEX_SERP_PROVIDER = \"xmlstock\" в Streamlit Secrets."
+                st.warning(
+                    "XMLstock не активен. Проверьте YANDEX_SERP_PROVIDER=xmlstock, "
+                    "XMLSTOCK_USER_ID и XMLSTOCK_API_KEY в Streamlit Secrets."
                 )
-            can_scan = yandex_ready
         except Exception as exc:
             st.error(str(exc))
             can_scan = False
 
         if st.button(
-            "Снять реальный снимок Яндекса сейчас",
-            key=f"zmeelov_live_scan_{selected_target_id}",
+            "Снять снимок Яндекса через XMLstock",
+            key=f"zmeelov_fetch_chatgpt_snapshots_{selected_target_id}",
             disabled=not can_scan,
+            type="primary",
         ):
             try:
-                result = scan_competitor_target(db_path, selected_target, st.secrets)
+                with st.spinner("Получаем реальную выдачу Яндекса через XMLstock..."):
+                    result = scan_competitor_target(db_path, selected_target, st.secrets)
                 snapshot_text = (
                     f"Получено результатов: органика — {result['organic_count']}, "
                     f"реклама — {result['ad_count']}."
@@ -953,7 +850,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 if snapshot_sync.get("status") == "saved" and run_sync.get("status") == "saved":
                     notice = {
                         "kind": "success",
-                        "text": "Снимок записан в локальную историю и Neon. " + snapshot_text,
+                        "text": "Реальный снимок XMLstock сохранён в локальную историю и Neon. " + snapshot_text,
                     }
                 else:
                     reasons = [
@@ -975,7 +872,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             except Exception as exc:
                 st.session_state["zmeelov_yandex_scan_notice"] = {
                     "kind": "error",
-                    "text": f"Снимок Яндекса не сохранён: {type(exc).__name__}: {exc}",
+                    "text": f"Снимок XMLstock не сохранён: {type(exc).__name__}: {exc}",
                 }
             st.rerun()
 
@@ -987,11 +884,6 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 st.warning(scan_notice.get("text") or "")
             else:
                 st.error(scan_notice.get("text") or "")
-        if not can_scan:
-            st.caption(
-                "Сбор Яндекса не активен. Для XMLstock задайте YANDEX_SERP_PROVIDER, "
-                "XMLSTOCK_USER_ID и XMLSTOCK_API_KEY в Streamlit Secrets."
-            )
     else:
         from .serp_providers import get_google_provider_name
         try:
@@ -1030,6 +922,117 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         if not can_scan:
             st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
 
+
+    with st.expander("Архив старых снимков ChatGPT", expanded=False):
+        st.caption(
+            "Старый импорт сохранён для совместимости: он читает уже записанные в Neon "
+            "снимки chatgpt_assisted и не запускает GPT или API."
+        )
+        st.markdown("#### Импорт снимков из ChatGPT")
+        st.caption(
+            "Кнопка ниже только читает Neon и не запускает ChatGPT или GPT Action. "
+            "Снимок отправляет настроенное действие из отдельного пользовательского GPT. "
+            "Выбранная цель мониторинга не влияет на импорт: запрос, регион и поисковик "
+            "берутся из самого снимка."
+        )
+        if st.button("Забрать новые снимки из ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
+            try:
+                from .neon_history import load_neon_assisted_snapshots
+                remote = load_neon_assisted_snapshots(db_path, limit=500)
+                if not remote.get("available"):
+                    st.session_state["zmeelov_chatgpt_import_notice"] = {
+                        "kind": "info",
+                        "text": remote.get("reason") or "Neon не настроен. Подключите базу данных.",
+                    }
+                elif remote.get("error"):
+                    st.session_state["zmeelov_chatgpt_import_notice"] = {
+                        "kind": "error",
+                        "text": f"Не удалось прочитать снимки из Neon: {remote['error']}",
+                    }
+                else:
+                    remote_snapshots = remote.get("snapshots") or []
+                    counts = cache_neon_assisted_snapshots(db_path, remote_snapshots)
+                    if not remote_snapshots:
+                        st.session_state["zmeelov_chatgpt_import_notice"] = {
+                            "kind": "info",
+                            "text": (
+                                "Neon доступен, но в нём пока нет снимков от GPT Action (0). "
+                                "Ничего не импортировано. Сначала отдельный пользовательский GPT "
+                                "должен вызвать действие saveSerpSnapshot и получить ответ об успешной записи."
+                            ),
+                        }
+                    else:
+                        st.session_state["zmeelov_chatgpt_import_notice"] = {
+                            "kind": "success",
+                            "text": (
+                                f"В Neon найдено снимков: {len(remote_snapshots)}. "
+                                f"Новых в локальной истории: {counts['imported']}. "
+                                f"Уже были: {counts['duplicates']}."
+                            ),
+                        }
+            except Exception as exc:
+                st.session_state["zmeelov_chatgpt_import_notice"] = {
+                    "kind": "error",
+                    "text": (
+                        "Не удалось получить снимки из Neon. "
+                        f"Причина: {type(exc).__name__}: {exc}"
+                    ),
+                }
+    
+        import_notice = st.session_state.get("zmeelov_chatgpt_import_notice")
+        if import_notice:
+            notice_kind = import_notice.get("kind")
+            notice_text = import_notice.get("text") or ""
+            if notice_kind == "success":
+                st.success(notice_text)
+            elif notice_kind == "error":
+                st.error(notice_text)
+            else:
+                st.info(notice_text)
+    
+        cached_snapshots = list_cached_assisted_snapshots(db_path, limit=100)
+        if cached_snapshots:
+            st.markdown("#### Полученные снимки ChatGPT")
+            st.dataframe(
+                [{
+                    "Дата": row["captured_at"],
+                    "Запрос": row["query_text"] or "—",
+                    "Регион": row["location_name"] or "—",
+                    "Поиск": (row["search_engine"] or "—").title(),
+                    "Органика": row["organic_count"],
+                    "Реклама": row["ad_count"],
+                    "Источник": (row.get("metadata") or {}).get("source", {}).get("name") or row["provider"],
+                    "Достоверность": row["reliability"],
+                    "ID": row["snapshot_id"][:12],
+                } for row in cached_snapshots],
+                use_container_width=True, hide_index=True,
+            )
+            with st.expander("Результаты последнего импортированного снимка"):
+                latest = cached_snapshots[0]
+                st.caption(
+                    f"{latest['query_text'] or 'Запрос не указан'} · "
+                    f"{latest['location_name'] or 'Регион не указан'} · "
+                    f"{latest['search_engine'] or 'Поисковик не указан'} · "
+                    f"{latest['captured_at']}"
+                )
+                st.dataframe(
+                    [{
+                        "Тип": "Реклама" if item["result_type"] == "ad" else "Органика",
+                        "Позиция": item["position"] or "—",
+                        "Домен": item["domain"] or "—",
+                        "Заголовок": item["result_title"],
+                        "URL": item["result_url"],
+                        "Описание": item["ad_text"] or item["snippet"],
+                    } for item in latest["results"]],
+                    use_container_width=True, hide_index=True,
+                )
+        else:
+            st.caption(
+                "Локальная история пока пуста. Импорт читает уже отправленные в Neon снимки "
+                "и сам по себе не запускает GPT Action."
+            )
+    
+    
     with st.expander("Добавить наблюдение / проверить структуру вручную"):
         st.caption("Используйте для тестовой записи или переноса уже полученного снимка выдачи.")
         with st.form("zmeelov_competitor_observation_form"):
