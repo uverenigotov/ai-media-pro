@@ -41,7 +41,8 @@ def _has_observed_result(item):
         str(item.get(field) or "").strip()
         for field in (
             "title", "snippet", "description", "text", "ad_text",
-            "advertiser", "display_url", "domain", "name",
+            "advertiser", "advertiser_name", "display_url", "display_link",
+            "display_name", "domain", "name", "link",
         )
     )
 
