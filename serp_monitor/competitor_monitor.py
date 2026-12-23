@@ -411,9 +411,17 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
             metadata={"warnings": warnings, "raw_result_count": snapshot.get("raw_result_count", 0),
                       "snapshot_id": saved["snapshot_id"], "http_status": snapshot.get("http_status")},
         )
-        return {"status": status, "organic_count": saved["organic_count"],
-                "ad_count": saved["ad_count"], "warnings": warnings,
-                "snapshot_id": saved["snapshot_id"], "http_status": snapshot.get("http_status")}
+        return {
+            "status": status,
+            "organic_count": saved["organic_count"],
+            "ad_count": saved["ad_count"],
+            "warnings": warnings,
+            "snapshot_id": saved["snapshot_id"],
+            "http_status": snapshot.get("http_status"),
+            "local_saved": True,
+            "neon_sync": saved.get("neon_sync") or {"status": "unknown"},
+            "neon_run_sync": saved.get("neon_run_sync") or {"status": "unknown"},
+        }
     except Exception as exc:
         message = str(exc)[:500]
         http_status = getattr(exc, "http_status", None)
@@ -808,14 +816,26 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                     "text": f"Не удалось прочитать снимки из Neon: {remote['error']}",
                 }
             else:
-                counts = cache_neon_assisted_snapshots(db_path, remote.get("snapshots") or [])
-                st.session_state["zmeelov_chatgpt_import_notice"] = {
-                    "kind": "success",
-                    "text": (
-                        f"Проверка завершена. Новых снимков: {counts['imported']}. "
-                        f"Уже были в локальной истории: {counts['duplicates']}."
-                    ),
-                }
+                remote_snapshots = remote.get("snapshots") or []
+                counts = cache_neon_assisted_snapshots(db_path, remote_snapshots)
+                if not remote_snapshots:
+                    st.session_state["zmeelov_chatgpt_import_notice"] = {
+                        "kind": "info",
+                        "text": (
+                            "Neon доступен, но в нём пока нет снимков от GPT Action (0). "
+                            "Ничего не импортировано. Сначала отдельный пользовательский GPT "
+                            "должен вызвать действие saveSerpSnapshot и получить ответ об успешной записи."
+                        ),
+                    }
+                else:
+                    st.session_state["zmeelov_chatgpt_import_notice"] = {
+                        "kind": "success",
+                        "text": (
+                            f"В Neon найдено снимков: {len(remote_snapshots)}. "
+                            f"Новых в локальной истории: {counts['imported']}. "
+                            f"Уже были: {counts['duplicates']}."
+                        ),
+                    }
         except Exception as exc:
             st.session_state["zmeelov_chatgpt_import_notice"] = {
                 "kind": "error",
@@ -924,15 +944,49 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         ):
             try:
                 result = scan_competitor_target(db_path, selected_target, st.secrets)
-                st.success(
-                    f"Снимок сохранён: органика — {result['organic_count']}, "
+                snapshot_text = (
+                    f"Получено результатов: органика — {result['organic_count']}, "
                     f"реклама — {result['ad_count']}."
                 )
-                for warning in result.get("warnings", []):
-                    st.warning(warning)
-                st.rerun()
+                snapshot_sync = result.get("neon_sync") or {}
+                run_sync = result.get("neon_run_sync") or {}
+                if snapshot_sync.get("status") == "saved" and run_sync.get("status") == "saved":
+                    notice = {
+                        "kind": "success",
+                        "text": "Снимок записан в локальную историю и Neon. " + snapshot_text,
+                    }
+                else:
+                    reasons = [
+                        str(item.get("reason") or item.get("status") or "не подтверждено")
+                        for item in (snapshot_sync, run_sync)
+                        if item.get("status") != "saved"
+                    ]
+                    notice = {
+                        "kind": "warning",
+                        "text": (
+                            "XMLstock вернул результаты, локальная запись выполнена, "
+                            "но синхронизация с Neon не подтверждена. "
+                            + snapshot_text + " Neon: " + "; ".join(reasons or ["статус неизвестен"])
+                        ),
+                    }
+                if result.get("warnings"):
+                    notice["text"] += " Предупреждения: " + "; ".join(result["warnings"])
+                st.session_state["zmeelov_yandex_scan_notice"] = notice
             except Exception as exc:
-                st.error(str(exc))
+                st.session_state["zmeelov_yandex_scan_notice"] = {
+                    "kind": "error",
+                    "text": f"Снимок Яндекса не сохранён: {type(exc).__name__}: {exc}",
+                }
+            st.rerun()
+
+        scan_notice = st.session_state.get("zmeelov_yandex_scan_notice")
+        if scan_notice:
+            if scan_notice.get("kind") == "success":
+                st.success(scan_notice.get("text") or "")
+            elif scan_notice.get("kind") == "warning":
+                st.warning(scan_notice.get("text") or "")
+            else:
+                st.error(scan_notice.get("text") or "")
         if not can_scan:
             st.caption(
                 "Сбор Яндекса не активен. Для XMLstock задайте YANDEX_SERP_PROVIDER, "
