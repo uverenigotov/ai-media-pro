@@ -24,7 +24,8 @@ DEFAULT_BUSINESSES = (
     },
 )
 
-# Additional websites tracked under the existing ArmavirteleRemont business.
+# Only the primary website is seeded automatically for a new project.
+# Additional websites are connected explicitly from the Zmeelov project UI.
 DEFAULT_BUSINESS_SITES = (
     {
         "business_slug": "vibe-coding",
@@ -41,30 +42,6 @@ DEFAULT_BUSINESS_SITES = (
         "site_type": "website",
         "priority": 1,
         "is_primary": True,
-    },
-    {
-        "business_slug": "armavirtele-remont",
-        "url": "http://parfiloff.wixsite.com/armavirteleremont",
-        "label": "Wix — дополнительный сайт",
-        "site_type": "website",
-        "priority": 2,
-        "is_primary": False,
-    },
-    {
-        "business_slug": "armavirtele-remont",
-        "url": "https://armavirteleremont-tuapsinskaja-503.clients.site/",
-        "label": "Clients.site — Туапсинская",
-        "site_type": "business_landing",
-        "priority": 3,
-        "is_primary": False,
-    },
-    {
-        "business_slug": "armavirtele-remont",
-        "url": "https://remontledtv.clients.site/",
-        "label": "Clients.site — remontledtv",
-        "site_type": "business_landing",
-        "priority": 4,
-        "is_primary": False,
     },
 )
 
