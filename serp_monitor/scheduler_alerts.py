@@ -130,7 +130,7 @@ def record_scheduler_notification(
         from publishing.store import connect
 
         with connect(db_path) as conn:
-            conn.execute("""
+            cursor = conn.execute("""
                 INSERT INTO zmeelov_serp_notifications
                     (event_id, run_id, target_key, created_at, event_type, severity,
                      entity, message, payload_json, delivery_status)
@@ -140,7 +140,7 @@ def record_scheduler_notification(
                 event_id, run_id, target_key, _now_iso(), event_type, severity,
                 entity, message, json.dumps(data, ensure_ascii=False, default=str),
             ))
-        return event_id
+        return event_id if int(cursor.rowcount or 0) == 1 else ""
     except Exception:
         return ""
 
