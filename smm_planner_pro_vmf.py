@@ -1718,6 +1718,19 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
 
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
 
+    # Restore/sync the registry before rendering project, site and query controls.
+    try:
+        from serp_monitor.scheduler_registry import sync_scheduler_registry
+        registry_sync = sync_scheduler_registry(registry_db)
+        if registry_sync.get("status") == "conflict":
+            st.warning(
+                "Реестр Змеелова изменился одновременно в двух сеансах. "
+                "Фоновый планировщик не перезаписывал данные; обновите страницу и проверьте настройки."
+            )
+    except Exception:
+        # Registry sync must never interrupt the existing manual monitoring UI.
+        st.caption("Фоновый планировщик пока не получил актуальный снимок реестра.")
+
     st.markdown("#### Хранилище истории отчётов")
     try:
         storage_label = "Neon PostgreSQL" if get_database_provider() == "neon_postgresql" else "локальная SQLite"
@@ -2070,20 +2083,6 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     render_site_audit(st, registry_db)
     from serp_monitor.analytics_adapter import render_ai_dispatcher_analytics
     render_ai_dispatcher_analytics(st, registry_db)
-
-    # Keep a read-only copy of the active SERP registry in Neon so the
-    # independent timer worker can run without the Streamlit local disk.
-    try:
-        from serp_monitor.scheduler_registry import sync_scheduler_registry
-        registry_sync = sync_scheduler_registry(registry_db)
-        if registry_sync.get("status") == "conflict":
-            st.warning(
-                "Реестр Змеелова изменился одновременно в двух сеансах. "
-                "Фоновый планировщик не перезаписывал данные; обновите страницу и проверьте настройки."
-            )
-    except Exception:
-        # Registry sync must never interrupt the existing manual monitoring UI.
-        st.caption("Фоновый планировщик пока не получил актуальный снимок реестра.")
 
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(
