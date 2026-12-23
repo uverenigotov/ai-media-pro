@@ -81,6 +81,7 @@ def ensure_site_management_schema(db_path: str | Path) -> None:
             JOIN serp_query_targets AS targets ON targets.target_id = common.target_id
             WHERE settings.include_project_common = 1 AND sites.is_active = 1
               AND targets.is_active = 1
+              AND targets.business_id = sites.business_id
             """
         )
 
@@ -103,10 +104,11 @@ def _set_site_common_setting(db_path: str | Path, site_id: int, enabled: bool) -
                 """
                 INSERT OR IGNORE INTO serp_site_query_assignments
                     (site_id, target_id, assignment_scope)
-                SELECT ?, common.target_id, 'project_common'
+                SELECT sites.site_id, common.target_id, 'project_common'
                 FROM serp_project_common_queries common
                 JOIN serp_query_targets targets ON targets.target_id=common.target_id
-                WHERE targets.is_active=1
+                JOIN serp_business_sites sites ON sites.business_id=targets.business_id
+                WHERE sites.site_id=? AND targets.is_active=1
                 """,
                 (int(site_id),),
             )
@@ -140,6 +142,7 @@ def sync_project_common_targets(db_path: str | Path, business_id: int | None = N
             JOIN serp_project_common_queries common
             JOIN serp_query_targets targets ON targets.target_id=common.target_id
             WHERE {' AND '.join(clauses)} AND targets.is_active=1
+              AND targets.business_id=sites.business_id
             """,
             params,
         )
