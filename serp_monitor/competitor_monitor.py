@@ -453,6 +453,67 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
 
 
 
+
+def scan_competitor_target_pair(
+    db_path: str | Path,
+    target: dict[str, Any],
+    targets: list[dict[str, Any]],
+    secrets: Any,
+    *,
+    scan_fn=None,
+) -> dict[str, Any]:
+    """Run one manual Google + Yandex collection for the same logical query."""
+    engine = str(target.get("search_engine") or "").strip().lower()
+    if engine not in {"google", "yandex"}:
+        raise ValueError("Для парного сбора цель должна быть Google или Yandex.")
+    identity_fields = (
+        "business_id", "keyword", "location_name", "country_code",
+        "provider_region_id", "language",
+    )
+    counterpart = next((
+        row for row in targets
+        if str(row.get("search_engine") or "").strip().lower() != engine
+        and all(str(row.get(field) or "") == str(target.get(field) or "") for field in identity_fields)
+    ), None)
+    by_engine = {engine: target}
+    if counterpart is not None:
+        by_engine[str(counterpart.get("search_engine") or "").strip().lower()] = counterpart
+    run_scan = scan_fn or scan_competitor_target
+    results: dict[str, Any] = {}
+    for search_engine in ("google", "yandex"):
+        engine_target = by_engine.get(search_engine)
+        if engine_target is None:
+            results[search_engine] = {
+                "status": "missing_target",
+                "message": "Для этого запроса ещё не создана парная цель.",
+            }
+            continue
+        try:
+            scan_result = run_scan(db_path, engine_target, secrets)
+            scan_status = str(scan_result.get("status") or "success").strip().lower()
+            sync_statuses = [
+                str((scan_result.get("neon_sync") or {}).get("status") or "").lower(),
+                str((scan_result.get("neon_run_sync") or {}).get("status") or "").lower(),
+            ]
+            sync_failed = "error" in sync_statuses
+            overall_status = (
+                "error" if scan_status == "error"
+                else "partial" if scan_status == "partial" or sync_failed
+                else "success"
+            )
+            results[search_engine] = {
+                "status": overall_status,
+                "scan_status": scan_status,
+                "result": scan_result,
+            }
+        except Exception as exc:
+            results[search_engine] = {
+                "status": "error",
+                "message": f"{type(exc).__name__}: {exc}",
+            }
+    return results
+
+
 def import_chatgpt_snapshot(
     db_path: str | Path, target: dict[str, Any], payload: str | dict[str, Any]
 ) -> dict[str, Any]:
@@ -810,6 +871,85 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     )
     selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
     engine = str(selected_target.get("search_engine") or "").lower()
+
+    paired_target_exists = any(
+        row["target_id"] != selected_target_id
+        and str(row.get("search_engine") or "").lower() != engine
+        and all(
+            str(row.get(field) or "") == str(selected_target.get(field) or "")
+            for field in ("business_id", "keyword", "location_name", "country_code",
+                          "provider_region_id", "language")
+        )
+        for row in targets
+    )
+    st.markdown("#### Парный сбор Google + Яндекс")
+    if paired_target_exists:
+        st.caption(
+            "Одна ручная команда выполняет отдельный запрос к каждому настроенному источнику. "
+            "Истории поисковиков остаются раздельными; автоматических запусков нет."
+        )
+        if st.button(
+            "Снять снимки Google и Яндекса",
+            key=f"zmeelov_dual_serp_scan_{selected_target_id}",
+        ):
+            with st.spinner("Собираем Google и Яндекс независимо..."):
+                paired_results = scan_competitor_target_pair(
+                    db_path, selected_target, targets, st.secrets
+                )
+            st.session_state["zmeelov_dual_serp_notice"] = paired_results
+            st.session_state["zmeelov_dual_serp_notice_target_id"] = selected_target_id
+            st.rerun()
+    else:
+        st.warning(
+            "Для этого запроса пока нет парной цели второго поисковика. "
+            "Обычный сбор выбранного поисковика ниже остаётся доступен."
+        )
+
+    paired_notice = st.session_state.get("zmeelov_dual_serp_notice")
+    if paired_notice and st.session_state.get("zmeelov_dual_serp_notice_target_id") == selected_target_id:
+        for search_engine in ("google", "yandex"):
+            item = paired_notice.get(search_engine) or {}
+            if item.get("status") == "missing_target":
+                st.warning(f"{search_engine.title()}: {item.get('message')}")
+                continue
+            if item.get("status") == "error":
+                st.error(f"{search_engine.title()}: сбор не выполнен — {item.get('message', 'ошибка')}")
+                continue
+
+            result = item.get("result") or {}
+            counts = (
+                f"органика {result.get('organic_count', 0)}, "
+                f"реклама {result.get('ad_count', 0)}"
+            )
+            if item.get("status") == "partial":
+                st.warning(f"{search_engine.title()}: частичный результат — {counts}.")
+            else:
+                st.success(f"{search_engine.title()}: сбор завершён — {counts}.")
+
+            warnings = result.get("warnings") or []
+            if warnings:
+                st.caption(f"{search_engine.title()}: предупреждения — {'; '.join(map(str, warnings))}")
+
+            if not result.get("local_saved", True):
+                st.warning(f"{search_engine.title()}: локальное сохранение не подтверждено.")
+
+            for sync_key, sync_label in (
+                ("neon_sync", "снимок"),
+                ("neon_run_sync", "журнал запуска"),
+            ):
+                sync = result.get(sync_key) or {}
+                sync_status = str(sync.get("status") or "unknown").lower()
+                if sync_status == "error":
+                    st.error(
+                        f"{search_engine.title()}: Neon — {sync_label} не синхронизирован: "
+                        f"{sync.get('reason') or 'ошибка синхронизации'}"
+                    )
+                elif sync_status == "not_configured":
+                    st.caption(f"{search_engine.title()}: Neon — {sync_label}: не настроен.")
+                elif sync_status == "saved":
+                    st.caption(f"{search_engine.title()}: Neon — {sync_label}: синхронизирован.")
+                else:
+                    st.caption(f"{search_engine.title()}: Neon — {sync_label}: {sync_status}.")
 
     if engine == "yandex":
         st.markdown("#### Снимок Яндекса через XMLstock")
