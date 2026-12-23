@@ -50,9 +50,11 @@ def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> N
         xmlstock_count = int(payload.get("xmlstock_requests") or 0)
         cost = float(payload.get("estimated_xmlstock_cost_rub") or 0)
         report_type = item["report_type"]
+        google_counts = payload.get("google_provider_requests") or {}
+        google_label = ", ".join(f"{provider}: {count}" for provider, count in sorted(google_counts.items()))
         label = (
             f"{item['created_at']} · {report_type} · {status} · запросов: {total} · "
-            f"XMLstock: {xmlstock_count} · оценка: {cost:.3f} ₽"
+            f"XMLstock: {xmlstock_count} · Google: {google_label or '—'} · оценка: {cost:.3f} ₽"
         )
         with st.expander(label, expanded=index == 0):
             if report_type in {"daily", "weekly"}:
@@ -60,6 +62,7 @@ def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> N
                     f"Период: {payload.get('period_start')} — {payload.get('period_end')}. "
                     f"Циклов: {payload.get('runs_count', 0)}; изменений: {payload.get('changes_count', 0)}."
                 )
+                st.write("Google-запросы по провайдерам:", payload.get("google_provider_requests", {}))
                 st.write("Статусы циклов:", payload.get("run_statuses", {}))
                 for event in payload.get("notifications") or []:
                     st.markdown(f"• {event.get('message', '')}")
