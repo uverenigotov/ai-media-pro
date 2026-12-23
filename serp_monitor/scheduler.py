@@ -342,12 +342,18 @@ def _finish_run(
 ) -> dict[str, Any]:
     from publishing.store import connect
 
+    google_provider_requests: dict[str, int] = {}
+    for item in results:
+        if item.get("attempted") and str(item.get("search_engine") or "").lower() == "google":
+            provider = str(item.get("provider") or "google_unknown")
+            google_provider_requests[provider] = google_provider_requests.get(provider, 0) + 1
     report = {
         "run_id": run_id,
         "created_at": _now_iso(),
         "status": status,
         "requests_total": len([item for item in results if item.get("attempted")]),
         "xmlstock_requests": xmlstock_requests,
+        "google_provider_requests": google_provider_requests,
         "estimated_xmlstock_cost_rub": round(estimated_cost_rub, 6),
         "results": results,
     }
