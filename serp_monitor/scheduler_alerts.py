@@ -420,11 +420,14 @@ def build_periodic_report(
 
 
 def periodic_report_lines(report: dict[str, Any]) -> list[str]:
+    google_counts = report.get("google_provider_requests") or {}
+    google_summary = ", ".join(f"{provider}: {count}" for provider, count in sorted(google_counts.items())) or "нет"
     return [
         f"{'Ежедневный' if report.get('report_type') == 'daily' else 'Недельный'} отчёт Змеелова: "
         f"{report.get('period_start')} — {report.get('period_end')}",
         f"Циклов: {report.get('runs_count', 0)}; запросов: {report.get('requests_total', 0)}; "
         f"XMLstock: {report.get('xmlstock_requests', 0)}.",
+        f"Google: {google_summary}.",
         f"Оценка расходов XMLstock: {float(report.get('estimated_xmlstock_cost_rub') or 0):.3f} ₽; "
         f"изменений: {report.get('changes_count', 0)}.",
     ]
