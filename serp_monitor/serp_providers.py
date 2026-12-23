@@ -59,7 +59,12 @@ def _http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None 
 
 
 def _domain(url: str) -> str:
-    host = (urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
+    """Return an ASCII IDNA hostname so internationalized domains remain valid."""
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").rstrip(".")
+        host = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return ""
     return host[4:] if host.startswith("www.") else host
 
 
