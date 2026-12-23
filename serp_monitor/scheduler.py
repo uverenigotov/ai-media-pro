@@ -500,6 +500,17 @@ def run_scheduled_cycle(
             ]
             if "error" in sync_statuses and scan_status == "success":
                 scan_status = "partial"
+                event_id = record_scheduler_notification(
+                    db_path, run_id=run_id, event_type="neon_history_sync_error",
+                    severity="warning",
+                    message=f"Снимок {engine.upper()} сохранён локально, но не синхронизирован с Neon.",
+                    payload={
+                        "keyword": target.get("keyword", ""),
+                        "region": target.get("location_name", ""),
+                        "search_engine": engine,
+                    },
+                )
+                notifications_created.append({"event_id": event_id, "event_type": "neon_history_sync_error"})
             results.append({
                 "attempted": True,
                 "status": scan_status,
