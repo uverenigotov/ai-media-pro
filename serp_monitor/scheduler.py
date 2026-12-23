@@ -400,7 +400,13 @@ def run_scheduled_cycle(
 
     if get_database_provider() != "neon_postgresql":
         raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
-    source = secrets if secrets is not None else os.environ
+    source = dict(secrets if secrets is not None else os.environ)
+    allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
+    if (
+        str(source.get("YANDEX_SERP_PROVIDER") or "").strip().lower() == "yandex_search_api"
+        and not allow_yandex_search_api
+    ):
+        source["YANDEX_SERP_PROVIDER"] = "xmlstock"
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
