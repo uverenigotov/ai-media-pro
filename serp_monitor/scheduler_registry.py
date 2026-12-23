@@ -86,14 +86,66 @@ def _registry_payload(db_path: str | Path) -> tuple[dict[str, Any], str]:
     return payload, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _local_sync_hash(db_path: str | Path) -> str | None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_registry_sync_state (
+                registry_key TEXT PRIMARY KEY,
+                payload_hash TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        row = conn.execute(
+            "SELECT payload_hash FROM zmeelov_serp_registry_sync_state WHERE registry_key=?",
+            (REGISTRY_KEY,),
+        ).fetchone()
+    return str(row[0]) if row else None
+
+
+def _set_local_sync_hash(db_path: str | Path, fingerprint: str) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_registry_sync_state (
+                registry_key TEXT PRIMARY KEY,
+                payload_hash TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            INSERT INTO zmeelov_serp_registry_sync_state
+                (registry_key, payload_hash, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(registry_key) DO UPDATE SET
+                payload_hash=excluded.payload_hash,
+                updated_at=excluded.updated_at
+        """, (REGISTRY_KEY, fingerprint, _now()))
+
+
+def _sync_action(local_sync_hash: str | None, local_current_hash: str,
+                 remote_hash: str | None) -> str:
+    """Choose a safe direction; never overwrite concurrent changes silently."""
+    if remote_hash and not local_sync_hash:
+        return "restore"
+    if remote_hash and local_sync_hash == local_current_hash and remote_hash != local_sync_hash:
+        return "restore"
+    if remote_hash and local_sync_hash and local_current_hash != local_sync_hash and remote_hash != local_sync_hash:
+        return "conflict"
+    if remote_hash and local_current_hash == remote_hash:
+        return "unchanged"
+    return "push"
+
+
 def sync_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
-    """Publish changed registry data to Neon; do nothing when Neon is not configured."""
+    """Synchronize local registry and Neon without overwriting newer remote data."""
     from publishing.store import connect, get_database_provider
 
     if get_database_provider() != "neon_postgresql":
         return {"status": "not_configured"}
-    payload, fingerprint = _registry_payload(db_path)
+
+    payload, local_current_hash = _registry_payload(db_path)
+    local_sync_hash = _local_sync_hash(db_path)
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+
     with connect(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS zmeelov_serp_schedule_registry (
@@ -105,16 +157,39 @@ def sync_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
             )
         """)
         existing = conn.execute(
-            "SELECT payload_hash FROM zmeelov_serp_schedule_registry WHERE registry_key=?",
+            "SELECT schema_version, payload_json, payload_hash FROM zmeelov_serp_schedule_registry WHERE registry_key=?",
             (REGISTRY_KEY,),
         ).fetchone()
-        if existing and str(existing["payload_hash"]) == fingerprint:
+
+        remote_hash = str(existing["payload_hash"]) if existing else None
+        action = _sync_action(local_sync_hash, local_current_hash, remote_hash)
+        if action == "restore":
+            try:
+                remote_payload = json.loads(existing["payload_json"])
+            except (TypeError, ValueError):
+                raise RuntimeError("В Neon сохранён некорректный снимок реестра Змеелова.") from None
+            if int(existing["schema_version"]) != REGISTRY_SCHEMA_VERSION:
+                raise RuntimeError("Версия снимка реестра Змеелова не поддерживается этим приложением.")
+            restore_scheduler_registry(remote_payload, db_path)
+            restored_payload, restored_hash = _registry_payload(db_path)
+            _set_local_sync_hash(db_path, restored_hash)
+            return {
+                "status": "restored_from_neon",
+                "businesses": len(restored_payload["businesses"]),
+                "sites": len(restored_payload["sites"]),
+                "targets": len(restored_payload["targets"]),
+            }
+        if action == "conflict":
+            return {"status": "conflict", "message": "Локальный и облачный реестры изменились одновременно."}
+        if action == "unchanged":
+            _set_local_sync_hash(db_path, local_current_hash)
             return {
                 "status": "unchanged",
                 "businesses": len(payload["businesses"]),
                 "sites": len(payload["sites"]),
                 "targets": len(payload["targets"]),
             }
+
         conn.execute("""
             INSERT INTO zmeelov_serp_schedule_registry
                 (registry_key, schema_version, payload_json, payload_hash, updated_at)
@@ -124,7 +199,9 @@ def sync_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
                 payload_json=excluded.payload_json,
                 payload_hash=excluded.payload_hash,
                 updated_at=excluded.updated_at
-        """, (REGISTRY_KEY, REGISTRY_SCHEMA_VERSION, encoded, fingerprint, _now()))
+        """, (REGISTRY_KEY, REGISTRY_SCHEMA_VERSION, encoded, local_current_hash, _now()))
+
+    _set_local_sync_hash(db_path, local_current_hash)
     return {
         "status": "saved",
         "businesses": len(payload["businesses"]),
