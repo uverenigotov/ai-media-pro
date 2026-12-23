@@ -831,7 +831,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 "Поиск": (row["search_engine"] or "—").title(),
                 "Органика": row["organic_count"],
                 "Реклама": row["ad_count"],
-                "Источник": row["provider"],
+                "Источник": (row.get("metadata") or {}).get("source", {}).get("name") or row["provider"],
                 "Достоверность": row["reliability"],
                 "ID": row["snapshot_id"][:12],
             } for row in cached_snapshots],
