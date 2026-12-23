@@ -653,15 +653,23 @@ def run_scheduled_cycle(
                 if reason in {"google_provider_limit", "google_provider_daily_limit"} and google_provider:
                     google_blocked_providers.add(google_provider)
                     is_daily_limit = reason == "google_provider_daily_limit"
+                    is_paid_serper_cap = google_provider == "serper"
+                    cap_event_type = (
+                        "google_provider_daily_limit" if is_daily_limit else
+                        "google_provider_request_cap_reached" if is_paid_serper_cap else
+                        "google_provider_free_limit_reached"
+                    )
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id,
-                        event_type="google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
+                        event_type=cap_event_type,
                         severity="warning",
                         message=(
                             f"Достигнут дневной бесплатный лимит {google_provider} для Google; "
                             "остальные запросы этого провайдера в текущем цикле приостановлены."
                             if is_daily_limit else
-                            f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены."
+                            f"Достигнут установленный предел запросов {google_provider}; дальнейшие обращения остановлены."
+                            if is_paid_serper_cap else
+                            f"Достигнут бесплатный месячный лимит {google_provider} для Google; обращения остановлены."
                         ),
                         payload={
                             "provider": google_provider,
@@ -676,7 +684,7 @@ def run_scheduled_cycle(
                     )
                     notifications_created.append({
                         "event_id": event_id,
-                        "event_type": "google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
+                        "event_type": cap_event_type,
                     })
                 if reason == "xmlstock_daily_budget":
                     xmlstock_budget_blocked = True
