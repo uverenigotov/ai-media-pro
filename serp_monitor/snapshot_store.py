@@ -257,9 +257,12 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
 def _owned_sites_for_target(db_path,business_id,target_id=None):
     with _connect(db_path) as conn: return _owned_sites(conn,business_id,target_id)
 
-def is_owned_site_url(db_path,business_id,url):
+def is_owned_site_url(db_path,business_id,url,target_id=None):
+    """Check ownership globally for legacy callers or within one target's assignments."""
     domain=_domain(url)
-    return bool(domain and _owned_match(domain,_owned_sites_for_target(db_path,business_id)))
+    return bool(domain and _owned_match(
+        domain, _owned_sites_for_target(db_path,business_id,target_id)
+    ))
 
 def list_serp_run_journal(db_path,target_id,limit=50):
     ensure_serp_snapshot_schema(db_path)
