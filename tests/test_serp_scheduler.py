@@ -51,6 +51,10 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
         self.assertEqual(estimate_xmlstock_cost(10, 25.0), 0.25)
 
+    def test_zero_unit_price_does_not_disable_cost_guard(self):
+        settings = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "0"})
+        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
+
     def test_oldest_or_never_checked_targets_are_selected_first(self):
         targets = [
             {
