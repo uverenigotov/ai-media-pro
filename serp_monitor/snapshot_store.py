@@ -192,7 +192,7 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
     snapshot_id=uuid.uuid4().hex; captured=str(snapshot.get("checked_at") or _now())
     organic=list(snapshot.get("organic") or []); ads=list(snapshot.get("ads") or [])
     with _connect(db_path) as conn:
-        sites=_owned_sites(conn,int(target["business_id"]))
+        sites=_owned_sites(conn,int(target["business_id"]),int(target["target_id"]))
         conn.execute("""INSERT INTO serp_snapshot_headers
           (snapshot_id,target_id,captured_at,provider,status,query_text,location_name,country_code,
            search_engine,language,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json)
