@@ -220,8 +220,12 @@ def _persist(payload):
         for kind, items in (("organic", organic), ("ad", ads)):
             for index, item in enumerate(items, 1):
                 url = str(item.get("url") or "").strip()
-                domain = _domain(url)
-                if not url or not domain:
+                domain = _domain(url) if url else str(item.get("domain") or "").lower().removeprefix("www.")
+                has_observation = any(
+                    str(item.get(field) or "").strip()
+                    for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
+                )
+                if not url and not has_observation:
                     continue
                 try:
                     position = int(item.get("position") or index)
