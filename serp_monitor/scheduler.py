@@ -55,9 +55,12 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
             _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_DAY"), DEFAULT_MAX_REQUESTS_PER_DAY),
             DEFAULT_MAX_REQUESTS_PER_DAY,
         ),
-        "xmlstock_cost_per_1000_rub": _positive_float(
-            getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
+        "xmlstock_cost_per_1000_rub": max(
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
+            _positive_float(
+                getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
+                DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
+            ),
         ),
         "xmlstock_daily_budget_rub": min(
             _nonnegative_float(
