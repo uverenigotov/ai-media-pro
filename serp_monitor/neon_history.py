@@ -6,6 +6,7 @@ Local SQLite remains the working registry and fallback.
 from __future__ import annotations
 import hashlib, json
 from typing import Any
+from urllib.parse import urlsplit
 
 def _target_key(target: dict[str, Any]) -> str:
     fields = (
@@ -17,6 +18,19 @@ def _target_key(target: dict[str, Any]) -> str:
         str(target.get("language") or ""),
     )
     return hashlib.sha256("\x1f".join(fields).encode("utf-8")).hexdigest()
+
+def _normalize_domain(value: Any) -> str:
+    """Normalize Unicode or ASCII hostnames to the same IDNA ASCII form."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
 
 def _safe_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: операция записи SERP-истории в Neon не выполнена."
@@ -122,7 +136,7 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
         ads = list(snapshot.get("ads") or [])
         site_by_domain = {}
         for site in owned_sites or []:
-            domain = str(site.get("domain") or "")
+            domain = _normalize_domain(site.get("domain") or site.get("url"))
             if domain:
                 site_by_domain[domain] = site
         with conn:
@@ -144,8 +158,7 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                     url=str(item.get("url") or "").strip()
                     if not url:
                         continue
-                    from urllib.parse import urlsplit
-                    domain=(urlsplit(url).hostname or "").lower().removeprefix("www.")
+                    domain = _normalize_domain(url)
                     site=site_by_domain.get(domain) if result_type=="organic" else None
                     conn.execute("""INSERT INTO zmeelov_serp_snapshot_results
                       (snapshot_id,result_type,position,domain,result_url,result_title,snippet,
