@@ -10,8 +10,13 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 def _domain(value):
+    """Normalize URL hosts to ASCII IDNA for consistent storage and matching."""
     raw=str(value or "").strip()
-    host=(urlsplit(raw if "://" in raw else f"https://{raw}").hostname or "").lower().rstrip(".")
+    try:
+        host=(urlsplit(raw if "://" in raw else f"https://{raw}").hostname or "").rstrip(".")
+        host=host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return ""
     return host[4:] if host.startswith("www.") else host
 
 def _connect(db_path):
