@@ -569,6 +569,29 @@ def run_scheduled_cycle(
                         "keyword": target["keyword"], "search_engine": engine,
                     })
                     continue
+                if google_provider == "serper" and (
+                    not allow_paid_google_api or settings["serper_total_request_limit"] <= 0
+                ):
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="serper_paid_requests_disabled",
+                        severity="warning",
+                        message=(
+                            "Serper — платный провайдер. Расписание не использует его без "
+                            "ZMELOV_ALLOW_PAID_GOOGLE_API=true и положительного "
+                            "ZMELOV_SERPER_TOTAL_REQUEST_LIMIT."
+                        ),
+                        payload={
+                            "provider": "serper",
+                            "dedupe_key": "serper-paid-scheduled-disabled",
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "serper_paid_requests_disabled"})
+                    results.append({
+                        "attempted": False, "status": "paused_by_configuration",
+                        "reason": "paid_serper_not_approved", "target_id": target["target_id"],
+                        "keyword": target["keyword"], "search_engine": engine,
+                    })
+                    continue
                 if google_provider in google_blocked_providers:
                     results.append({
                         "attempted": False, "status": "paused_by_limit",
