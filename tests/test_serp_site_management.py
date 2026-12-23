@@ -168,6 +168,34 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
             },
         )
 
+    def test_common_queries_never_cross_project_boundaries(self):
+        vibe_id = next(
+            row["business_id"] for row in list_businesses(self.db)
+            if row["slug"] == "vibe-coding"
+        )
+        vibe_site = connect_additional_site(
+            self.db,
+            business_id=vibe_id,
+            url="https://vibe-extra.example/",
+            label="Дополнительный Vibe Coding",
+            region="Россия",
+            include_project_common=True,
+        )
+        armavir_target_id = next(
+            row["target_id"] for row in list_query_targets(
+                self.db, business_id=self.business_id
+            ) if row["is_active"]
+        )
+        vibe_assignments = list_site_query_assignments(self.db, vibe_site["site_id"])
+        self.assertNotIn(
+            armavir_target_id,
+            {row["target_id"] for row in vibe_assignments},
+        )
+        self.assertTrue(vibe_assignments)
+        self.assertTrue(all(
+            row["location_name"] == "Россия" for row in vibe_assignments
+        ))
+
     def test_pausing_site_preserves_assignments_but_excludes_it_from_site_observations(self):
         site = connect_additional_site(
             self.db,
