@@ -71,6 +71,8 @@ class ReceiverUnitTests(unittest.TestCase):
         self.assertTrue(receiver._has_observed_result(item))
         self.assertTrue(receiver._has_observed_result({"description": "Visible screenshot text"}))
         self.assertTrue(receiver._has_observed_result({"text": "Visible ad text"}))
+        self.assertTrue(receiver._has_observed_result({"link": "https://example.ru"}))
+        self.assertTrue(receiver._has_observed_result({"advertiser_name": "Advertiser"}))
         self.assertFalse(receiver._has_observed_result({"position": 4}))
 
     def test_openapi_accepts_screenshot_rows_without_destination_urls(self):
