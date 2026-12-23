@@ -27,10 +27,10 @@ def compare_snapshot_rows(
     events: list[dict[str, Any]] = []
     def best_positions(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
         positions: dict[str, int] = {}
-        for row in sorted(rows, key=lambda item: int(item.get("position") or 9999)):
+        valid_rows = [row for row in rows if row.get("position") is not None and row.get(key)]
+        for row in sorted(valid_rows, key=lambda item: int(item["position"])):
             entity = str(row.get(key) or "")
-            if entity:
-                positions.setdefault(entity, int(row["position"]))
+            positions.setdefault(entity, int(row["position"]))
         return positions
 
     old_sites = best_positions(old_owned, "site_url")
