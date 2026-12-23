@@ -21,7 +21,7 @@ DEFAULT_MAX_REQUESTS_PER_DAY = 22
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
 # Conservative ceiling: 22 Yandex Live requests/day at the public Basic rate.
 DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
-DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 2500
+DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 0
 DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT = 250
 
 
@@ -31,6 +31,14 @@ def _positive_int(value: Any, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(1, parsed)
+
+
+def _nonnegative_int(value: Any, default: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0, parsed)
 
 
 def _nonnegative_float(value: Any, default: float) -> float:
@@ -92,8 +100,8 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
         "competitor_alert_min_shift": _positive_int(
             getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
         ),
-        "serper_total_request_limit": min(
-            _positive_int(getter("ZMELOV_SERPER_TOTAL_REQUEST_LIMIT"), DEFAULT_SERPER_TOTAL_REQUEST_LIMIT),
+        "serper_total_request_limit": _nonnegative_int(
+            getter("ZMELOV_SERPER_TOTAL_REQUEST_LIMIT"),
             DEFAULT_SERPER_TOTAL_REQUEST_LIMIT,
         ),
         "serpapi_monthly_request_limit": min(
@@ -434,6 +442,15 @@ def run_scheduled_cycle(
         raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
     source = dict(secrets if secrets is not None else os.environ)
     allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
+    allow_paid_google_api = str(source.get("ZMELOV_ALLOW_PAID_GOOGLE_API") or "").strip().lower() in {"1", "true", "yes"}
+    if (
+        not allow_paid_google_api
+        and not str(source.get("GOOGLE_SERP_PROVIDER") or "").strip()
+        and str(source.get("SERPER_API_KEY") or "").strip()
+        and str(source.get("SERPAPI_API_KEY") or "").strip()
+    ):
+        # Prefer the free SerpApi tier when both keys are present.
+        source["GOOGLE_SERP_PROVIDER"] = "serpapi"
     if (
         str(source.get("YANDEX_SERP_PROVIDER") or "").strip().lower() == "yandex_search_api"
         and not allow_yandex_search_api
@@ -552,6 +569,29 @@ def run_scheduled_cycle(
                         "keyword": target["keyword"], "search_engine": engine,
                     })
                     continue
+                if google_provider == "serper" and (
+                    not allow_paid_google_api or settings["serper_total_request_limit"] <= 0
+                ):
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="serper_paid_requests_disabled",
+                        severity="warning",
+                        message=(
+                            "Serper — платный провайдер. Расписание не использует его без "
+                            "ZMELOV_ALLOW_PAID_GOOGLE_API=true и положительного "
+                            "ZMELOV_SERPER_TOTAL_REQUEST_LIMIT."
+                        ),
+                        payload={
+                            "provider": "serper",
+                            "dedupe_key": "serper-paid-scheduled-disabled",
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "serper_paid_requests_disabled"})
+                    results.append({
+                        "attempted": False, "status": "paused_by_configuration",
+                        "reason": "paid_serper_not_approved", "target_id": target["target_id"],
+                        "keyword": target["keyword"], "search_engine": engine,
+                    })
+                    continue
                 if google_provider in google_blocked_providers:
                     results.append({
                         "attempted": False, "status": "paused_by_limit",
@@ -613,15 +653,23 @@ def run_scheduled_cycle(
                 if reason in {"google_provider_limit", "google_provider_daily_limit"} and google_provider:
                     google_blocked_providers.add(google_provider)
                     is_daily_limit = reason == "google_provider_daily_limit"
+                    is_paid_serper_cap = google_provider == "serper"
+                    cap_event_type = (
+                        "google_provider_daily_limit" if is_daily_limit else
+                        "google_provider_request_cap_reached" if is_paid_serper_cap else
+                        "google_provider_free_limit_reached"
+                    )
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id,
-                        event_type="google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
+                        event_type=cap_event_type,
                         severity="warning",
                         message=(
                             f"Достигнут дневной бесплатный лимит {google_provider} для Google; "
                             "остальные запросы этого провайдера в текущем цикле приостановлены."
                             if is_daily_limit else
-                            f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены."
+                            f"Достигнут установленный предел запросов {google_provider}; дальнейшие обращения остановлены."
+                            if is_paid_serper_cap else
+                            f"Достигнут бесплатный месячный лимит {google_provider} для Google; обращения остановлены."
                         ),
                         payload={
                             "provider": google_provider,
@@ -636,7 +684,7 @@ def run_scheduled_cycle(
                     )
                     notifications_created.append({
                         "event_id": event_id,
-                        "event_type": "google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
+                        "event_type": cap_event_type,
                     })
                 if reason == "xmlstock_daily_budget":
                     xmlstock_budget_blocked = True
