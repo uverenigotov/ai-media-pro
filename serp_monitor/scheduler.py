@@ -614,10 +614,17 @@ def run_scheduled_cycle(
                 result = scan(db_path, target, source)
             except Exception as exc:
                 stop_reason = xmlstock_stop_reason(exc) if is_xmlstock else None
+                try:
+                    google_http_status = int(getattr(exc, "http_status", 0) or 0)
+                except (TypeError, ValueError):
+                    google_http_status = 0
                 google_stop = bool(
                     google_provider and (
-                        getattr(exc, "http_status", None) in {401, 402, 403, 429}
-                        or any(token in str(exc).lower() for token in ("quota", "credits", "credit", "unauthorized", "forbidden"))
+                        google_http_status in {401, 402, 403, 429}
+                        or any(token in str(exc).lower() for token in (
+                            "quota", "credits", "credit", "unauthorized", "forbidden",
+                            "limit", "run out", "out of searches", "searches remaining",
+                        ))
                     )
                 )
                 if google_stop:
