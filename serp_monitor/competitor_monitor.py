@@ -489,9 +489,22 @@ def scan_competitor_target_pair(
             }
             continue
         try:
+            scan_result = run_scan(db_path, engine_target, secrets)
+            scan_status = str(scan_result.get("status") or "success").strip().lower()
+            sync_statuses = [
+                str((scan_result.get("neon_sync") or {}).get("status") or "").lower(),
+                str((scan_result.get("neon_run_sync") or {}).get("status") or "").lower(),
+            ]
+            sync_failed = "error" in sync_statuses
+            overall_status = (
+                "error" if scan_status == "error"
+                else "partial" if scan_status == "partial" or sync_failed
+                else "success"
+            )
             results[search_engine] = {
-                "status": "success",
-                "result": run_scan(db_path, engine_target, secrets),
+                "status": overall_status,
+                "scan_status": scan_status,
+                "result": scan_result,
             }
         except Exception as exc:
             results[search_engine] = {
@@ -895,16 +908,47 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     if paired_notice:
         for search_engine in ("google", "yandex"):
             item = paired_notice.get(search_engine) or {}
-            if item.get("status") == "success":
-                result = item.get("result") or {}
-                st.success(
-                    f"{search_engine.title()}: сохранено — органика {result.get('organic_count', 0)}, "
-                    f"реклама {result.get('ad_count', 0)}."
-                )
-            elif item.get("status") == "missing_target":
+            if item.get("status") == "missing_target":
                 st.warning(f"{search_engine.title()}: {item.get('message')}")
-            else:
+                continue
+            if item.get("status") == "error":
                 st.error(f"{search_engine.title()}: сбор не выполнен — {item.get('message', 'ошибка')}")
+                continue
+
+            result = item.get("result") or {}
+            counts = (
+                f"органика {result.get('organic_count', 0)}, "
+                f"реклама {result.get('ad_count', 0)}"
+            )
+            if item.get("status") == "partial":
+                st.warning(f"{search_engine.title()}: частичный результат — {counts}.")
+            else:
+                st.success(f"{search_engine.title()}: сбор завершён — {counts}.")
+
+            warnings = result.get("warnings") or []
+            if warnings:
+                st.caption(f"{search_engine.title()}: предупреждения — {'; '.join(map(str, warnings))}")
+
+            if not result.get("local_saved", True):
+                st.warning(f"{search_engine.title()}: локальное сохранение не подтверждено.")
+
+            for sync_key, sync_label in (
+                ("neon_sync", "снимок"),
+                ("neon_run_sync", "журнал запуска"),
+            ):
+                sync = result.get(sync_key) or {}
+                sync_status = str(sync.get("status") or "unknown").lower()
+                if sync_status == "error":
+                    st.error(
+                        f"{search_engine.title()}: Neon — {sync_label} не синхронизирован: "
+                        f"{sync.get('reason') or 'ошибка синхронизации'}"
+                    )
+                elif sync_status == "not_configured":
+                    st.caption(f"{search_engine.title()}: Neon — {sync_label}: не настроен.")
+                elif sync_status == "saved":
+                    st.caption(f"{search_engine.title()}: Neon — {sync_label}: синхронизирован.")
+                else:
+                    st.caption(f"{search_engine.title()}: Neon — {sync_label}: {sync_status}.")
 
     if engine == "yandex":
         st.markdown("#### Снимок Яндекса через XMLstock")
