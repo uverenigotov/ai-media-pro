@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timezone
+
+from serp_monitor.scheduler import (
+    DEFAULT_MAX_REQUESTS_PER_CYCLE,
+    DEFAULT_MAX_REQUESTS_PER_DAY,
+    DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+    _slot_key,
+    estimate_xmlstock_cost,
+    scheduler_settings,
+    select_due_targets,
+)
+from serp_monitor.neon_history import _target_key
+
+
+class SerpSchedulerTests(unittest.TestCase):
+    def test_schedule_slots_are_nine_and_twenty_one_moscow(self):
+        morning_date, morning_key = _slot_key(datetime(2026, 12, 24, 6, 0, tzinfo=timezone.utc))
+        evening_date, evening_key = _slot_key(datetime(2026, 12, 24, 18, 0, tzinfo=timezone.utc))
+        self.assertEqual(morning_date, "2026-12-24")
+        self.assertEqual(evening_date, "2026-12-24")
+        self.assertEqual(morning_key, "2026-12-24-09")
+        self.assertEqual(evening_key, "2026-12-24-21")
+
+    def test_default_limits_match_approved_schedule(self):
+        settings = scheduler_settings({})
+        self.assertEqual(settings["max_requests_per_cycle"], 11)
+        self.assertEqual(settings["max_requests_per_day"], 22)
+        self.assertEqual(
+            settings["xmlstock_daily_budget_rub"],
+            DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+        )
+        self.assertEqual(DEFAULT_MAX_REQUESTS_PER_CYCLE, 11)
+        self.assertEqual(DEFAULT_MAX_REQUESTS_PER_DAY, 22)
+
+    def test_environment_cannot_raise_request_caps(self):
+        settings = scheduler_settings({
+            "ZMELOV_MAX_REQUESTS_PER_CYCLE": "99",
+            "ZMELOV_MAX_REQUESTS_PER_DAY": "99",
+            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
+            "XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "20",
+        })
+        self.assertEqual(settings["max_requests_per_cycle"], 11)
+        self.assertEqual(settings["max_requests_per_day"], 22)
+        self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
+        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 20.0)
+
+    def test_cost_estimate_uses_cost_per_thousand(self):
+        self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
+        self.assertEqual(estimate_xmlstock_cost(10, 25.0), 0.25)
+
+    def test_oldest_or_never_checked_targets_are_selected_first(self):
+        targets = [
+            {
+                "business_slug": "project", "keyword": "new", "location_name": "Armavir",
+                "country_code": "RU", "search_engine": "yandex", "language": "ru",
+            },
+            {
+                "business_slug": "project", "keyword": "old", "location_name": "Armavir",
+                "country_code": "RU", "search_engine": "google", "language": "ru",
+            },
+        ]
+        last_checked = {
+            _target_key(targets[0]): "2026-12-24T08:00:00+00:00",
+            _target_key(targets[1]): "2026-12-23T08:00:00+00:00",
+        }
+        selected = select_due_targets(targets, last_checked, 2)
+        self.assertEqual([item["keyword"] for item in selected], ["old", "new"])
+
+    def test_never_checked_targets_are_prioritized(self):
+        targets = [
+            {
+                "business_slug": "project", "keyword": "checked", "location_name": "Armavir",
+                "country_code": "RU", "search_engine": "yandex", "language": "ru",
+            },
+            {
+                "business_slug": "project", "keyword": "new", "location_name": "Armavir",
+                "country_code": "RU", "search_engine": "google", "language": "ru",
+            },
+        ]
+        last_checked = {_target_key(targets[0]): "2026-12-24T08:00:00+00:00"}
+        selected = select_due_targets(targets, last_checked, 1)
+        self.assertEqual(selected[0]["keyword"], "new")
+
+
+if __name__ == "__main__":
+    unittest.main()
