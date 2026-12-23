@@ -233,6 +233,52 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         self.assertEqual(result["yandex"]["status"], "success")
         self.assertEqual(result["yandex"]["result"]["organic_count"], 7)
 
+    def test_paired_scan_preserves_partial_status_and_warnings(self):
+        targets = list_query_targets(self.db_path, include_inactive=True)
+        yandex = next(row for row in targets if row["search_engine"] == "yandex")
+        partial_result = {
+            "status": "partial",
+            "organic_count": 5,
+            "ad_count": 0,
+            "warnings": ["Не удалось распознать часть рекламных блоков"],
+            "local_saved": True,
+            "neon_sync": {"status": "saved"},
+            "neon_run_sync": {"status": "saved"},
+        }
+
+        result = scan_competitor_target_pair(
+            self.db_path, yandex, [yandex], {}, scan_fn=lambda *_: partial_result
+        )
+
+        self.assertEqual(result["yandex"]["status"], "partial")
+        self.assertEqual(result["yandex"]["scan_status"], "partial")
+        self.assertEqual(result["yandex"]["result"]["warnings"], partial_result["warnings"])
+
+    def test_paired_scan_marks_neon_sync_failure_as_partial(self):
+        targets = list_query_targets(self.db_path, include_inactive=True)
+        yandex = next(row for row in targets if row["search_engine"] == "yandex")
+        scan_result = {
+            "status": "success",
+            "organic_count": 5,
+            "ad_count": 0,
+            "warnings": [],
+            "local_saved": True,
+            "neon_sync": {"status": "error", "reason": "temporary database error"},
+            "neon_run_sync": {"status": "saved"},
+        }
+
+        result = scan_competitor_target_pair(
+            self.db_path, yandex, [yandex], {}, scan_fn=lambda *_: scan_result
+        )
+
+        self.assertEqual(result["yandex"]["status"], "partial")
+        self.assertEqual(result["yandex"]["scan_status"], "success")
+        self.assertEqual(result["yandex"]["result"]["neon_sync"]["status"], "error")
+        self.assertEqual(
+            result["yandex"]["result"]["neon_sync"]["reason"],
+            "temporary database error",
+        )
+
     def test_paired_scan_does_not_invent_missing_counterpart(self):
         targets = list_query_targets(self.db_path, include_inactive=True)
         yandex = next(row for row in targets if row["search_engine"] == "yandex")
