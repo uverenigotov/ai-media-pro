@@ -504,17 +504,26 @@ def run_scheduled_cycle(
         report["notifications_created"] = len(notifications_created)
 
         periodic_reports: list[dict[str, Any]] = []
+        periodic_report_errors: list[str] = []
         local_now = current.astimezone(MOSCOW)
+
+        def try_build_periodic_report(period_type: str) -> dict[str, Any] | None:
+            try:
+                return build_periodic_report(
+                    db_path, period_type=period_type, end_date=usage_date
+                )
+            except Exception as periodic_exc:
+                periodic_report_errors.append(
+                    f"{period_type}:{type(periodic_exc).__name__}"
+                )
+                return None
+
         if run_id.endswith("-21"):
-            daily = build_periodic_report(
-                db_path, period_type="daily", end_date=usage_date
-            )
+            daily = try_build_periodic_report("daily")
             if daily:
                 periodic_reports.append(daily)
             if local_now.weekday() == 0:
-                weekly = build_periodic_report(
-                    db_path, period_type="weekly", end_date=usage_date
-                )
+                weekly = try_build_periodic_report("weekly")
                 if weekly:
                     periodic_reports.append(weekly)
 
@@ -533,16 +542,12 @@ def run_scheduled_cycle(
 
         # Refresh report payloads after Telegram delivery status has been updated.
         if run_id.endswith("-21"):
-            daily = build_periodic_report(
-                db_path, period_type="daily", end_date=usage_date
-            )
+            daily = try_build_periodic_report("daily")
             if daily:
                 periodic_reports = [item for item in periodic_reports if item.get("report_type") != "daily"]
                 periodic_reports.append(daily)
             if local_now.weekday() == 0:
-                weekly = build_periodic_report(
-                    db_path, period_type="weekly", end_date=usage_date
-                )
+                weekly = try_build_periodic_report("weekly")
                 if weekly:
                     periodic_reports = [item for item in periodic_reports if item.get("report_type") != "weekly"]
                     periodic_reports.append(weekly)
@@ -552,6 +557,7 @@ def run_scheduled_cycle(
             for item in periodic_reports
         ]
         report["telegram_delivery"] = telegram_delivery
+        report["periodic_report_errors"] = periodic_report_errors
         encoded = json.dumps(report, ensure_ascii=False, default=str)
         from publishing.store import connect
         with connect(db_path) as conn:
