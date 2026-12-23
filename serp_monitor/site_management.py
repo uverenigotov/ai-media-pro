@@ -477,8 +477,10 @@ def render_site_management(st, db_path: str | Path) -> None:
                 height=100,
                 disabled=not use_individual,
             )
-            google = st.checkbox("Google", value=True)
-            yandex = st.checkbox("Яндекс", value=True)
+            st.info(
+                "Каждый индивидуальный запрос автоматически получает отдельные цели "
+                "Google и Яндекс."
+            )
             submitted = st.form_submit_button("Подключить сайт")
         if submitted:
             try:
@@ -491,10 +493,6 @@ def render_site_management(st, db_path: str | Path) -> None:
                     region=region,
                     include_project_common=include_common,
                     individual_queries=queries,
-                    search_engines=tuple(
-                        engine for engine, enabled in (("google", google), ("yandex", yandex))
-                        if enabled
-                    ),
                 )
                 st.session_state["zmeelov_site_management_notice"] = (
                     f"Сайт подключён. Общих целей: {result['common_targets']}; "
