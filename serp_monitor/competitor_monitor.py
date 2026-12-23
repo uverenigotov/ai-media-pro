@@ -813,7 +813,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
 
     if engine == "yandex":
         st.markdown("#### Снимок Яндекса через XMLstock")
-        st.caption("Сервис: [XMLstock — личный кабинет](https://xmlstock.com/) · [инструкция по подключению API](https://xmlstock.com/?do=help-connection)")
+        st.caption("Сервис: [XMLstock](https://xmlstock.com/)")
         try:
             yandex_provider, yandex_ready = _yandex_scan_configuration(st)
             can_scan = yandex_provider == "xmlstock" and yandex_ready
