@@ -30,6 +30,8 @@ class SerpSchedulerTests(unittest.TestCase):
         settings = scheduler_settings({})
         self.assertEqual(settings["max_requests_per_cycle"], 11)
         self.assertEqual(settings["max_requests_per_day"], 22)
+        self.assertEqual(settings["serper_total_request_limit"], 2500)
+        self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
         self.assertEqual(
             settings["xmlstock_daily_budget_rub"],
             DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
@@ -71,6 +73,14 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 42)")), "invalid_api_key")
         self.assertIsNone(xmlstock_stop_reason(XmlstockError("ошибка (код 15)")))
         self.assertIsNone(xmlstock_stop_reason(RuntimeError("ошибка (код 200)")))
+
+    def test_google_free_limits_cannot_be_raised_by_environment(self):
+        settings = scheduler_settings({
+            "ZMELOV_SERPER_TOTAL_REQUEST_LIMIT": "99999",
+            "ZMELOV_SERPAPI_MONTHLY_REQUEST_LIMIT": "99999",
+        })
+        self.assertEqual(settings["serper_total_request_limit"], 2500)
+        self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
 
     def test_cost_estimate_uses_cost_per_thousand(self):
         self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
