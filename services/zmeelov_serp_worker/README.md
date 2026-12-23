@@ -29,7 +29,7 @@ Streamlit хранит редактируемый реестр проектов,
 Рекомендуемые параметры:
 - Runtime: Python 3.14 (`python314`).
 - Entry point: `index.handler`.
-- Timeout: 300 секунд.
+- Timeout: 600 секунд (10 минут, максимальный обычный таймаут).
 - Memory: 256 MB.
 - Архив должен содержать `index.py`, каталоги `serp_monitor/` и `publishing/`, а также `requirements.txt`.
 
