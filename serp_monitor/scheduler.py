@@ -21,6 +21,8 @@ DEFAULT_MAX_REQUESTS_PER_DAY = 22
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
 # Conservative ceiling: 22 Yandex Live requests/day at the public Basic rate.
 DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
+DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 2500
+DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT = 250
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -89,6 +91,14 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
         ),
         "competitor_alert_min_shift": _positive_int(
             getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
+        ),
+        "serper_total_request_limit": min(
+            _positive_int(getter("ZMELOV_SERPER_TOTAL_REQUEST_LIMIT"), DEFAULT_SERPER_TOTAL_REQUEST_LIMIT),
+            DEFAULT_SERPER_TOTAL_REQUEST_LIMIT,
+        ),
+        "serpapi_monthly_request_limit": min(
+            _positive_int(getter("ZMELOV_SERPAPI_MONTHLY_REQUEST_LIMIT"), DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT),
+            DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT,
         ),
     }
 
@@ -201,6 +211,14 @@ def _ensure_scheduler_tables(db_path: str | Path) -> None:
                 report_json TEXT NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_scheduler_google_usage (
+                provider TEXT NOT NULL,
+                usage_period TEXT NOT NULL,
+                requests_total INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(provider, usage_period)
+            )
+        """)
 
 
 def _claim_run(db_path: str | Path, run_id: str, run_date: str) -> bool:
@@ -224,6 +242,9 @@ def _reserve_request(
     cost_per_request: float,
     max_requests_per_day: int,
     xmlstock_daily_budget_rub: float,
+    google_provider: str | None = None,
+    google_usage_period: str | None = None,
+    google_request_limit: int = 0,
 ) -> tuple[bool, str]:
     """Reserve usage before an outbound request; failures still count conservatively."""
     from publishing.store import connect
@@ -241,6 +262,19 @@ def _reserve_request(
         """, (usage_date,)).fetchone()
         requests_total = int(row["requests_total"] or 0)
         spent = float(row["estimated_cost_rub"] or 0)
+        if google_provider and google_usage_period and google_request_limit > 0:
+            conn.execute("""
+                INSERT INTO zmeelov_serp_scheduler_google_usage
+                    (provider, usage_period, requests_total)
+                VALUES (?, ?, 0)
+                ON CONFLICT(provider, usage_period) DO NOTHING
+            """, (google_provider, google_usage_period))
+            google_row = conn.execute("""
+                SELECT requests_total FROM zmeelov_serp_scheduler_google_usage
+                WHERE provider=? AND usage_period=? FOR UPDATE
+            """, (google_provider, google_usage_period)).fetchone()
+            if int(google_row["requests_total"] or 0) >= google_request_limit:
+                return False, "google_provider_limit"
         if requests_total >= max_requests_per_day:
             return False, "daily_request_limit"
         if is_xmlstock and spent + cost_per_request > xmlstock_daily_budget_rub + 1e-9:
@@ -252,6 +286,12 @@ def _reserve_request(
                 estimated_cost_rub=estimated_cost_rub+?
             WHERE usage_date=?
         """, (1 if is_xmlstock else 0, cost_per_request if is_xmlstock else 0.0, usage_date))
+        if google_provider and google_usage_period and google_request_limit > 0:
+            conn.execute("""
+                UPDATE zmeelov_serp_scheduler_google_usage
+                SET requests_total=requests_total+1
+                WHERE provider=? AND usage_period=?
+            """, (google_provider, google_usage_period))
     return True, "reserved"
 
 
