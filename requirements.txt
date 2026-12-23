@@ -8,3 +8,4 @@ psycopg[binary]>=3.2,<4
 imageio-ffmpeg>=0.4.9
 cryptography>=42.0.0
 numpy>=1.26.0
+idna>=3.6,<4
