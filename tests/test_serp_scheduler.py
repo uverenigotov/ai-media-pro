@@ -11,6 +11,7 @@ from serp_monitor.scheduler import (
     estimate_xmlstock_cost,
     scheduler_settings,
     select_due_targets,
+    select_due_target_groups,
 )
 from serp_monitor.neon_history import _target_key
 
@@ -72,6 +73,29 @@ class SerpSchedulerTests(unittest.TestCase):
         }
         selected = select_due_targets(targets, last_checked, 2)
         self.assertEqual([item["keyword"] for item in selected], ["old", "new"])
+
+    def test_google_yandex_targets_are_selected_as_complete_pairs(self):
+        targets = []
+        for index in range(6):
+            for engine in ("google", "yandex"):
+                targets.append({
+                    "business_id": 1,
+                    "business_slug": "project",
+                    "keyword": f"keyword-{index}",
+                    "location_name": "Armavir",
+                    "country_code": "RU",
+                    "provider_region_id": "",
+                    "search_engine": engine,
+                    "language": "ru",
+                })
+        selected = select_due_target_groups(targets, {}, 11)
+        self.assertEqual(len(selected), 10)
+        self.assertEqual(sum(row["search_engine"] == "google" for row in selected), 5)
+        self.assertEqual(sum(row["search_engine"] == "yandex" for row in selected), 5)
+        selected_pairs = {}
+        for row in selected:
+            selected_pairs.setdefault(row["keyword"], set()).add(row["search_engine"])
+        self.assertTrue(all(engines == {"google", "yandex"} for engines in selected_pairs.values()))
 
     def test_never_checked_targets_are_prioritized(self):
         targets = [
