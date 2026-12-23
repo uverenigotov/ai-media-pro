@@ -235,6 +235,7 @@ def list_business_sites(
     if business_id is not None:
         clauses.append("s.business_id = ?")
         params.append(int(business_id))
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     with _connect(db_path) as conn:
         rows = conn.execute(
             """
@@ -242,7 +243,7 @@ def list_business_sites(
                    b.category AS business_category, b.region AS business_region
             FROM serp_business_sites AS s
             JOIN serp_businesses AS b ON b.business_id = s.business_id
-            WHERE """ + " AND ".join(clauses) + "\nORDER BY b.name COLLATE NOCASE, s.priority, s.site_id",
+            """ + where + "\nORDER BY b.name COLLATE NOCASE, s.priority, s.site_id",
             params,
         ).fetchall()
     return [dict(row) for row in rows]
