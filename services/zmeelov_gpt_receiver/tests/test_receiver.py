@@ -18,5 +18,26 @@ class ReceiverUnitTests(unittest.TestCase):
     def test_sql_literal_escapes(self):
         self.assertEqual(receiver._pg_literal("O'Reilly"), "'O''Reilly'")
 
+    def test_import_metadata_preserves_source_and_raw_snapshot(self):
+        payload = {
+            "source": {
+                "name": "Yandex",
+                "type": "screenshot",
+                "url": "https://yandex.ru/search/",
+            },
+            "metadata": {"region_id": "10987", "device": "desktop"},
+            "raw_snapshot": {"organic": [{"position": 1, "url": "https://example.ru"}]},
+        }
+        metadata = receiver._build_import_metadata(payload)
+        self.assertEqual(metadata["source"]["name"], "Yandex")
+        self.assertEqual(metadata["source"]["type"], "screenshot")
+        self.assertEqual(metadata["region_id"], "10987")
+        self.assertEqual(metadata["raw_snapshot"]["organic"][0]["position"], 1)
+        self.assertEqual(metadata["reliability"], "unverified_assistant_observation")
+
+    def test_import_metadata_rejects_non_object_source(self):
+        with self.assertRaises(ValueError):
+            receiver._build_import_metadata({"source": "Yandex"})
+
 if __name__ == "__main__":
     unittest.main()
