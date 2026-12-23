@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from serp_monitor.business_registry import (
+    add_business_site,
+    list_business_sites,
+    list_businesses,
+)
+from serp_monitor.query_registry import list_query_targets
+from serp_monitor.site_management import (
+    connect_additional_site,
+    clone_site_settings,
+    ensure_site_management_schema,
+    list_site_query_assignments,
+    set_site_active,
+)
+from serp_monitor.snapshot_store import _connect, _owned_sites
+
+
+class ZmeelovSiteManagementTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name) / "serp_monitor.sqlite3"
+        ensure_site_management_schema(self.db)
+        self.business_id = next(
+            row["business_id"] for row in list_businesses(self.db)
+            if row["slug"] == "armavirtele-remont"
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_existing_active_project_targets_are_migrated_as_common(self):
+        sites = list_business_sites(self.db, self.business_id)
+        active_targets = [
+            row for row in list_query_targets(self.db, business_id=self.business_id)
+            if row["is_active"]
+        ]
+        self.assertTrue(sites)
+        for site in sites:
+            assignments = list_site_query_assignments(self.db, site["site_id"])
+            common_ids = {
+                row["target_id"] for row in assignments
+                if row["assignment_scope"] == "project_common"
+            }
+            self.assertEqual(common_ids, {row["target_id"] for row in active_targets})
+
+    def test_connect_additional_site_creates_google_and_yandex_individual_targets(self):
+        result = connect_additional_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://extra.example.ru/",
+            label="Дополнительный сайт",
+            region="Армавир",
+            include_project_common=True,
+            individual_queries=["ремонт телевизоров на дому"],
+            search_engines=("google", "yandex"),
+        )
+        assignments = list_site_query_assignments(self.db, result["site_id"])
+        individual = [
+            row for row in assignments
+            if row["assignment_scope"] == "site_specific"
+        ]
+        common = [
+            row for row in assignments
+            if row["assignment_scope"] == "project_common"
+        ]
+        self.assertEqual({row["search_engine"] for row in individual}, {"google", "yandex"})
+        self.assertEqual({row["keyword"] for row in individual}, {"ремонт телевизоров на дому"})
+        self.assertTrue(common)
+        self.assertEqual(result["individual_targets"], 2)
+        self.assertEqual(result["common_targets"], len(common))
+
+    def test_site_can_use_only_its_individual_queries(self):
+        result = connect_additional_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://individual.example.ru/",
+            label="Индивидуальный сайт",
+            region="Армавир",
+            include_project_common=False,
+            individual_queries=["ремонт матриц телевизоров"],
+            search_engines=("google",),
+        )
+        assignments = list_site_query_assignments(self.db, result["site_id"])
+        self.assertEqual(len(assignments), 1)
+        self.assertEqual(assignments[0]["assignment_scope"], "site_specific")
+        self.assertEqual(assignments[0]["search_engine"], "google")
+        self.assertEqual(assignments[0]["keyword"], "ремонт матриц телевизоров")
+
+    def test_duplicate_site_and_target_do_not_create_duplicate_assignments(self):
+        kwargs = dict(
+            business_id=self.business_id,
+            url="https://duplicate.example.ru/",
+            label="Один сайт",
+            region="Армавир",
+            include_project_common=False,
+            individual_queries=["ремонт телевизоров"],
+            search_engines=("google", "yandex"),
+        )
+        first = connect_additional_site(self.db, **kwargs)
+        second = connect_additional_site(self.db, **kwargs)
+        self.assertEqual(first["site_id"], second["site_id"])
+        assignments = list_site_query_assignments(self.db, first["site_id"])
+        self.assertEqual(len(assignments), 2)
+        self.assertEqual(len({row["target_id"] for row in assignments}), 2)
+
+    def test_clone_copies_common_preference_and_individual_queries(self):
+        source = connect_additional_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://source.example.ru/",
+            label="Исходный сайт",
+            region="Армавир",
+            include_project_common=False,
+            individual_queries=["ремонт телевизоров на дому"],
+            search_engines=("google", "yandex"),
+        )
+        destination_id = add_business_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://clone.example.ru/",
+            label="Клон сайта",
+        )
+        copied = clone_site_settings(
+            self.db,
+            source_site_id=source["site_id"],
+            destination_site_id=destination_id,
+        )
+        source_assignments = list_site_query_assignments(self.db, source["site_id"])
+        clone_assignments = list_site_query_assignments(self.db, destination_id)
+        self.assertEqual(copied, 2)
+        self.assertEqual(
+            {(row["target_id"], row["assignment_scope"]) for row in source_assignments},
+            {(row["target_id"], row["assignment_scope"]) for row in clone_assignments},
+        )
+
+    def test_pausing_site_preserves_assignments_but_excludes_it_from_site_observations(self):
+        site = connect_additional_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://pause.example.ru/",
+            label="Приостанавливаемый сайт",
+            region="Армавир",
+            include_project_common=True,
+        )
+        target = next(
+            row for row in list_query_targets(self.db, business_id=self.business_id)
+            if row["search_engine"] == "google" and row["is_active"]
+        )
+        with _connect(self.db) as conn:
+            before = _owned_sites(conn, self.business_id, target["target_id"])
+        self.assertIn(site["site_id"], {row["site_id"] for row in before})
+
+        set_site_active(self.db, site["site_id"], False)
+        with _connect(self.db) as conn:
+            after = _owned_sites(conn, self.business_id, target["target_id"])
+        self.assertNotIn(site["site_id"], {row["site_id"] for row in after})
+        self.assertTrue(list_site_query_assignments(self.db, site["site_id"]))
+        paused = next(
+            row for row in list_business_sites(
+                self.db, self.business_id, include_inactive=True
+            ) if row["site_id"] == site["site_id"]
+        )
+        self.assertEqual(paused["is_active"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
