@@ -50,7 +50,7 @@ def normalize_domain(value: str) -> str:
             raise
         raise ValueError("Домен содержит недопустимые символы.") from exc
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-    if re.fullmatch(rf"(?:{label}\\.)+{label}", host) is None:
+    if re.fullmatch(rf"(?:{label}\.)+{label}", host) is None:
         raise ValueError("Домен содержит недопустимые символы.")
     return host[4:] if host.startswith("www.") else host
 
