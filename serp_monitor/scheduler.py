@@ -59,8 +59,11 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
             getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
         ),
-        "xmlstock_daily_budget_rub": _nonnegative_float(
-            getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+        "xmlstock_daily_budget_rub": min(
+            _nonnegative_float(
+                getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+                DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+            ),
             DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
         ),
         "competitor_alert_min_shift": _positive_int(
