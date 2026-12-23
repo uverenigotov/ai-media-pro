@@ -80,11 +80,12 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
         other_targets = list_query_targets(
             self.db, business_id=int(other_business_id), include_inactive=True
         )
-        self.assertEqual(
-            {row["target_id"] for row in other_targets
-             if row["keyword"] == "совпадающий запрос"},
-            {other_yandex_id},
+        preserved_other_target = next(
+            row for row in other_targets if row["target_id"] == other_yandex_id
         )
+        self.assertEqual(preserved_other_target["business_id"], other_business_id)
+        self.assertEqual(preserved_other_target["search_engine"], "yandex")
+        self.assertTrue(preserved_other_target["is_active"])
 
     def test_new_project_starts_with_only_its_primary_website(self):
         business_id = save_business(
