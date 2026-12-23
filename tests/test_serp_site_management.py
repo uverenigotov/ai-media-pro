@@ -56,6 +56,14 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
         }
         self.assertIn(legacy_site_id, site_ids)
 
+    def test_unpaired_legacy_project_query_gets_missing_search_engine_target(self):
+        targets = [
+            row for row in list_query_targets(self.db, business_id=self.business_id)
+            if row["keyword"] == "ремонт телевизора в Армавире"
+        ]
+        self.assertEqual({row["search_engine"] for row in targets}, {"google", "yandex"})
+        self.assertTrue(all(row["is_active"] for row in targets))
+
     def test_existing_active_project_targets_are_migrated_as_common(self):
         sites = list_business_sites(self.db, self.business_id)
         active_targets = [
@@ -106,13 +114,13 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
             region="Армавир",
             include_project_common=False,
             individual_queries=["ремонт матриц телевизоров"],
-            search_engines=("google",),
+            search_engines=("google", "yandex"),
         )
         assignments = list_site_query_assignments(self.db, result["site_id"])
-        self.assertEqual(len(assignments), 1)
-        self.assertEqual(assignments[0]["assignment_scope"], "site_specific")
-        self.assertEqual(assignments[0]["search_engine"], "google")
-        self.assertEqual(assignments[0]["keyword"], "ремонт матриц телевизоров")
+        individual = [row for row in assignments if row["assignment_scope"] == "site_specific"]
+        self.assertEqual(len(individual), 2)
+        self.assertEqual({row["search_engine"] for row in individual}, {"google", "yandex"})
+        self.assertEqual({row["keyword"] for row in individual}, {"ремонт матриц телевизоров"})
 
     def test_duplicate_site_and_target_do_not_create_duplicate_assignments(self):
         kwargs = dict(
@@ -183,12 +191,14 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
         )
         sync_project_common_targets(self.db, self.business_id)
         assignments = list_site_query_assignments(self.db, site["site_id"])
-        self.assertIn(
-            target_id,
-            {
-                row["target_id"] for row in assignments
-                if row["assignment_scope"] == "project_common"
-            },
+        common_assignments = [
+            row for row in assignments if row["assignment_scope"] == "project_common"
+        ]
+        self.assertIn(target_id, {row["target_id"] for row in common_assignments})
+        self.assertEqual(
+            {row["search_engine"] for row in common_assignments
+             if row["keyword"] == "новый общий запрос"},
+            {"google", "yandex"},
         )
 
     def test_common_queries_never_cross_project_boundaries(self):
