@@ -774,21 +774,43 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             from .neon_history import load_neon_assisted_snapshots
             remote = load_neon_assisted_snapshots(db_path, limit=500)
             if not remote.get("available"):
-                st.info(remote.get("reason") or "Neon не настроен. Подключите базу данных.")
+                st.session_state["zmeelov_chatgpt_import_notice"] = {
+                    "kind": "info",
+                    "text": remote.get("reason") or "Neon не настроен. Подключите базу данных.",
+                }
             elif remote.get("error"):
-                st.error(remote["error"])
+                st.session_state["zmeelov_chatgpt_import_notice"] = {
+                    "kind": "error",
+                    "text": f"Не удалось прочитать снимки из Neon: {remote['error']}",
+                }
             else:
                 counts = cache_neon_assisted_snapshots(db_path, remote.get("snapshots") or [])
-                st.success(
-                    f"Новых снимков: {counts['imported']}. "
-                    f"Уже были в локальной истории: {counts['duplicates']}."
-                )
-                st.rerun()
+                st.session_state["zmeelov_chatgpt_import_notice"] = {
+                    "kind": "success",
+                    "text": (
+                        f"Проверка завершена. Новых снимков: {counts['imported']}. "
+                        f"Уже были в локальной истории: {counts['duplicates']}."
+                    ),
+                }
         except Exception as exc:
-            st.error(
-                "Не удалось получить снимки из Neon. "
-                f"Причина: {type(exc).__name__}. Проверьте подключение базы данных."
-            )
+            st.session_state["zmeelov_chatgpt_import_notice"] = {
+                "kind": "error",
+                "text": (
+                    "Не удалось получить снимки из Neon. "
+                    f"Причина: {type(exc).__name__}: {exc}"
+                ),
+            }
+
+    import_notice = st.session_state.get("zmeelov_chatgpt_import_notice")
+    if import_notice:
+        notice_kind = import_notice.get("kind")
+        notice_text = import_notice.get("text") or ""
+        if notice_kind == "success":
+            st.success(notice_text)
+        elif notice_kind == "error":
+            st.error(notice_text)
+        else:
+            st.info(notice_text)
 
     cached_snapshots = list_cached_assisted_snapshots(db_path, limit=100)
     if cached_snapshots:
