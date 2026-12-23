@@ -173,6 +173,15 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
             row["business_id"] for row in list_businesses(self.db)
             if row["slug"] == "vibe-coding"
         )
+        from serp_monitor.query_registry import save_query_target
+        vibe_target_id = save_query_target(
+            self.db,
+            business_id=vibe_id,
+            keyword="новый запрос Vibe",
+            location_name="Россия",
+            country_code="RU",
+            search_engine="google",
+        )
         vibe_site = connect_additional_site(
             self.db,
             business_id=vibe_id,
@@ -187,11 +196,9 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
             ) if row["is_active"]
         )
         vibe_assignments = list_site_query_assignments(self.db, vibe_site["site_id"])
-        self.assertNotIn(
-            armavir_target_id,
-            {row["target_id"] for row in vibe_assignments},
-        )
-        self.assertTrue(vibe_assignments)
+        vibe_target_ids = {row["target_id"] for row in vibe_assignments}
+        self.assertIn(vibe_target_id, vibe_target_ids)
+        self.assertNotIn(armavir_target_id, vibe_target_ids)
         self.assertTrue(all(
             row["location_name"] == "Россия" for row in vibe_assignments
         ))
