@@ -13,6 +13,7 @@ from serp_monitor.competitor_monitor import (
     list_cached_assisted_snapshots,
     normalize_domain,
     record_competitor_observation,
+    _yandex_scan_configuration,
 )
 from serp_monitor.query_registry import list_query_targets
 
@@ -26,6 +27,34 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_yandex_scan_is_enabled_only_for_configured_xmlstock(self):
+        class FakeStreamlit:
+            def __init__(self, secrets):
+                self.secrets = secrets
+
+        provider, ready = _yandex_scan_configuration(FakeStreamlit({
+            "YANDEX_SERP_PROVIDER": "xmlstock",
+            "XMLSTOCK_USER_ID": "test-user",
+            "XMLSTOCK_API_KEY": "test-key",
+        }))
+        self.assertEqual(provider, "xmlstock")
+        self.assertTrue(ready)
+
+        provider, ready = _yandex_scan_configuration(FakeStreamlit({
+            "YANDEX_SERP_PROVIDER": "xmlstock",
+            "XMLSTOCK_USER_ID": "test-user",
+        }))
+        self.assertEqual(provider, "xmlstock")
+        self.assertFalse(ready)
+
+    def test_official_yandex_search_api_is_not_enabled_by_ui(self):
+        class FakeStreamlit:
+            secrets = {"YANDEX_SERP_PROVIDER": "yandex_search_api"}
+
+        provider, ready = _yandex_scan_configuration(FakeStreamlit())
+        self.assertEqual(provider, "yandex_search_api")
+        self.assertFalse(ready)
 
     def test_normalizes_www_and_scheme(self):
         self.assertEqual(normalize_domain("https://www.example.ru/path"), "example.ru")
