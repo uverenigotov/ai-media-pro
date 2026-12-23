@@ -33,6 +33,93 @@ def _connect(db_path: str | Path):
     return conn
 
 
+def _ensure_project_query_pairs(db_path: str | Path) -> int:
+    """Ensure every active project-wide keyword has both Google and Yandex targets."""
+    targets = list_query_targets(db_path, include_inactive=True)
+    with _connect(db_path) as conn:
+        common_ids = {
+            int(row["target_id"])
+            for row in conn.execute(
+                "SELECT target_id FROM serp_project_common_queries"
+            ).fetchall()
+        }
+    changed = 0
+    for target in targets:
+        if int(target["target_id"]) not in common_ids or not target["is_active"]:
+            continue
+        counterpart_engine = "google" if target["search_engine"] == "yandex" else "yandex"
+        counterpart = next(
+            (
+                item for item in targets
+                if item["keyword"].strip().casefold() == target["keyword"].strip().casefold()
+                and item["location_name"] == target["location_name"]
+                and item["country_code"] == target["country_code"]
+                and item["provider_region_id"] == target["provider_region_id"]
+                and item["search_engine"] == counterpart_engine
+                and item["language"] == target["language"]
+            ),
+            None,
+        )
+        if counterpart:
+            if not counterpart["is_active"] or int(counterpart["target_id"]) not in common_ids:
+                save_query_target(
+                    db_path,
+                    business_id=int(target["business_id"]),
+                    keyword=target["keyword"],
+                    location_name=target["location_name"],
+                    country_code=target["country_code"],
+                    provider_region_id=target["provider_region_id"],
+                    search_engine=counterpart_engine,
+                    language=target["language"],
+                    target_id=int(counterpart["target_id"]),
+                    is_active=True,
+                    project_common=True,
+                )
+                changed += 1
+        else:
+            save_query_target(
+                db_path,
+                business_id=int(target["business_id"]),
+                keyword=target["keyword"],
+                location_name=target["location_name"],
+                country_code=target["country_code"],
+                provider_region_id=target["provider_region_id"],
+                search_engine=counterpart_engine,
+                language=target["language"],
+                is_active=True,
+                project_common=True,
+            )
+            changed += 1
+    return changed
+
+
+def _sync_common_assignments(
+    db_path: str | Path, business_id: int | None = None
+) -> int:
+    clauses = ["sites.is_active=1", "settings.include_project_common=1", "targets.is_active=1"]
+    params: list[Any] = []
+    if business_id is not None:
+        clauses.append("sites.business_id=?")
+        params.append(int(business_id))
+    with _connect(db_path) as conn:
+        before = conn.total_changes
+        conn.execute(
+            f"""
+            INSERT OR IGNORE INTO serp_site_query_assignments
+                (site_id, target_id, assignment_scope)
+            SELECT settings.site_id, common.target_id, 'project_common'
+            FROM serp_site_monitor_settings settings
+            JOIN serp_business_sites sites ON sites.site_id=settings.site_id
+            JOIN serp_project_common_queries common
+            JOIN serp_query_targets targets ON targets.target_id=common.target_id
+            WHERE {' AND '.join(clauses)}
+              AND targets.business_id=sites.business_id
+            """,
+            params,
+        )
+        return conn.total_changes - before
+
+
 def ensure_site_management_schema(db_path: str | Path) -> None:
     """Create additive site settings and target links; preserve all existing history."""
     ensure_query_schema(db_path)
@@ -84,6 +171,8 @@ def ensure_site_management_schema(db_path: str | Path) -> None:
               AND targets.business_id = sites.business_id
             """
         )
+    _ensure_project_query_pairs(db_path)
+    _sync_common_assignments(db_path)
 
 
 def _set_site_common_setting(db_path: str | Path, site_id: int, enabled: bool) -> None:
@@ -123,30 +212,10 @@ def _set_site_common_setting(db_path: str | Path, site_id: int, enabled: bool) -
 
 
 def sync_project_common_targets(db_path: str | Path, business_id: int | None = None) -> int:
-    """Apply newly added project-wide targets to sites that opted into common queries."""
+    """Pair active project-wide keywords and assign them only to opted-in sites in that project."""
     ensure_site_management_schema(db_path)
-    clauses = ["sites.is_active=1", "settings.include_project_common=1"]
-    params: list[Any] = []
-    if business_id is not None:
-        clauses.append("sites.business_id=?")
-        params.append(int(business_id))
-    with _connect(db_path) as conn:
-        before = conn.total_changes
-        conn.execute(
-            f"""
-            INSERT OR IGNORE INTO serp_site_query_assignments
-                (site_id, target_id, assignment_scope)
-            SELECT settings.site_id, common.target_id, 'project_common'
-            FROM serp_site_monitor_settings settings
-            JOIN serp_business_sites sites ON sites.site_id=settings.site_id
-            JOIN serp_project_common_queries common
-            JOIN serp_query_targets targets ON targets.target_id=common.target_id
-            WHERE {' AND '.join(clauses)} AND targets.is_active=1
-              AND targets.business_id=sites.business_id
-            """,
-            params,
-        )
-        return conn.total_changes - before
+    _ensure_project_query_pairs(db_path)
+    return _sync_common_assignments(db_path, business_id)
 
 
 def _get_or_create_site_target(
@@ -220,8 +289,8 @@ def connect_additional_site(
     if not clean_url.startswith(("https://", "http://")):
         raise ValueError("Адрес сайта должен начинаться с https:// или http://.")
     engines = tuple(dict.fromkeys(str(item).strip().lower() for item in search_engines))
-    if not engines or any(engine not in SEARCH_ENGINES for engine in engines):
-        raise ValueError("Выберите Google и/или Яндекс.")
+    if set(engines) != set(SEARCH_ENGINES):
+        raise ValueError("Каждый запрос сайта должен иметь отдельные цели и в Google, и в Яндексе.")
     queries = list(dict.fromkeys(
         str(item).strip() for item in (individual_queries or []) if str(item).strip()
     ))
