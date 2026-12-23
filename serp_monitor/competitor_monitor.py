@@ -37,7 +37,10 @@ def normalize_domain(value: str) -> str:
     candidate = raw if "://" in raw else f"https://{raw}"
     try:
         parsed = urlsplit(candidate)
-        host = (parsed.hostname or "").strip().rstrip(".")
+        raw_host = parsed.hostname or ""
+        if raw_host != raw_host.strip():
+            raise ValueError("Домен содержит недопустимые символы.")
+        host = raw_host.rstrip(".")
         if not host or "." not in host or any(ch.isspace() for ch in host):
             raise ValueError("Не удалось определить домен. Пример: https://example.ru")
         # Internationalized domain names (for example, сайт.рф) must be
@@ -197,8 +200,7 @@ def upsert_competitor(
                 (canonical_domain, display_name, website, category, notes,
                  first_seen_at, last_seen_at, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(canonical_domain) DO UPDATE SET
-                display_name = CASE WHEN excluded.display_name <> ''
+            ON CONFLICT(canonical_domain) DO UPDATE SET                display_name = CASE WHEN excluded.display_name <> ''
                     THEN excluded.display_name ELSE serp_competitors.display_name END,
                 website = CASE WHEN excluded.website <> ''
                     THEN excluded.website ELSE serp_competitors.website END,
@@ -397,7 +399,6 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
     from time import monotonic
     from .serp_providers import fetch_target_serp
     from .snapshot_store import save_serp_snapshot, save_serp_run
-
     from .serp_providers import get_google_provider_name, get_yandex_provider_name
     if target.get("search_engine") == "yandex":
         yandex_provider = get_yandex_provider_name(secrets)
@@ -597,8 +598,7 @@ def import_chatgpt_snapshot(
         "search_engine": str(data.get("search_engine") or "").strip().lower(),
     }
     for field, expected_value in expected.items():
-        if supplied[field] and supplied[field] != expected_value:
-            raise ValueError(
+        if supplied[field] and supplied[field] != expected_value:            raise ValueError(
                 f"Снимок относится к другой цели: поле «{field}» не совпадает "
                 "с выбранным запросом/регионом."
             )
@@ -799,7 +799,6 @@ def cache_neon_assisted_snapshots(
                     )
     return {"imported": imported, "duplicates": duplicates}
 
-
 def list_cached_assisted_snapshots(
     db_path: str | Path, *, limit: int = 100
 ) -> list[dict[str, Any]]:
@@ -998,299 +997,3 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                     f"реклама — {result['ad_count']}."
                 )
                 snapshot_sync = result.get("neon_sync") or {}
-                run_sync = result.get("neon_run_sync") or {}
-                if snapshot_sync.get("status") == "saved" and run_sync.get("status") == "saved":
-                    notice = {
-                        "kind": "success",
-                        "text": "Реальный снимок XMLstock сохранён в локальную историю и Neon. " + snapshot_text,
-                    }
-                else:
-                    reasons = [
-                        str(item.get("reason") or item.get("status") or "не подтверждено")
-                        for item in (snapshot_sync, run_sync)
-                        if item.get("status") != "saved"
-                    ]
-                    notice = {
-                        "kind": "warning",
-                        "text": (
-                            "XMLstock вернул результаты, локальная запись выполнена, "
-                            "но синхронизация с Neon не подтверждена. "
-                            + snapshot_text + " Neon: " + "; ".join(reasons or ["статус неизвестен"])
-                        ),
-                    }
-                if result.get("warnings"):
-                    notice["text"] += " Предупреждения: " + "; ".join(result["warnings"])
-                st.session_state["zmeelov_yandex_scan_notice"] = notice
-            except Exception as exc:
-                st.session_state["zmeelov_yandex_scan_notice"] = {
-                    "kind": "error",
-                    "text": f"Снимок XMLstock не сохранён: {type(exc).__name__}: {exc}",
-                }
-            st.rerun()
-
-        scan_notice = st.session_state.get("zmeelov_yandex_scan_notice")
-        if scan_notice:
-            if scan_notice.get("kind") == "success":
-                st.success(scan_notice.get("text") or "")
-            elif scan_notice.get("kind") == "warning":
-                st.warning(scan_notice.get("text") or "")
-            else:
-                st.error(scan_notice.get("text") or "")
-    else:
-        from .serp_providers import get_google_provider_name
-        try:
-            google_provider = get_google_provider_name(st.secrets)
-            google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
-            google_label = "Serper" if google_provider == "serper" else "SerpApi"
-            google_ready = bool(_configured_secret(st, google_key_name))
-        except Exception as exc:
-            google_provider = "serper"
-            google_key_name = "SERPER_API_KEY"
-            google_label = "Google SERP"
-            google_ready = False
-            st.error(str(exc))
-        st.info(
-            f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
-            "Автоматического перехода на платный сервис или другой ключ нет."
-        )
-        st.caption(f"API-ключ {google_label} ({google_key_name}): " + ("настроен" if google_ready else "не настроен"))
-        can_scan = google_ready
-        if st.button(
-            "Снять реальный снимок Google сейчас",
-            key=f"zmeelov_live_scan_{selected_target_id}",
-            disabled=not can_scan,
-        ):
-            try:
-                result = scan_competitor_target(db_path, selected_target, st.secrets)
-                st.success(
-                    f"Снимок сохранён: органика — {result['organic_count']}, "
-                    f"реклама — {result['ad_count']}."
-                )
-                for warning in result.get("warnings", []):
-                    st.warning(warning)
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
-        if not can_scan:
-            st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
-
-
-    with st.expander("Архив старых снимков ChatGPT", expanded=False):
-        st.caption(
-            "Старый импорт сохранён для совместимости: он читает уже записанные в Neon "
-            "снимки chatgpt_assisted и не запускает GPT или API."
-        )
-        st.markdown("#### Импорт снимков из ChatGPT")
-        st.caption(
-            "Кнопка ниже только читает Neon и не запускает ChatGPT или GPT Action. "
-            "Снимок отправляет настроенное действие из отдельного пользовательского GPT. "
-            "Выбранная цель мониторинга не влияет на импорт: запрос, регион и поисковик "
-            "берутся из самого снимка."
-        )
-        if st.button("Импортировать архивные снимки ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
-            try:
-                from .neon_history import load_neon_assisted_snapshots
-                remote = load_neon_assisted_snapshots(db_path, limit=500)
-                if not remote.get("available"):
-                    st.session_state["zmeelov_chatgpt_import_notice"] = {
-                        "kind": "info",
-                        "text": remote.get("reason") or "Neon не настроен. Подключите базу данных.",
-                    }
-                elif remote.get("error"):
-                    st.session_state["zmeelov_chatgpt_import_notice"] = {
-                        "kind": "error",
-                        "text": f"Не удалось прочитать снимки из Neon: {remote['error']}",
-                    }
-                else:
-                    remote_snapshots = remote.get("snapshots") or []
-                    counts = cache_neon_assisted_snapshots(db_path, remote_snapshots)
-                    if not remote_snapshots:
-                        st.session_state["zmeelov_chatgpt_import_notice"] = {
-                            "kind": "info",
-                            "text": (
-                                "Neon доступен, но в нём пока нет снимков от GPT Action (0). "
-                                "Ничего не импортировано. Сначала отдельный пользовательский GPT "
-                                "должен вызвать действие saveSerpSnapshot и получить ответ об успешной записи."
-                            ),
-                        }
-                    else:
-                        st.session_state["zmeelov_chatgpt_import_notice"] = {
-                            "kind": "success",
-                            "text": (
-                                f"В Neon найдено снимков: {len(remote_snapshots)}. "
-                                f"Новых в локальной истории: {counts['imported']}. "
-                                f"Уже были: {counts['duplicates']}."
-                            ),
-                        }
-            except Exception as exc:
-                st.session_state["zmeelov_chatgpt_import_notice"] = {
-                    "kind": "error",
-                    "text": (
-                        "Не удалось получить снимки из Neon. "
-                        f"Причина: {type(exc).__name__}: {exc}"
-                    ),
-                }
-    
-        import_notice = st.session_state.get("zmeelov_chatgpt_import_notice")
-        if import_notice:
-            notice_kind = import_notice.get("kind")
-            notice_text = import_notice.get("text") or ""
-            if notice_kind == "success":
-                st.success(notice_text)
-            elif notice_kind == "error":
-                st.error(notice_text)
-            else:
-                st.info(notice_text)
-    
-        cached_snapshots = list_cached_assisted_snapshots(db_path, limit=100)
-        if cached_snapshots:
-            st.markdown("#### Полученные снимки ChatGPT")
-            st.dataframe(
-                [{
-                    "Дата": row["captured_at"],
-                    "Запрос": row["query_text"] or "—",
-                    "Регион": row["location_name"] or "—",
-                    "Поиск": (row["search_engine"] or "—").title(),
-                    "Органика": row["organic_count"],
-                    "Реклама": row["ad_count"],
-                    "Источник": (row.get("metadata") or {}).get("source", {}).get("name") or row["provider"],
-                    "Достоверность": row["reliability"],
-                    "ID": row["snapshot_id"][:12],
-                } for row in cached_snapshots],
-                use_container_width=True, hide_index=True,
-            )
-            with st.expander("Результаты последнего импортированного снимка"):
-                latest = cached_snapshots[0]
-                st.caption(
-                    f"{latest['query_text'] or 'Запрос не указан'} · "
-                    f"{latest['location_name'] or 'Регион не указан'} · "
-                    f"{latest['search_engine'] or 'Поисковик не указан'} · "
-                    f"{latest['captured_at']}"
-                )
-                st.dataframe(
-                    [{
-                        "Тип": "Реклама" if item["result_type"] == "ad" else "Органика",
-                        "Позиция": item["position"] or "—",
-                        "Домен": item["domain"] or "—",
-                        "Заголовок": item["result_title"],
-                        "URL": item["result_url"],
-                        "Описание": item["ad_text"] or item["snippet"],
-                    } for item in latest["results"]],
-                    use_container_width=True, hide_index=True,
-                )
-        else:
-            st.caption(
-                "Локальная история пока пуста. Импорт читает уже отправленные в Neon снимки "
-                "и сам по себе не запускает GPT Action."
-            )
-    
-    
-    with st.expander("Добавить наблюдение / проверить структуру вручную"):
-        st.caption("Используйте для тестовой записи или переноса уже полученного снимка выдачи.")
-        with st.form("zmeelov_competitor_observation_form"):
-            result_type = st.selectbox(
-                "Тип результата", options=["organic", "ad"],
-                format_func=lambda value: "Органическая выдача" if value == "organic" else "Реклама",
-            )
-            website = st.text_input("Сайт конкурента", placeholder="https://example.ru")
-            display_name = st.text_input("Название конкурента / рекламодателя")
-            position = st.number_input("Позиция в соответствующем блоке", min_value=1, max_value=1000, value=1)
-            page_url = st.text_input("URL найденной страницы")
-            title = st.text_input("Заголовок результата / объявления")
-            snippet = st.text_area("Описание в органической выдаче", height=80)
-            ad_text = st.text_area("Текст рекламного объявления", height=80)
-            source = st.text_input("Источник снимка", value="manual_import")
-            submitted = st.form_submit_button("Сохранить наблюдение")
-        if submitted:
-            try:
-                record_competitor_observation(
-                    db_path, target_id=selected_target_id, result_type=result_type,
-                    website=website, display_name=display_name, position=int(position),
-                    page_url=page_url, result_title=title, snippet=snippet,
-                    ad_text=ad_text, advertiser_name=display_name,
-                    source=source,
-                )
-                st.success("Наблюдение сохранено в истории конкурента.")
-                st.rerun()
-            except ValueError as exc:
-                st.error(str(exc))
-    competitors = list_competitors(db_path, target_id=selected_target_id)
-    st.markdown("#### Обнаруженные конкуренты")
-    if competitors:
-        st.dataframe(
-            [{
-                "Конкурент": row["display_name"] or row["canonical_domain"],
-                "Домен": row["canonical_domain"],
-                "Органических появлений": row["organic_count"] or 0,
-                "Рекламных появлений": row["ad_count"] or 0,
-                "Всего наблюдений": row["observation_count"],
-                "Последнее обнаружение": row["last_observed_at"] or "—",
-            } for row in competitors],
-            use_container_width=True, hide_index=True,
-        )
-    else:
-        st.info("По выбранному запросу наблюдений пока нет.")
-    runs = list_competitor_runs(db_path, target_id=selected_target_id)
-    st.markdown("#### Запуски мониторинга")
-    if runs:
-        st.dataframe(
-            [{
-                "Дата": row["checked_at"],
-                "Источник": row["provider"],
-                "Статус": row["status"],
-                "Органика": row["organic_count"],
-                "Реклама": row["ad_count"],
-                "Ошибка": row["error_message"],
-            } for row in runs],
-            use_container_width=True, hide_index=True,
-        )
-    from .snapshot_store import list_serp_run_journal, list_serp_snapshots, list_owned_site_observations
-    journal = list_serp_run_journal(db_path, selected_target_id)
-    st.markdown("#### Полный журнал запусков")
-    if journal:
-        st.dataframe([{"Начало":r["started_at"],"Статус":r["status"],"HTTP":r["http_status"] or "—",
-          "Источник":r["provider"],"Органика":r["organic_count"],"Реклама":r["ad_count"],
-          "Время, мс":r["duration_ms"],"Тип ошибки":r["error_type"],"Причина":r["error_message"],
-          "Neon":(r.get("metadata") or {}).get("snapshot_sync",{}).get("status")
-            or (r.get("metadata") or {}).get("neon_sync",{}).get("status") or "—"}
-          for r in journal],use_container_width=True,hide_index=True)
-    else: st.caption("Журнал появится после следующего запуска сканирования.")
-    snapshots=list_serp_snapshots(db_path,selected_target_id)
-    st.markdown("#### Паспорта SERP-снимков")
-    if snapshots:
-        st.dataframe([{"Снимок":r["snapshot_id"][:12],"Дата":r["captured_at"],"Запрос":r["query_text"],
-          "Регион":r["location_name"],"Поиск":r["search_engine"],"Источник":r["provider"],
-          "HTTP":r["http_status"] or "—","Органика":r["organic_count"],"Реклама":r["ad_count"],
-          "Достоверность":r["reliability"]} for r in snapshots],use_container_width=True,hide_index=True)
-        with st.expander("Результаты последнего снимка"):
-            st.dataframe([{"Тип":r["result_type"],"Позиция":r["position"],"Домен":r["domain"],
-              "Сайт компании":"Да" if r["is_owned"] else "Нет","Заголовок":r["result_title"],
-              "URL":r["result_url"],"Текст":r["ad_text"] or r["snippet"]} for r in snapshots[0]["results"]],
-              use_container_width=True,hide_index=True)
-    own=[r for r in list_owned_site_observations(db_path) if int(r["target_id"])==int(selected_target_id)]
-    st.markdown("#### Позиции собственных сайтов")
-    if own:
-        st.dataframe([{"Сайт":r["site_label"] or r["site_url"],"Запрос":r["keyword"],"Позиция":r["position"],
-          "Дата":r["checked_at"],"Поиск":r["search_engine"],"Страница":r["page_url"]} for r in own],
-          use_container_width=True,hide_index=True)
-    else: st.caption("Собственные сайты пока не обнаружены в органической выдаче по выбранному запросу.")
-
-    observations = list_competitor_observations(db_path, target_id=selected_target_id)
-    st.markdown("#### История выдачи и рекламных объявлений")
-    if observations:
-        st.dataframe(
-            [{
-                "Дата": row["checked_at"],
-                "Тип": "Реклама" if row["result_type"] == "ad" else "Органика",
-                "Позиция": row["position"] or "—",
-                "Конкурент": row["display_name"] or row["canonical_domain"],
-                "Домен": row["canonical_domain"],
-                "Заголовок": row["result_title"],
-                "URL страницы": row["page_url"],
-                "Текст рекламы": row["ad_text"],
-                "Источник": row["source"],
-            } for row in observations],
-            use_container_width=True, hide_index=True,
-        )
-    else:
-        st.caption("История будет заполняться после импорта или автоматического сбора снимков выдачи.")
