@@ -8,6 +8,7 @@ from pathlib import Path
 from serp_monitor.business_registry import list_business_sites, list_businesses
 from serp_monitor.query_registry import list_query_targets
 from serp_monitor.scheduler_registry import (
+    _registry_payload,
     build_scheduler_registry,
     restore_scheduler_registry,
 )
@@ -35,6 +36,11 @@ class SchedulerRegistryTests(unittest.TestCase):
             {"google", "yandex"},
         )
         self.assertTrue(payload["assignments"])
+
+    def test_registry_fingerprint_does_not_change_when_only_capture_time_changes(self):
+        _, first_hash = _registry_payload(self.source_db)
+        _, second_hash = _registry_payload(self.source_db)
+        self.assertEqual(first_hash, second_hash)
 
     def test_restore_recreates_registry_ids_and_site_assignments(self):
         payload = build_scheduler_registry(self.source_db)
