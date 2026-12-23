@@ -897,6 +897,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                     db_path, selected_target, targets, st.secrets
                 )
             st.session_state["zmeelov_dual_serp_notice"] = paired_results
+            st.session_state["zmeelov_dual_serp_notice_target_id"] = selected_target_id
             st.rerun()
     else:
         st.warning(
@@ -905,7 +906,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         )
 
     paired_notice = st.session_state.get("zmeelov_dual_serp_notice")
-    if paired_notice:
+    if paired_notice and st.session_state.get("zmeelov_dual_serp_notice_target_id") == selected_target_id:
         for search_engine in ("google", "yandex"):
             item = paired_notice.get(search_engine) or {}
             if item.get("status") == "missing_target":
