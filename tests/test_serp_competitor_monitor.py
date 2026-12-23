@@ -73,6 +73,19 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 website="example.ru", position=0, source="test",
             )
 
+    def test_empty_database_initializes_assisted_cache_before_read(self):
+        empty_db = Path(self.temp.name) / "fresh" / "serp_monitor.sqlite3"
+        self.assertEqual(list_cached_assisted_snapshots(empty_db), [])
+        import sqlite3
+        with sqlite3.connect(empty_db) as conn:
+            tables = {
+                row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        self.assertIn("serp_assisted_snapshot_cache", tables)
+        self.assertIn("serp_assisted_snapshot_cache_results", tables)
+
     def test_caches_snapshot_independent_of_selected_target(self):
         target = next(
             row for row in list_query_targets(self.db_path, include_inactive=True)
