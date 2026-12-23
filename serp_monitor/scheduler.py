@@ -444,24 +444,37 @@ def run_scheduled_cycle(
 
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
-            is_xmlstock = engine == "yandex" and get_yandex_provider_name(source) == "xmlstock"
+            yandex_provider = get_yandex_provider_name(source) if engine == "yandex" else None
+            is_xmlstock = yandex_provider == "xmlstock"
             google_provider = get_google_provider_name(source) if engine == "google" else None
             google_usage_period = None
             google_request_limit = 0
-            if is_xmlstock and (
-                not str(source.get("XMLSTOCK_USER_ID") or "").strip()
-                or not str(source.get("XMLSTOCK_API_KEY") or "").strip()
-            ):
+            yandex_key_missing = (
+                yandex_provider == "xmlstock" and (
+                    not str(source.get("XMLSTOCK_USER_ID") or "").strip()
+                    or not str(source.get("XMLSTOCK_API_KEY") or "").strip()
+                )
+            ) or (
+                yandex_provider == "yandex_search_api" and (
+                    not str(source.get("YANDEX_SEARCH_API_KEY") or "").strip()
+                    or not str(source.get("YANDEX_SEARCH_FOLDER_ID") or "").strip()
+                )
+            )
+            if engine == "yandex" and yandex_key_missing:
                 event_id = record_scheduler_notification(
                     db_path, run_id=run_id, event_type="xmlstock_credentials_missing",
                     severity="warning",
-                    message="Для XMLstock не заданы USER ID или API KEY; запросы Яндекса пропущены без обращения к провайдеру.",
-                    payload={"keyword": target.get("keyword", ""), "search_engine": "yandex"},
+                    message=(
+                        "Для XMLstock не заданы USER ID или API KEY; запросы Яндекса пропущены без обращения к провайдеру."
+                        if yandex_provider == "xmlstock"
+                        else "Для Yandex Search API не заданы API KEY или Folder ID; запросы Яндекса пропущены."
+                    ),
+                    payload={"keyword": target.get("keyword", ""), "search_engine": "yandex", "provider": yandex_provider},
                 )
                 notifications_created.append({"event_id": event_id, "event_type": "xmlstock_credentials_missing"})
                 results.append({
                     "attempted": False, "status": "paused_by_configuration",
-                    "reason": "missing_xmlstock_credentials", "target_id": target["target_id"],
+                    "reason": "missing_yandex_credentials", "target_id": target["target_id"],
                     "keyword": target["keyword"], "search_engine": engine,
                 })
                 continue
