@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: Zmeelov SERP Snapshot API
+  title: Zmeelov Universal SERP Snapshot API
   version: 1.0.0
   description: >-
-    Stores assistant-prepared Yandex search snapshots in Zmeelov Neon history.
+    Stores source-attributed search snapshots from GPT, Google, Yandex, screenshots, and other supported sources in Zmeelov Neon history.
     Imported observations are always marked unverified_assistant_observation
     and are never represented as provider-measured rankings.
 servers:
@@ -32,13 +32,13 @@ paths:
                 required: [ok, service]
   /v1/snapshots:
     post:
-      operationId: saveYandexSerpSnapshot
-      summary: Save a Yandex search results snapshot to Zmeelov
+      operationId: saveSerpSnapshot
+      summary: Save a search results snapshot from any supported source to Zmeelov
       description: >-
-        Submit a snapshot only when the results were actually observed from
-        Yandex for the specified query and region. Do not invent positions,
-        ads, titles, URLs, or snippets. This endpoint stores assistant-assisted
-        observations, not verified API measurements.
+        Submit a snapshot only when its source and observed query/region can be identified.
+        Do not invent positions, ads, titles, URLs, or snippets. Preserve the original
+        source details in the optional source, metadata, and raw_snapshot fields.
+        Assistant-assisted observations are not verified API measurements.
       requestBody:
         required: true
         content:
@@ -90,10 +90,41 @@ components:
               default: RU
             search_engine:
               type: string
-              const: yandex
+              minLength: 1
+              maxLength: 32
+              description: Search engine represented by the snapshot, for example yandex, google, bing, or other.
             language:
               type: string
               default: ru
+        source:
+          type: object
+          description: Provenance of the original observation or screenshot.
+          additionalProperties: true
+          properties:
+            name:
+              type: string
+            type:
+              type: string
+              description: Source kind such as yandex_serp, google_serp, screenshot, browser_observation, or assistant_observation.
+            url:
+              type: string
+              format: uri
+            captured_at:
+              type: string
+              format: date-time
+            screenshot_url:
+              type: string
+              format: uri
+        metadata:
+          type: object
+          description: Additional source and extraction metadata preserved as JSON.
+          additionalProperties: true
+        raw_snapshot:
+          description: Optional original source payload or extracted raw text, retained for audit.
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: string
         snapshot:
           type: object
           additionalProperties: false
