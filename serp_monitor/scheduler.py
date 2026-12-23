@@ -307,10 +307,21 @@ def run_scheduled_cycle(
         xmlstock_requests = 0
         estimated_cost = 0.0
         blocked_by_daily_limit = False
+        xmlstock_balance_blocked = False
 
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
             is_xmlstock = engine == "yandex" and get_yandex_provider_name(source) == "xmlstock"
+            if is_xmlstock and xmlstock_balance_blocked:
+                results.append({
+                    "attempted": False,
+                    "status": "paused_by_xmlstock_balance",
+                    "reason": "insufficient_balance",
+                    "target_id": target["target_id"],
+                    "keyword": target["keyword"],
+                    "search_engine": engine,
+                })
+                continue
             cost_per_request = (
                 settings["xmlstock_cost_per_1000_rub"] / 1000.0 if is_xmlstock else 0.0
             )
@@ -361,6 +372,12 @@ def run_scheduled_cycle(
                 if result.get("snapshot_id"):
                     results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
             except Exception as exc:
+                if is_xmlstock and (
+                    getattr(exc, "error_type", "") == "XMLstockAPIError"
+                    and "(код 200)" in str(exc)
+                ):
+                    # Insufficient balance: do not spend the remaining cycle on doomed calls.
+                    xmlstock_balance_blocked = True
                 results.append({
                     "attempted": True,
                     "status": "error",
