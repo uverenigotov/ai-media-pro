@@ -218,7 +218,7 @@ def send_telegram_digest(
         rows = conn.execute("""
             SELECT event_id, message, payload_json, severity
             FROM zmeelov_serp_notifications
-            WHERE delivery_status='pending'
+            WHERE delivery_status IN ('pending','error')
             ORDER BY created_at LIMIT 30
         """).fetchall()
     events = [dict(row) for row in rows]
