@@ -76,6 +76,26 @@ class XmlstockYandexProviderTests(unittest.TestCase):
         self.assertEqual(mocked.call_args.kwargs["timeout"], 60)
 
     @patch("serp_monitor.serp_providers._http_json")
+    def test_normalizes_cyrillic_result_domain_to_idna(self, mocked):
+        payload = {
+            "results": {
+                "1": {
+                    "url": "https://ремонт-тв.рф/uslugi",
+                    "title": "Ремонт телевизоров",
+                    "contenttype": "organic",
+                }
+            },
+            "_http_status": 200,
+        }
+        mocked.return_value = payload
+        result = fetch_yandex_xmlstock(
+            query="ремонт телевизоров", region_id="10987",
+            location_name="Армавир", user_id="test-user", api_key="test-key",
+        )
+        expected = "ремонт-тв.рф".encode("idna").decode("ascii")
+        self.assertEqual(result["organic"][0]["domain"], expected)
+
+    @patch("serp_monitor.serp_providers._http_json")
     def test_region_fallback_for_armavir(self, mocked):
         mocked.return_value = {"results": {}, "_http_status": 200}
         result = fetch_yandex_xmlstock(
