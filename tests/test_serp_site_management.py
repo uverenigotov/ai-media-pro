@@ -34,6 +34,58 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_counterpart_lookup_never_reuses_another_projects_target(self):
+        from serp_monitor.query_registry import save_query_target
+        from serp_monitor.site_management import sync_project_common_targets
+
+        other_business_id = save_business(
+            self.db,
+            name="Другой проект",
+            website="https://other-project.example/",
+            category="Тест",
+            region="Армавир",
+        )
+        other_yandex_id = save_query_target(
+            self.db,
+            business_id=int(other_business_id),
+            keyword="совпадающий запрос",
+            location_name="Армавир",
+            country_code="RU",
+            search_engine="yandex",
+            project_common=True,
+        )
+        current_google_id = save_query_target(
+            self.db,
+            business_id=self.business_id,
+            keyword="совпадающий запрос",
+            location_name="Армавир",
+            country_code="RU",
+            search_engine="google",
+            project_common=True,
+        )
+
+        sync_project_common_targets(self.db, self.business_id)
+
+        current_targets = list_query_targets(
+            self.db, business_id=self.business_id, include_inactive=True
+        )
+        current_pairs = [
+            row for row in current_targets
+            if row["keyword"] == "совпадающий запрос"
+        ]
+        self.assertEqual({row["search_engine"] for row in current_pairs}, {"google", "yandex"})
+        self.assertNotIn(other_yandex_id, {row["target_id"] for row in current_pairs})
+        self.assertIn(current_google_id, {row["target_id"] for row in current_pairs})
+
+        other_targets = list_query_targets(
+            self.db, business_id=int(other_business_id), include_inactive=True
+        )
+        self.assertEqual(
+            {row["target_id"] for row in other_targets
+             if row["keyword"] == "совпадающий запрос"},
+            {other_yandex_id},
+        )
+
     def test_new_project_starts_with_only_its_primary_website(self):
         business_id = save_business(
             self.db,
