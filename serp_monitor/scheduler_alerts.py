@@ -25,8 +25,16 @@ def compare_snapshot_rows(
 ) -> list[dict[str, Any]]:
     """Compare two snapshots and describe owned-site and competitor movements."""
     events: list[dict[str, Any]] = []
-    old_sites = {str(row.get("site_url") or ""): int(row["position"]) for row in old_owned if row.get("site_url")}
-    new_sites = {str(row.get("site_url") or ""): int(row["position"]) for row in new_owned if row.get("site_url")}
+    def best_positions(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
+        positions: dict[str, int] = {}
+        for row in sorted(rows, key=lambda item: int(item.get("position") or 9999)):
+            entity = str(row.get(key) or "")
+            if entity:
+                positions.setdefault(entity, int(row["position"]))
+        return positions
+
+    old_sites = best_positions(old_owned, "site_url")
+    new_sites = best_positions(new_owned, "site_url")
 
     for site_url in sorted(set(old_sites) | set(new_sites)):
         old_pos, new_pos = old_sites.get(site_url), new_sites.get(site_url)
@@ -49,14 +57,8 @@ def compare_snapshot_rows(
             "old_position": old_pos, "new_position": new_pos, "message": message,
         })
 
-    old_domains = {
-        str(row.get("domain") or ""): int(row["position"])
-        for row in old_competitors if row.get("domain")
-    }
-    new_domains = {
-        str(row.get("domain") or ""): int(row["position"])
-        for row in new_competitors if row.get("domain")
-    }
+    old_domains = best_positions(old_competitors, "domain")
+    new_domains = best_positions(new_competitors, "domain")
     threshold = max(1, int(competitor_shift_threshold))
     for domain in sorted(set(old_domains) | set(new_domains)):
         old_pos, new_pos = old_domains.get(domain), new_domains.get(domain)
@@ -262,7 +264,9 @@ def send_telegram_digest(
                 method="POST",
             )
             with urllib.request.urlopen(request, timeout=15) as response:
-                response.read()
+                response_payload = json.loads(response.read().decode("utf-8") or "{}")
+                if not response_payload.get("ok"):
+                    raise ValueError("Telegram API rejected the notification")
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         with connect(db_path) as conn:
             conn.execute("""
