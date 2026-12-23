@@ -416,44 +416,12 @@ def run_scheduled_cycle(
             if is_xmlstock:
                 xmlstock_requests += 1
                 estimated_cost += cost_per_request
-            previous_snapshot = latest_snapshot_id(db_path, target)
+            try:
+                previous_snapshot = latest_snapshot_id(db_path, target)
+            except Exception:
+                previous_snapshot = None
             try:
                 result = scan(db_path, target, source)
-                scan_status = str(result.get("status") or "success")
-                sync_statuses = [
-                    str((result.get("neon_sync") or {}).get("status") or "").lower(),
-                    str((result.get("neon_run_sync") or {}).get("status") or "").lower(),
-                ]
-                if "error" in sync_statuses and scan_status == "success":
-                    scan_status = "partial"
-                results.append({
-                    "attempted": True,
-                    "status": scan_status,
-                    "target_id": target["target_id"],
-                    "business_slug": target.get("business_slug", ""),
-                    "keyword": target["keyword"],
-                    "region": target["location_name"],
-                    "search_engine": engine,
-                    "provider": "xmlstock_yandex" if is_xmlstock else (
-                        "google_serp" if engine == "google" else "yandex_search_api"
-                    ),
-                    "snapshot_id": result.get("snapshot_id", ""),
-                    "organic_count": int(result.get("organic_count") or 0),
-                    "ad_count": int(result.get("ad_count") or 0),
-                    "neon_sync": result.get("neon_sync") or {},
-                    "error": "",
-                })
-                if result.get("snapshot_id"):
-                    results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
-                    if "error" not in sync_statuses:
-                        notifications_created.extend(collect_snapshot_notifications(
-                            db_path,
-                            run_id=run_id,
-                            target=target,
-                            previous_snapshot_id=previous_snapshot,
-                            current_snapshot_id=str(result["snapshot_id"]),
-                            competitor_shift_threshold=settings["competitor_alert_min_shift"],
-                        ))
             except Exception as exc:
                 if is_xmlstock and (
                     getattr(exc, "error_type", "") == "XMLstockAPIError"
@@ -474,6 +442,50 @@ def run_scheduled_cycle(
                     ),
                     "error": f"{type(exc).__name__}: {str(exc)[:240]}",
                 })
+                continue
+
+            scan_status = str(result.get("status") or "success")
+            sync_statuses = [
+                str((result.get("neon_sync") or {}).get("status") or "").lower(),
+                str((result.get("neon_run_sync") or {}).get("status") or "").lower(),
+            ]
+            if "error" in sync_statuses and scan_status == "success":
+                scan_status = "partial"
+            results.append({
+                "attempted": True,
+                "status": scan_status,
+                "target_id": target["target_id"],
+                "business_slug": target.get("business_slug", ""),
+                "keyword": target["keyword"],
+                "region": target["location_name"],
+                "search_engine": engine,
+                "provider": "xmlstock_yandex" if is_xmlstock else (
+                    "google_serp" if engine == "google" else "yandex_search_api"
+                ),
+                "snapshot_id": result.get("snapshot_id", ""),
+                "organic_count": int(result.get("organic_count") or 0),
+                "ad_count": int(result.get("ad_count") or 0),
+                "neon_sync": result.get("neon_sync") or {},
+                "neon_run_sync": result.get("neon_run_sync") or {},
+                "error": "",
+            })
+            if result.get("snapshot_id"):
+                try:
+                    results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
+                except Exception as detail_exc:
+                    results[-1]["report_details_error"] = type(detail_exc).__name__
+                if "error" not in sync_statuses:
+                    try:
+                        notifications_created.extend(collect_snapshot_notifications(
+                            db_path,
+                            run_id=run_id,
+                            target=target,
+                            previous_snapshot_id=previous_snapshot,
+                            current_snapshot_id=str(result["snapshot_id"]),
+                            competitor_shift_threshold=settings["competitor_alert_min_shift"],
+                        ))
+                    except Exception as alert_exc:
+                        results[-1]["notification_error"] = type(alert_exc).__name__
 
         attempted = [item for item in results if item.get("attempted")]
         errors = sum(1 for item in attempted if item.get("status") == "error")
