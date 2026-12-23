@@ -41,12 +41,8 @@ class ReceiverUnitTests(unittest.TestCase):
 
     def test_screenshot_results_without_urls_are_not_discarded(self):
         item = {"position": 3, "title": "Local repair shop", "domain": "example.ru"}
-        has_observation = any(
-            str(item.get(field) or "").strip()
-            for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
-        )
-        self.assertTrue(has_observation)
-        self.assertEqual(item.get("domain"), "example.ru")
+        self.assertTrue(receiver._has_observed_result(item))
+        self.assertFalse(receiver._has_observed_result({"position": 4}))
 
 if __name__ == "__main__":
     unittest.main()
