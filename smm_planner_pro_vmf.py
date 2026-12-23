@@ -2071,6 +2071,15 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     from serp_monitor.analytics_adapter import render_ai_dispatcher_analytics
     render_ai_dispatcher_analytics(st, registry_db)
 
+    # Keep a read-only copy of the active SERP registry in Neon so the
+    # independent timer worker can run without the Streamlit local disk.
+    try:
+        from serp_monitor.scheduler_registry import sync_scheduler_registry
+        sync_scheduler_registry(registry_db)
+    except Exception:
+        # Registry sync must never interrupt the existing manual monitoring UI.
+        st.caption("Фоновый планировщик пока не получил актуальный снимок реестра.")
+
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(
         "- Все кампании оплачиваются из одного баланса Яндекс.Директа.\n"
