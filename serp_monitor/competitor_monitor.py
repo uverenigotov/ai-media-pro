@@ -30,16 +30,27 @@ def _connect(db_path: str | Path):
 
 
 def normalize_domain(value: str) -> str:
-    """Return a normalized hostname from a URL or bare domain."""
+    """Return a normalized ASCII (IDNA) hostname from a URL or bare domain."""
     raw = str(value or "").strip()
     if not raw:
         raise ValueError("Укажите URL или домен конкурента.")
     candidate = raw if "://" in raw else f"https://{raw}"
-    parsed = urlsplit(candidate)
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not host or "." not in host or any(ch.isspace() for ch in host):
-        raise ValueError("Не удалось определить домен. Пример: https://example.ru")
-    if re.fullmatch(r"[a-z0-9.-]+", host) is None:
+    try:
+        parsed = urlsplit(candidate)
+        host = (parsed.hostname or "").strip().rstrip(".")
+        if not host or "." not in host or any(ch.isspace() for ch in host):
+            raise ValueError("Не удалось определить домен. Пример: https://example.ru")
+        # Internationalized domain names (for example, сайт.рф) must be
+        # stored in their canonical ASCII form so they pass validation.
+        host = host.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise ValueError("Домен содержит недопустимые символы.") from exc
+    except ValueError as exc:
+        if str(exc) == "Не удалось определить домен. Пример: https://example.ru":
+            raise
+        raise ValueError("Домен содержит недопустимые символы.") from exc
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if re.fullmatch(rf"(?:{label}\\.)+{label}", host) is None:
         raise ValueError("Домен содержит недопустимые символы.")
     return host[4:] if host.startswith("www.") else host
 
