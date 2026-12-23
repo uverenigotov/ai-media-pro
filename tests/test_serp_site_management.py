@@ -138,6 +138,36 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
             {(row["target_id"], row["assignment_scope"]) for row in clone_assignments},
         )
 
+    def test_new_project_common_query_is_synced_to_sites_that_opted_in(self):
+        from serp_monitor.query_registry import save_query_target
+        from serp_monitor.site_management import sync_project_common_targets
+
+        site = connect_additional_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://common-sync.example.ru/",
+            label="Общие запросы",
+            region="Армавир",
+            include_project_common=True,
+        )
+        target_id = save_query_target(
+            self.db,
+            business_id=self.business_id,
+            keyword="новый общий запрос",
+            location_name="Армавир",
+            country_code="RU",
+            search_engine="google",
+        )
+        sync_project_common_targets(self.db, self.business_id)
+        assignments = list_site_query_assignments(self.db, site["site_id"])
+        self.assertIn(
+            target_id,
+            {
+                row["target_id"] for row in assignments
+                if row["assignment_scope"] == "project_common"
+            },
+        )
+
     def test_pausing_site_preserves_assignments_but_excludes_it_from_site_observations(self):
         site = connect_additional_site(
             self.db,
