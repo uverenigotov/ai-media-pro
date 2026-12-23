@@ -1,0 +1,494 @@
+"""Scheduled Google/Yandex SERP collection with a conservative XMLstock budget."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .competitor_monitor import scan_competitor_target
+from .neon_history import _target_key, ensure_neon_serp_schema
+from .scheduler_registry import load_scheduler_registry, restore_scheduler_registry
+
+
+MOSCOW = ZoneInfo("Europe/Moscow")
+DEFAULT_MAX_REQUESTS_PER_CYCLE = 11
+DEFAULT_MAX_REQUESTS_PER_DAY = 22
+DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
+# Conservative ceiling: 22 Yandex Live requests/day at the public Basic rate.
+DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
+
+
+def _positive_int(value: Any, default: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(1, parsed)
+
+
+def _nonnegative_float(value: Any, default: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0.0, parsed)
+
+
+def _positive_float(value: Any, default: float) -> float:
+    parsed = _nonnegative_float(value, default)
+    return parsed if parsed > 0 else default
+
+
+def scheduler_settings(env: Any = None) -> dict[str, Any]:
+    source = env if env is not None else os.environ
+    getter = source.get
+    return {
+        "max_requests_per_cycle": min(
+            _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_CYCLE"), DEFAULT_MAX_REQUESTS_PER_CYCLE),
+            DEFAULT_MAX_REQUESTS_PER_CYCLE,
+        ),
+        "max_requests_per_day": min(
+            _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_DAY"), DEFAULT_MAX_REQUESTS_PER_DAY),
+            DEFAULT_MAX_REQUESTS_PER_DAY,
+        ),
+        "xmlstock_cost_per_1000_rub": _positive_float(
+            getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
+            DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
+        ),
+        "xmlstock_daily_budget_rub": _nonnegative_float(
+            getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+            DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+        ),
+    }
+
+
+def estimate_xmlstock_cost(request_count: int, cost_per_1000_rub: float) -> float:
+    return round(max(0, int(request_count)) * max(0.0, float(cost_per_1000_rub)) / 1000.0, 6)
+
+
+def select_due_targets(
+    targets: list[dict[str, Any]],
+    last_checked: dict[str, str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Prioritize targets with no history, then the oldest checked target."""
+    ordered = sorted(
+        targets,
+        key=lambda target: (
+            last_checked.get(_target_key(target), ""),
+            str(target.get("business_slug") or ""),
+            str(target.get("keyword") or ""),
+            str(target.get("search_engine") or ""),
+        ),
+    )
+    return ordered[:max(0, int(limit))]
+
+
+def _target_pair_key(target: dict[str, Any]) -> tuple[str, ...]:
+    return (
+        str(target.get("business_id") or target.get("business_slug") or ""),
+        str(target.get("keyword") or "").strip().casefold(),
+        str(target.get("location_name") or "").strip().casefold(),
+        str(target.get("country_code") or "").strip().upper(),
+        str(target.get("language") or "ru").strip().lower(),
+    )
+
+
+def select_due_target_groups(
+    targets: list[dict[str, Any]],
+    last_checked: dict[str, str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Select complete Google/Yandex pairs so one engine is not split into another cycle."""
+    groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for target in targets:
+        groups.setdefault(_target_pair_key(target), []).append(target)
+
+    ordered_groups = sorted(
+        groups.values(),
+        key=lambda group: (
+            min((last_checked.get(_target_key(item), "") for item in group), default=""),
+            _target_pair_key(group[0]),
+        ),
+    )
+    selected: list[dict[str, Any]] = []
+    cap = max(0, int(limit))
+    for group in ordered_groups:
+        if len(selected) + len(group) > cap:
+            continue
+        selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
+    return selected
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _slot_key(now: datetime) -> tuple[str, str]:
+    local = now.astimezone(MOSCOW)
+    minute_of_day = local.hour * 60 + local.minute
+    if abs(minute_of_day - 9 * 60) <= 120:
+        slot = "09"
+    elif abs(minute_of_day - 21 * 60) <= 120:
+        slot = "21"
+    else:
+        slot = "manual-" + local.strftime("%H%M")
+    return local.date().isoformat(), f"{local.date().isoformat()}-{slot}"
+
+
+def _ensure_scheduler_tables(db_path: str | Path) -> None:
+    from publishing.store import connect
+
+    with connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_scheduler_runs (
+                run_id TEXT PRIMARY KEY,
+                run_date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                requests_total INTEGER NOT NULL DEFAULT 0,
+                xmlstock_requests INTEGER NOT NULL DEFAULT 0,
+                estimated_cost_rub REAL NOT NULL DEFAULT 0,
+                report_json TEXT NOT NULL DEFAULT '{}'
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_scheduler_usage (
+                usage_date TEXT PRIMARY KEY,
+                requests_total INTEGER NOT NULL DEFAULT 0,
+                xmlstock_requests INTEGER NOT NULL DEFAULT 0,
+                estimated_cost_rub REAL NOT NULL DEFAULT 0
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_scheduler_reports (
+                report_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL,
+                report_type TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                report_json TEXT NOT NULL
+            )
+        """)
+
+
+def _claim_run(db_path: str | Path, run_id: str, run_date: str) -> bool:
+    from publishing.store import connect
+
+    with connect(db_path) as conn:
+        cursor = conn.execute("""
+            INSERT INTO zmeelov_serp_scheduler_runs
+                (run_id, run_date, status, started_at)
+            VALUES (?, ?, 'running', ?)
+            ON CONFLICT(run_id) DO NOTHING
+        """, (run_id, run_date, _now_iso()))
+        return int(cursor.rowcount or 0) == 1
+
+
+def _reserve_request(
+    db_path: str | Path,
+    *,
+    usage_date: str,
+    is_xmlstock: bool,
+    cost_per_request: float,
+    max_requests_per_day: int,
+    xmlstock_daily_budget_rub: float,
+) -> tuple[bool, str]:
+    """Reserve usage before an outbound request; failures still count conservatively."""
+    from publishing.store import connect
+
+    with connect(db_path) as conn:
+        conn.execute("""
+            INSERT INTO zmeelov_serp_scheduler_usage
+                (usage_date, requests_total, xmlstock_requests, estimated_cost_rub)
+            VALUES (?, 0, 0, 0)
+            ON CONFLICT(usage_date) DO NOTHING
+        """, (usage_date,))
+        row = conn.execute("""
+            SELECT requests_total, xmlstock_requests, estimated_cost_rub
+            FROM zmeelov_serp_scheduler_usage WHERE usage_date=? FOR UPDATE
+        """, (usage_date,)).fetchone()
+        requests_total = int(row["requests_total"] or 0)
+        spent = float(row["estimated_cost_rub"] or 0)
+        if requests_total >= max_requests_per_day:
+            return False, "daily_request_limit"
+        if is_xmlstock and spent + cost_per_request > xmlstock_daily_budget_rub + 1e-9:
+            return False, "xmlstock_daily_budget"
+        conn.execute("""
+            UPDATE zmeelov_serp_scheduler_usage
+            SET requests_total=requests_total+1,
+                xmlstock_requests=xmlstock_requests+?,
+                estimated_cost_rub=estimated_cost_rub+?
+            WHERE usage_date=?
+        """, (1 if is_xmlstock else 0, cost_per_request if is_xmlstock else 0.0, usage_date))
+    return True, "reserved"
+
+
+def _latest_snapshot_map(db_path: str | Path) -> dict[str, str]:
+    from publishing.store import connect
+
+    ensure_neon_serp_schema(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute("""
+            SELECT target_key, MAX(captured_at) AS last_checked
+            FROM zmeelov_serp_snapshots GROUP BY target_key
+        """).fetchall()
+    return {
+        str(row["target_key"]): str(row["last_checked"] or "")
+        for row in rows
+    }
+
+
+def _snapshot_report_details(db_path: str | Path, snapshot_id: str) -> dict[str, Any]:
+    from publishing.store import connect
+
+    with connect(db_path) as conn:
+        owned = conn.execute("""
+            SELECT site_url, position, page_url, result_title
+            FROM zmeelov_serp_owned_site_positions
+            WHERE snapshot_id=? ORDER BY position, site_url
+        """, (snapshot_id,)).fetchall()
+        competitors = conn.execute("""
+            SELECT domain, position, result_title, result_url
+            FROM zmeelov_serp_snapshot_results
+            WHERE snapshot_id=? AND result_type='organic' AND is_owned=FALSE
+            ORDER BY position LIMIT 5
+        """, (snapshot_id,)).fetchall()
+    return {
+        "owned_sites": [dict(row) for row in owned],
+        "top_competitors": [dict(row) for row in competitors],
+    }
+
+
+def _finish_run(
+    db_path: str | Path,
+    *,
+    run_id: str,
+    status: str,
+    results: list[dict[str, Any]],
+    xmlstock_requests: int,
+    estimated_cost_rub: float,
+) -> dict[str, Any]:
+    from publishing.store import connect
+
+    report = {
+        "run_id": run_id,
+        "created_at": _now_iso(),
+        "status": status,
+        "requests_total": len([item for item in results if item.get("attempted")]),
+        "xmlstock_requests": xmlstock_requests,
+        "estimated_xmlstock_cost_rub": round(estimated_cost_rub, 6),
+        "results": results,
+    }
+    encoded = json.dumps(report, ensure_ascii=False, default=str)
+    with connect(db_path) as conn:
+        conn.execute("""
+            UPDATE zmeelov_serp_scheduler_runs
+            SET status=?, finished_at=?, requests_total=?, xmlstock_requests=?,
+                estimated_cost_rub=?, report_json=?
+            WHERE run_id=?
+        """, (
+            status, _now_iso(), report["requests_total"], xmlstock_requests,
+            round(estimated_cost_rub, 6), encoded, run_id,
+        ))
+        conn.execute("""
+            INSERT INTO zmeelov_serp_scheduler_reports
+                (report_id, run_id, report_type, created_at, report_json)
+            VALUES (?, ?, 'cycle', ?, ?)
+            ON CONFLICT(report_id) DO NOTHING
+        """, (run_id, run_id, report["created_at"], encoded))
+    return report
+
+
+def run_scheduled_cycle(
+    db_path: str | Path,
+    *,
+    secrets: Any = None,
+    now: datetime | None = None,
+    scan_fn=None,
+) -> dict[str, Any]:
+    """Run one capped Google/Yandex cycle from the registry mirrored to Neon."""
+    from publishing.store import get_database_provider
+    from .query_registry import list_query_targets
+    from .serp_providers import get_yandex_provider_name
+
+    if get_database_provider() != "neon_postgresql":
+        raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
+    source = secrets if secrets is not None else os.environ
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    usage_date, run_id = _slot_key(current)
+    settings = scheduler_settings(source)
+
+    _ensure_scheduler_tables(db_path)
+    if not _claim_run(db_path, run_id, usage_date):
+        return {"status": "already_started", "run_id": run_id}
+
+    try:
+        registry = load_scheduler_registry(db_path)
+        restore_scheduler_registry(registry, db_path)
+        active_businesses = {
+            int(row["business_id"])
+            for row in registry.get("businesses", [])
+            if int(row.get("is_active", 0)) == 1
+        }
+        active_site_ids = {
+            int(row["site_id"])
+            for row in registry.get("sites", [])
+            if int(row.get("is_active", 0)) == 1
+            and int(row["business_id"]) in active_businesses
+        }
+        assigned_target_ids = {
+            int(row["target_id"])
+            for row in registry.get("assignments", [])
+            if int(row["site_id"]) in active_site_ids
+        }
+        targets = [
+            row for row in list_query_targets(db_path, include_inactive=False)
+            if int(row["business_id"]) in active_businesses
+            and int(row["target_id"]) in assigned_target_ids
+        ]
+        last_checked = _latest_snapshot_map(db_path)
+        due = select_due_target_groups(targets, last_checked, settings["max_requests_per_cycle"])
+        scan = scan_fn or scan_competitor_target
+        results: list[dict[str, Any]] = []
+        xmlstock_requests = 0
+        estimated_cost = 0.0
+        blocked_by_daily_limit = False
+        xmlstock_balance_blocked = False
+
+        for target in due:
+            engine = str(target.get("search_engine") or "").lower()
+            is_xmlstock = engine == "yandex" and get_yandex_provider_name(source) == "xmlstock"
+            if is_xmlstock and xmlstock_balance_blocked:
+                results.append({
+                    "attempted": False,
+                    "status": "paused_by_xmlstock_balance",
+                    "reason": "insufficient_balance",
+                    "target_id": target["target_id"],
+                    "keyword": target["keyword"],
+                    "search_engine": engine,
+                })
+                continue
+            cost_per_request = (
+                settings["xmlstock_cost_per_1000_rub"] / 1000.0 if is_xmlstock else 0.0
+            )
+            reserved, reason = _reserve_request(
+                db_path,
+                usage_date=usage_date,
+                is_xmlstock=is_xmlstock,
+                cost_per_request=cost_per_request,
+                max_requests_per_day=settings["max_requests_per_day"],
+                xmlstock_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+            )
+            if not reserved:
+                results.append({
+                    "attempted": False,
+                    "status": "paused_by_limit",
+                    "reason": reason,
+                    "target_id": target["target_id"],
+                    "keyword": target["keyword"],
+                    "search_engine": engine,
+                })
+                if reason == "daily_request_limit":
+                    blocked_by_daily_limit = True
+                    break
+                continue
+
+            if is_xmlstock:
+                xmlstock_requests += 1
+                estimated_cost += cost_per_request
+            try:
+                result = scan(db_path, target, source)
+                scan_status = str(result.get("status") or "success")
+                sync_statuses = [
+                    str((result.get("neon_sync") or {}).get("status") or "").lower(),
+                    str((result.get("neon_run_sync") or {}).get("status") or "").lower(),
+                ]
+                if "error" in sync_statuses and scan_status == "success":
+                    scan_status = "partial"
+                results.append({
+                    "attempted": True,
+                    "status": scan_status,
+                    "target_id": target["target_id"],
+                    "business_slug": target.get("business_slug", ""),
+                    "keyword": target["keyword"],
+                    "region": target["location_name"],
+                    "search_engine": engine,
+                    "provider": "xmlstock_yandex" if is_xmlstock else (
+                        "google_serp" if engine == "google" else "yandex_search_api"
+                    ),
+                    "snapshot_id": result.get("snapshot_id", ""),
+                    "organic_count": int(result.get("organic_count") or 0),
+                    "ad_count": int(result.get("ad_count") or 0),
+                    "neon_sync": result.get("neon_sync") or {},
+                    "error": "",
+                })
+                if result.get("snapshot_id"):
+                    results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
+            except Exception as exc:
+                if is_xmlstock and (
+                    getattr(exc, "error_type", "") == "XMLstockAPIError"
+                    and "(код 200)" in str(exc)
+                ):
+                    # Insufficient balance: do not spend the remaining cycle on doomed calls.
+                    xmlstock_balance_blocked = True
+                results.append({
+                    "attempted": True,
+                    "status": "error",
+                    "target_id": target["target_id"],
+                    "business_slug": target.get("business_slug", ""),
+                    "keyword": target["keyword"],
+                    "region": target["location_name"],
+                    "search_engine": engine,
+                    "provider": "xmlstock_yandex" if is_xmlstock else (
+                        "google_serp" if engine == "google" else "yandex_search_api"
+                    ),
+                    "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                })
+
+        attempted = [item for item in results if item.get("attempted")]
+        errors = sum(1 for item in attempted if item.get("status") == "error")
+        partials = sum(1 for item in attempted if item.get("status") == "partial")
+        paused = any(item.get("status", "").startswith("paused_by_") for item in results)
+        status = "error" if attempted and errors == len(attempted) else (
+            "partial" if errors or partials or paused else "success"
+        )
+        report = _finish_run(
+            db_path, run_id=run_id, status=status, results=results,
+            xmlstock_requests=xmlstock_requests, estimated_cost_rub=estimated_cost,
+        )
+        report["targets_available"] = len(targets)
+        report["targets_selected"] = len(due)
+        report["daily_limit_reached"] = blocked_by_daily_limit
+        return report
+    except Exception as exc:
+        from publishing.store import connect
+        with connect(db_path) as conn:
+            conn.execute("""
+                UPDATE zmeelov_serp_scheduler_runs
+                SET status='error', finished_at=?, report_json=?
+                WHERE run_id=?
+            """, (
+                _now_iso(),
+                json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:240]}"}, ensure_ascii=False),
+                run_id,
+            ))
+        raise
+
+
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+    """Yandex Cloud Function entry point for a Timer trigger."""
+    import os
+    with tempfile.TemporaryDirectory(prefix="zmeelov-serp-") as temp_dir:
+        db_path = Path(temp_dir) / "zmeelov-worker.sqlite3"
+        result = run_scheduled_cycle(db_path, secrets=os.environ)
+    return {
+        "statusCode": 200,
+        "body": json.dumps(result, ensure_ascii=False, default=str),
+    }
