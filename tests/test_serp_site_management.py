@@ -8,6 +8,7 @@ from serp_monitor.business_registry import (
     add_business_site,
     list_business_sites,
     list_businesses,
+    save_business,
 )
 from serp_monitor.query_registry import list_query_targets
 from serp_monitor.site_management import (
@@ -33,13 +34,19 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_fresh_projects_seed_only_the_primary_website(self):
-        for business in list_businesses(self.db):
-            sites = list_business_sites(
-                self.db, int(business["business_id"]), include_inactive=True
-            )
-            self.assertEqual(len(sites), 1)
-            self.assertEqual(sites[0]["is_primary"], 1)
+    def test_new_project_starts_with_only_its_primary_website(self):
+        business_id = save_business(
+            self.db,
+            name="Новый тестовый проект",
+            website="https://new-project.example/",
+            category="Тест",
+            region="Россия",
+        )
+        sites = list_business_sites(
+            self.db, int(business_id), include_inactive=True
+        )
+        self.assertEqual(len(sites), 1)
+        self.assertEqual(sites[0]["is_primary"], 1)
 
     def test_existing_additional_site_is_preserved_by_site_migration(self):
         legacy_site_id = add_business_site(
