@@ -1,9 +1,9 @@
 name: Validate AI MEDIA PRO
 on:
   push:
-    branches: [main, feature/smm-planner-upgrade, feature/ai-media-pro-integrated-publishing, feature/zmeelov-armavir-site-registry]
+    branches: [main, feature/smm-planner-upgrade, feature/ai-media-pro-integrated-publishing, feature/zmeelov-armavir-site-registry, feature/zmeelov-xmlstock-idn-domain-fix, fix/zmeelov-neon-idna-owned-site]
   pull_request:
-    branches: [main, feature/ai-media-pro-integrated-publishing]
+    branches: [main, feature/ai-media-pro-integrated-publishing, feature/zmeelov-xmlstock-idn-domain-fix]
 jobs:
   python-checks:
     runs-on: ubuntu-latest
