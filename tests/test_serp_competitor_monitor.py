@@ -79,6 +79,10 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         saved = next(row for row in history if row["observation_id"] == observation_id)
         self.assertEqual(saved["canonical_domain"], expected)
 
+    def test_preserves_non_transitional_idna_hostname(self):
+        self.assertEqual(normalize_domain("faß.de"), "xn--fa-hia.de")
+        self.assertEqual(normalize_domain("fass.de"), "fass.de")
+
     def test_rejects_invalid_domain(self):
         with self.assertRaises(ValueError):
             normalize_domain("not a domain")
