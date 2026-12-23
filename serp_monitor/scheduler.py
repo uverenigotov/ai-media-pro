@@ -606,7 +606,7 @@ def run_scheduled_cycle(
                         payload={"usage_date": usage_date, "keyword": target.get("keyword", ""), "reason": stop_reason},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": event_type})
-                else:
+                elif not google_stop:
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id, event_type="serp_scan_error",
                         severity="warning",
