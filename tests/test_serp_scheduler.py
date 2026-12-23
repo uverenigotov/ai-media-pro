@@ -12,6 +12,7 @@ from serp_monitor.scheduler import (
     scheduler_settings,
     select_due_targets,
     select_due_target_groups,
+    xmlstock_stop_reason,
 )
 from serp_monitor.neon_history import _target_key
 
@@ -60,6 +61,16 @@ class SerpSchedulerTests(unittest.TestCase):
             scheduler_settings({"ZMELOV_COMPETITOR_ALERT_MIN_SHIFT": "1"})["competitor_alert_min_shift"],
             1,
         )
+
+    def test_xmlstock_provider_errors_stop_remaining_yandex_requests(self):
+        class XmlstockError(Exception):
+            error_type = "XMLstockAPIError"
+
+        self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 200)")), "insufficient_balance")
+        self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 32)")), "provider_daily_limit")
+        self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 42)")), "invalid_api_key")
+        self.assertIsNone(xmlstock_stop_reason(XmlstockError("ошибка (код 15)")))
+        self.assertIsNone(xmlstock_stop_reason(RuntimeError("ошибка (код 200)")))
 
     def test_cost_estimate_uses_cost_per_thousand(self):
         self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
