@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from serp_monitor.business_registry import list_business_sites, list_businesses
+from serp_monitor.query_registry import list_query_targets
+from serp_monitor.scheduler_registry import (
+    build_scheduler_registry,
+    restore_scheduler_registry,
+)
+
+
+class SchedulerRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.source_db = Path(self.temp.name) / "source.sqlite3"
+        self.worker_db = Path(self.temp.name) / "worker.sqlite3"
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_build_registry_includes_active_projects_sites_and_google_yandex_targets(self):
+        payload = build_scheduler_registry(self.source_db)
+
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertGreaterEqual(len(payload["businesses"]), 1)
+        self.assertGreaterEqual(len(payload["sites"]), 1)
+        self.assertTrue(payload["targets"])
+        self.assertTrue(all(int(row["is_active"]) == 1 for row in payload["targets"]))
+        self.assertEqual(
+            {row["search_engine"] for row in payload["targets"]},
+            {"google", "yandex"},
+        )
+        self.assertTrue(payload["assignments"])
+
+    def test_restore_recreates_registry_ids_and_site_assignments(self):
+        payload = build_scheduler_registry(self.source_db)
+        restore_scheduler_registry(payload, self.worker_db)
+
+        source_targets = list_query_targets(self.source_db, include_inactive=False)
+        worker_targets = list_query_targets(self.worker_db, include_inactive=False)
+        self.assertEqual(
+            [(row["target_id"], row["business_slug"], row["keyword"], row["search_engine"])
+             for row in source_targets],
+            [(row["target_id"], row["business_slug"], row["keyword"], row["search_engine"])
+             for row in worker_targets],
+        )
+
+        source_sites = list_business_sites(self.source_db)
+        worker_sites = list_business_sites(self.worker_db)
+        self.assertEqual(
+            [(row["site_id"], row["url"]) for row in source_sites],
+            [(row["site_id"], row["url"]) for row in worker_sites],
+        )
+        self.assertEqual(
+            [row["slug"] for row in list_businesses(self.source_db)],
+            [row["slug"] for row in list_businesses(self.worker_db)],
+        )
+        with sqlite3.connect(self.worker_db) as conn:
+            assignments = conn.execute(
+                "SELECT COUNT(*) FROM serp_site_query_assignments"
+            ).fetchone()[0]
+        self.assertEqual(assignments, len(payload["assignments"]))
+
+    def test_restore_rejects_unknown_schema_version(self):
+        with self.assertRaisesRegex(ValueError, "Версия снимка"):
+            restore_scheduler_registry({"schema_version": 999}, self.worker_db)
+
+
+if __name__ == "__main__":
+    unittest.main()
