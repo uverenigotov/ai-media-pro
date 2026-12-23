@@ -71,6 +71,8 @@ class ReceiverUnitTests(unittest.TestCase):
         self.assertTrue(receiver._has_observed_result(item))
         self.assertTrue(receiver._has_observed_result({"description": "Visible screenshot text"}))
         self.assertTrue(receiver._has_observed_result({"text": "Visible ad text"}))
+        self.assertTrue(receiver._has_observed_result({"link": "https://example.ru"}))
+        self.assertTrue(receiver._has_observed_result({"advertiser_name": "Advertiser"}))
         self.assertFalse(receiver._has_observed_result({"position": 4}))
 
     def test_openapi_accepts_screenshot_rows_without_destination_urls(self):
@@ -205,6 +207,56 @@ class ReceiverUnitTests(unittest.TestCase):
         self.assertIn("COMMIT", wire.queries)
         self.assertEqual(wire.queries[-1], "COMMIT")
         self.assertTrue(wire.closed)
+
+    def test_non_uuid_snapshot_ids_are_normalized_deterministically(self):
+        first = receiver._normalize_snapshot_id("xmlstock:20261223:armavir:query")
+        second = receiver._normalize_snapshot_id("xmlstock:20261223:armavir:query")
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 32)
+        self.assertNotEqual(first, receiver._normalize_snapshot_id("xmlstock:other"))
+
+    def test_persist_accepts_non_uuid_provider_snapshot_id(self):
+        class RecordingPgWire:
+            def __init__(self, dsn):
+                self.queries = []
+
+            def connect(self):
+                return self
+
+            def query(self, sql):
+                self.queries.append(sql)
+                return "INSERT 0 1"
+
+            def close(self):
+                pass
+
+        payload = {
+            "target": {"query": "q", "location": "Armavir", "search_engine": "yandex"},
+            "snapshot": {
+                "snapshot_id": "provider-id:2026-12-23",
+                "organic": [{"name": "Observed result", "link": "https://example.ru"}],
+                "ads": [],
+            },
+        }
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://test/test"}):
+            with patch.object(receiver, "PgWire", RecordingPgWire):
+                result = receiver._persist(payload)
+        self.assertEqual(
+            result["snapshot_id"],
+            receiver._normalize_snapshot_id("provider-id:2026-12-23"),
+        )
+        self.assertEqual(result["organic_count"], 1)
+
+    def test_openapi_accepts_common_universal_result_fields(self):
+        schema = (pathlib.Path(__file__).parents[1] / "openapi.yaml").read_text(encoding="utf-8")
+        organic = schema.split("    SearchResult:", 1)[1].split("    AdResult:", 1)[0]
+        ads = schema.split("    AdResult:", 1)[1].split("    ImportResult:", 1)[0]
+        self.assertIn("name:", organic)
+        self.assertIn("link:", organic)
+        self.assertIn("display_name:", organic)
+        self.assertIn("advertiser_name:", ads)
+        self.assertIn("display_link:", ads)
+        self.assertNotIn("format: uuid", schema.split("    snapshot:", 1)[1].split("    SearchResult:", 1)[0])
 
 if __name__ == "__main__":
     unittest.main()

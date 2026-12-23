@@ -139,7 +139,8 @@ components:
           properties:
             snapshot_id:
               type: string
-              format: uuid
+              minLength: 1
+              description: Optional source snapshot identifier; non-UUID IDs are normalized deterministically by the receiver.
             checked_at:
               type: string
               format: date-time
@@ -166,12 +167,18 @@ components:
         - required: [description]
         - required: [text]
         - required: [domain]
+        - required: [name]
+        - required: [link]
+        - required: [display_name]
       properties:
         position:
           type: integer
           minimum: 1
           description: Observed rank when available; the receiver assigns an order fallback when omitted.
         url:
+          type: string
+          format: uri
+        link:
           type: string
           format: uri
         domain:
@@ -183,6 +190,10 @@ components:
         description:
           type: string
         text:
+          type: string
+        name:
+          type: string
+        display_name:
           type: string
     AdResult:
       type: object
@@ -197,12 +208,20 @@ components:
         - required: [advertiser]
         - required: [domain]
         - required: [display_url]
+        - required: [name]
+        - required: [display_name]
+        - required: [advertiser_name]
+        - required: [link]
+        - required: [display_link]
       properties:
         position:
           type: integer
           minimum: 1
           description: Observed ad position when available; the receiver assigns an order fallback when omitted.
         url:
+          type: string
+          format: uri
+        link:
           type: string
           format: uri
         domain:
@@ -219,7 +238,15 @@ components:
           type: string
         advertiser:
           type: string
+        advertiser_name:
+          type: string
+        display_name:
+          type: string
         display_url:
+          type: string
+        display_link:
+          type: string
+        name:
           type: string
     ImportResult:
       type: object

@@ -41,9 +41,21 @@ def _has_observed_result(item):
         str(item.get(field) or "").strip()
         for field in (
             "title", "snippet", "description", "text", "ad_text",
-            "advertiser", "display_url", "domain", "name",
+            "advertiser", "advertiser_name", "display_url", "display_link",
+            "display_name", "domain", "name", "link",
         )
     )
+
+
+def _normalize_snapshot_id(value):
+    """Keep provider IDs stable while accepting non-UUID source identifiers."""
+    raw = str(value or "").strip()
+    if not raw:
+        return uuid.uuid4().hex
+    try:
+        return uuid.UUID(raw).hex
+    except (ValueError, TypeError, AttributeError):
+        return uuid.uuid5(uuid.NAMESPACE_URL, raw).hex
 
 
 def _target_key(target):
@@ -201,11 +213,7 @@ def _persist(payload):
     if not target.get("query") or not target.get("location") or not target.get("search_engine"):
         raise ValueError("target must include query, location and search_engine")
     captured = str(snapshot.get("checked_at") or datetime.now(timezone.utc).isoformat())
-    supplied_snapshot_id = snapshot.get("snapshot_id")
-    try:
-        sid = uuid.UUID(str(supplied_snapshot_id)).hex if supplied_snapshot_id else uuid.uuid4().hex
-    except (ValueError, TypeError, AttributeError):
-        raise ValueError("snapshot.snapshot_id must be a valid UUID")
+    sid = _normalize_snapshot_id(snapshot.get("snapshot_id"))
     run_key = uuid.uuid4().hex
     target_key = _target_key(target)
     provider = "chatgpt_assisted"
@@ -233,7 +241,7 @@ def _persist(payload):
                     "provider": provider, "stored_in": "neon"}
         for kind, items in (("organic", organic), ("ad", ads)):
             for index, item in enumerate(items, 1):
-                url = str(item.get("url") or "").strip()
+                url = str(item.get("url") or item.get("link") or "").strip()
                 domain = _domain(url) if url else _domain(item.get("domain") or "")
                 if not _has_observed_result(item):
                     continue
@@ -241,11 +249,16 @@ def _persist(payload):
                     position = int(item.get("position") or index)
                 except (TypeError, ValueError):
                     position = index
-                title = item.get("title") or item.get("name") or ""
+                title = item.get("title") or item.get("name") or item.get("display_name") or ""
                 snippet = item.get("snippet") or item.get("description") or item.get("text") or ""
-                ad_text = item.get("ad_text") or (item.get("text") if kind == "ad" else "") or ""
-                advertiser = item.get("advertiser") or item.get("display_name") or ""
-                display_url = item.get("display_url") or domain
+                ad_text = (
+                    item.get("ad_text")
+                    or (item.get("text") if kind == "ad" else "")
+                    or (item.get("description") if kind == "ad" else "")
+                    or ""
+                )
+                advertiser = item.get("advertiser") or item.get("advertiser_name") or item.get("display_name") or ""
+                display_url = item.get("display_url") or item.get("display_link") or domain
                 raw = json.dumps(item, ensure_ascii=False, default=str)
                 values = [
                     sid, kind, position, domain, url, title, snippet,

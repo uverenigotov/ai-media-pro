@@ -21,7 +21,7 @@ It is not a provider-measured ranking and must not be mixed with Serper Google m
 1. Open the GPT editor and create or edit the Zmeelov assistant.
 2. Enable the web/search capability if it is available in that GPT.
 3. In **Actions**, choose **Create new action**.
-4. Paste the complete contents of `openapi.yaml` into the schema editor.
+4. Paste the complete contents of `openapi.yaml` into the schema editor. **This schema is a copy inside GPT Builder, not a live link to GitHub.** Whenever this repository's `openapi.yaml` changes, paste the latest complete file into the GPT Action schema editor again and save the GPT.
 5. Set Authentication to **API Key** → **Bearer**.
 6. Enter the exact `ZMELOV_RECEIVER_TOKEN` value created for the Neon Function. Keep it only in the Neon Function secret store and the GPT Action's encrypted Authentication settings; do not put it in repository files, GPT instructions, or public documents.
 7. Save and test `checkZmeelovReceiver`. It must return both `ok: true` and `database: "ok"`; an HTTP response from the function alone is not enough.
@@ -57,3 +57,11 @@ The receiver endpoint is deployed separately from the existing Yandex Cloud func
 - Health: `GET /health`
 - Snapshot import: `POST /v1/snapshots`
 - Region: Neon Frankfurt (`eu-central-1`)
+
+## Troubleshooting zero imported snapshots
+
+- The Streamlit import button is read-only with respect to the GPT Action: it reads rows already stored in Neon and caches them locally.
+- A successful `GET /health` confirms receiver and database connectivity, but it does not create a snapshot.
+- A new GPT snapshot exists only after the GPT calls `saveSerpSnapshot` and receives HTTP 201 with `stored_in: "neon"` and a `snapshot_id`.
+- If the Action returns an error, keep its `request_id`; the Neon Function logs use that ID to identify the failed request. Do not retry repeatedly until the cause is understood.
+- If the GPT Action tool is missing, its schema may be stale, or it only returns JSON in chat without calling the Action, no rows will appear in the Streamlit import.
