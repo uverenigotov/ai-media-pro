@@ -480,11 +480,16 @@ def _load_direct_rows(
                 where.append(f"r.campaign_id IN ({placeholders})")
                 params.extend(campaign_ids)
             if keyword:
-                where.append("s.report_name LIKE '%SearchQueries%'")
+                # Bind the LIKE pattern instead of embedding '%' in a parameterized
+                # query. Psycopg treats '%' as a placeholder marker when parameters
+                # are supplied, while SQLite accepts the literal form.
+                where.append("s.report_name LIKE ?")
+                params.append("%SearchQueries%")
                 where.append("LOWER(COALESCE(r.raw_json, '')) LIKE ?")
                 params.append(f"%{str(keyword).lower()}%")
             else:
-                where.append("s.report_name NOT LIKE '%SearchQueries%'")
+                where.append("s.report_name NOT LIKE ?")
+                params.append("%SearchQueries%")
             rows = conn.execute(
                 f"""
                 SELECT s.snapshot_id, s.report_name, s.date_from, s.date_to,
