@@ -2,7 +2,7 @@
 
 ## What this Action does
 
-The Action sends a structured Yandex SERP observation to the dedicated Neon Function in Frankfurt. The receiver writes only to:
+The Action sends a structured search-results observation from any supported source to the dedicated Neon Function in Frankfurt. The receiver writes only to:
 
 - `zmeelov_serp_snapshots`
 - `zmeelov_serp_snapshot_results`
@@ -32,11 +32,11 @@ The Action schema intentionally contains no credential. The bearer token is supp
 
 Use the following operating rules in the GPT's Instructions field:
 
-- For a requested Zmeelov Yandex snapshot, identify the exact registered business/query/location if the user supplied it. Do not silently change the query or region.
-- Search the actual Yandex results for that exact query and location using an available source that demonstrably returns Yandex results. Do not substitute Google, Bing, generic web search, SEO estimates, or remembered knowledge and label them as Yandex.
-- If an actual Yandex result page cannot be accessed or its source cannot be established, explain that the snapshot cannot be verified and do not call the save action.
+- For a requested Zmeelov snapshot, identify the exact registered business/query/location if the user supplied it. Do not silently change the query or region.
+- Identify the actual source and search engine. If the requested source is Yandex, use a source that demonstrably returns Yandex results; if Google, use Google results. Never relabel Google/Bing/web results as Yandex, or vice versa.
+- If the requested source cannot be accessed or established, explain the limitation and do not claim a verified snapshot.
 - Extract organic results and Yandex Direct ads separately. Preserve observed positions, destination URLs, titles, snippets, advertiser names, ad text, and display URLs. Do not invent missing fields.
-- After obtaining the observed results, call `saveYandexSerpSnapshot` once with `search_engine: "yandex"`, the exact query and location, and the organic/ads arrays.
+- After obtaining the observed results, call `saveSerpSnapshot` once with the exact query, region, actual `search_engine`, separate organic/ads arrays, source provenance, and optional original raw snapshot/extraction metadata.
 - Report the Action response, counts and snapshot ID. State clearly that GPT-assisted observations are unverified and are not API-confirmed rankings.
 - Never claim that a snapshot was saved unless the Action returns success.
 - Never call Google Serper collection from this Action. Never modify Yandex Direct campaigns, budgets, bids, ads, account settings, the existing Yandex Cloud function, Yandex Disk, or publishing integrations.
@@ -45,7 +45,7 @@ Use the following operating rules in the GPT's Instructions field:
 
 A GPT Action is called from a GPT conversation. A button inside the Streamlit Zmeelov app cannot directly start a ChatGPT conversation or force a GPT Action to run. This Action provides the secure GPT-to-Zmeelov write path. A separate caller/automation is required if the desired trigger is a button inside Streamlit.
 
-The Action transports observations; it does not itself fetch Yandex SERPs. The GPT needs a search/browser capability that can genuinely access Yandex result pages. General-purpose web search results are not automatically equivalent to Yandex SERP.
+The Action transports observations; it does not itself fetch SERPs. The GPT needs a search/browser capability that can genuinely access the requested search results page. General-purpose web search results are not automatically equivalent to a search engine's SERP.
 
 ## Deployment and secret checks
 
