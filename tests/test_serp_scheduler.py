@@ -48,6 +48,13 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
         self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 20.0)
 
+    def test_competitor_alert_shift_threshold_is_configurable(self):
+        self.assertEqual(scheduler_settings({})["competitor_alert_min_shift"], 3)
+        self.assertEqual(
+            scheduler_settings({"ZMELOV_COMPETITOR_ALERT_MIN_SHIFT": "1"})["competitor_alert_min_shift"],
+            1,
+        )
+
     def test_cost_estimate_uses_cost_per_thousand(self):
         self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
         self.assertEqual(estimate_xmlstock_cost(10, 25.0), 0.25)
