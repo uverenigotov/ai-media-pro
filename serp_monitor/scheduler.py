@@ -324,6 +324,7 @@ def run_scheduled_cycle(
         ensure_notification_schema,
         latest_snapshot_id,
         periodic_report_lines,
+        record_scheduler_notification,
         send_telegram_digest,
     )
 
@@ -373,11 +374,22 @@ def run_scheduled_cycle(
         estimated_cost = 0.0
         blocked_by_daily_limit = False
         xmlstock_balance_blocked = False
+        xmlstock_budget_blocked = False
         notifications_created: list[dict[str, Any]] = []
 
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
             is_xmlstock = engine == "yandex" and get_yandex_provider_name(source) == "xmlstock"
+            if is_xmlstock and xmlstock_budget_blocked:
+                results.append({
+                    "attempted": False,
+                    "status": "paused_by_limit",
+                    "reason": "xmlstock_daily_budget",
+                    "target_id": target["target_id"],
+                    "keyword": target["keyword"],
+                    "search_engine": engine,
+                })
+                continue
             if is_xmlstock and xmlstock_balance_blocked:
                 results.append({
                     "attempted": False,
@@ -408,8 +420,24 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"],
                     "search_engine": engine,
                 })
+                if reason == "xmlstock_daily_budget":
+                    xmlstock_budget_blocked = True
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="xmlstock_budget_reached",
+                        severity="warning",
+                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Яндекса приостановлены.",
+                        payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
                 if reason == "daily_request_limit":
                     blocked_by_daily_limit = True
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="serp_daily_request_limit",
+                        severity="warning",
+                        message="Достигнут суточный лимит SERP-запросов; оставшиеся цели перенесены на следующий цикл.",
+                        payload={"usage_date": usage_date, "daily_limit": settings["max_requests_per_day"]},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "serp_daily_request_limit"})
                     break
                 continue
 
@@ -429,6 +457,27 @@ def run_scheduled_cycle(
                 ):
                     # Insufficient balance: do not spend the remaining cycle on doomed calls.
                     xmlstock_balance_blocked = True
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="xmlstock_balance_low",
+                        severity="warning",
+                        message="XMLstock сообщил о недостаточном балансе. Остальные запросы Яндекса в этом цикле приостановлены.",
+                        payload={"usage_date": usage_date, "keyword": target.get("keyword", "")},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "xmlstock_balance_low"})
+                else:
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="serp_scan_error",
+                        severity="warning",
+                        message=f"Ошибка проверки {engine.upper()} для запроса «{target.get('keyword', '')}» ({type(exc).__name__}).",
+                        payload={
+                            "usage_date": usage_date,
+                            "keyword": target.get("keyword", ""),
+                            "region": target.get("location_name", ""),
+                            "search_engine": engine,
+                            "error_type": type(exc).__name__,
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "serp_scan_error"})
                 results.append({
                     "attempted": True,
                     "status": "error",
