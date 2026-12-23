@@ -206,10 +206,15 @@ def add_business_site(
         return int(row["site_id"])
 
 
-def list_business_sites(db_path: str | Path, business_id: int | None = None) -> list[dict[str, Any]]:
+def list_business_sites(
+    db_path: str | Path,
+    business_id: int | None = None,
+    *,
+    include_inactive: bool = False,
+) -> list[dict[str, Any]]:
     """List independently tracked websites attached to a business."""
     ensure_business_schema(db_path)
-    clauses = ["s.is_active = 1"]
+    clauses = [] if include_inactive else ["s.is_active = 1"]
     params: list[Any] = []
     if business_id is not None:
         clauses.append("s.business_id = ?")
@@ -542,3 +547,8 @@ def render_business_registry(st, db_path: str | Path, campaigns: list[dict[str, 
         )
     else:
         st.info("Кампании пока не привязаны. После подключения чтения API сопоставим их с бизнесами.")
+
+    # Keep additional-site controls inside the existing Zmeelov business registry.
+    # The protected application entry point remains unchanged.
+    from .site_management import render_site_management
+    render_site_management(st, db_path)
