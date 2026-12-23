@@ -94,7 +94,6 @@ def _target_pair_key(target: dict[str, Any]) -> tuple[str, ...]:
         str(target.get("keyword") or "").strip().casefold(),
         str(target.get("location_name") or "").strip().casefold(),
         str(target.get("country_code") or "").strip().upper(),
-        str(target.get("provider_region_id") or "").strip(),
         str(target.get("language") or "ru").strip().lower(),
     )
 
