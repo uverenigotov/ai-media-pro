@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
-from serp_monitor.scheduler_alerts import compare_snapshot_rows, periodic_report_lines
+from serp_monitor.scheduler_alerts import (
+    compare_snapshot_rows,
+    periodic_report_lines,
+    record_scheduler_notification,
+)
 
 
 class SerpSchedulerAlertTests(unittest.TestCase):
@@ -54,6 +59,17 @@ class SerpSchedulerAlertTests(unittest.TestCase):
             competitor_shift_threshold=1,
         )
         self.assertEqual(events[0]["event_type"], "competitor_position_changed")
+
+    def test_notification_storage_failure_is_best_effort(self):
+        with patch("publishing.store.connect", side_effect=RuntimeError("database unavailable")):
+            event_id = record_scheduler_notification(
+                "unused.sqlite",
+                run_id="run-1",
+                event_type="test",
+                severity="info",
+                message="test notification",
+            )
+        self.assertEqual(event_id, "")
 
     def test_periodic_report_lines_include_period_and_budget(self):
         lines = periodic_report_lines({
