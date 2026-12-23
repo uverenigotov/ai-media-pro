@@ -32,6 +32,17 @@ def _domain(url):
     return host[4:] if host.startswith("www.") else host
 
 
+def _has_observed_result(item):
+    if not isinstance(item, dict):
+        return False
+    if str(item.get("url") or "").strip():
+        return True
+    return any(
+        str(item.get(field) or "").strip()
+        for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
+    )
+
+
 def _target_key(target):
     fields = (
         str(target.get("business_slug") or ""),
@@ -221,11 +232,7 @@ def _persist(payload):
             for index, item in enumerate(items, 1):
                 url = str(item.get("url") or "").strip()
                 domain = _domain(url) if url else str(item.get("domain") or "").lower().removeprefix("www.")
-                has_observation = any(
-                    str(item.get(field) or "").strip()
-                    for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
-                )
-                if not url and not has_observation:
+                if not _has_observed_result(item):
                     continue
                 try:
                     position = int(item.get("position") or index)
