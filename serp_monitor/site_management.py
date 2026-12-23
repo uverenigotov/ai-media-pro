@@ -104,8 +104,10 @@ def _set_site_common_setting(db_path: str | Path, site_id: int, enabled: bool) -
                 """
                 INSERT OR IGNORE INTO serp_site_query_assignments
                     (site_id, target_id, assignment_scope)
-                SELECT ?, target_id, 'project_common'
-                FROM serp_project_common_queries
+                SELECT ?, common.target_id, 'project_common'
+                FROM serp_project_common_queries common
+                JOIN serp_query_targets targets ON targets.target_id=common.target_id
+                WHERE targets.is_active=1
                 """,
                 (int(site_id),),
             )
@@ -137,7 +139,8 @@ def sync_project_common_targets(db_path: str | Path, business_id: int | None = N
             FROM serp_site_monitor_settings settings
             JOIN serp_business_sites sites ON sites.site_id=settings.site_id
             JOIN serp_project_common_queries common
-            WHERE {' AND '.join(clauses)}
+            JOIN serp_query_targets targets ON targets.target_id=common.target_id
+            WHERE {' AND '.join(clauses)} AND targets.is_active=1
             """,
             params,
         )
