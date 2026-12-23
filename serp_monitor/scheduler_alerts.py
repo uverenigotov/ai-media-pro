@@ -109,6 +109,39 @@ def ensure_notification_schema(db_path: str) -> None:
         """)
 
 
+def record_scheduler_notification(
+    db_path: str,
+    *,
+    run_id: str,
+    event_type: str,
+    severity: str,
+    message: str,
+    payload: dict[str, Any] | None = None,
+) -> str:
+    """Persist a scheduler/provider warning so it is visible in the UI and Telegram."""
+    ensure_notification_schema(db_path)
+    data = dict(payload or {})
+    target_key = str(data.get("target_key") or "system")
+    entity = str(data.get("entity") or event_type)
+    event_id = hashlib.sha256(
+        "|".join((run_id, event_type, entity, message)).encode("utf-8")
+    ).hexdigest()
+    from publishing.store import connect
+
+    with connect(db_path) as conn:
+        conn.execute("""
+            INSERT INTO zmeelov_serp_notifications
+                (event_id, run_id, target_key, created_at, event_type, severity,
+                 entity, message, payload_json, delivery_status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+            ON CONFLICT(event_id) DO NOTHING
+        """, (
+            event_id, run_id, target_key, _now_iso(), event_type, severity,
+            entity, message, json.dumps(data, ensure_ascii=False, default=str),
+        ))
+    return event_id
+
+
 def _read_snapshot(db_path: str, snapshot_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     from publishing.store import connect
 
