@@ -420,7 +420,11 @@ def run_scheduled_cycle(
     try:
         registry = load_scheduler_registry(db_path)
         restore_scheduler_registry(registry, db_path)
-        ensure_notification_schema(db_path)
+        try:
+            ensure_notification_schema(db_path)
+        except Exception:
+            # Notifications are best-effort; SERP collection must continue.
+            pass
         active_businesses = {
             int(row["business_id"])
             for row in registry.get("businesses", [])
@@ -817,15 +821,20 @@ def run_scheduled_cycle(
         report["periodic_report_errors"] = periodic_report_errors
         encoded = json.dumps(report, ensure_ascii=False, default=str)
         from publishing.store import connect
-        with connect(db_path) as conn:
-            conn.execute(
-                "UPDATE zmeelov_serp_scheduler_runs SET report_json=? WHERE run_id=?",
-                (encoded, run_id),
-            )
-            conn.execute(
-                "UPDATE zmeelov_serp_scheduler_reports SET report_json=? WHERE report_id=?",
-                (encoded, run_id),
-            )
+        try:
+            with connect(db_path) as conn:
+                conn.execute(
+                    "UPDATE zmeelov_serp_scheduler_runs SET report_json=? WHERE run_id=?",
+                    (encoded, run_id),
+                )
+                conn.execute(
+                    "UPDATE zmeelov_serp_scheduler_reports SET report_json=? WHERE report_id=?",
+                    (encoded, run_id),
+                )
+        except Exception as metadata_exc:
+            # The core run record was already persisted by _finish_run.
+            # A secondary metadata update must not turn a successful scan into an error.
+            report["report_metadata_persistence_error"] = type(metadata_exc).__name__
         return report
     except Exception as exc:
         from publishing.store import connect
