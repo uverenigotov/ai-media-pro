@@ -2075,7 +2075,12 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     # independent timer worker can run without the Streamlit local disk.
     try:
         from serp_monitor.scheduler_registry import sync_scheduler_registry
-        sync_scheduler_registry(registry_db)
+        registry_sync = sync_scheduler_registry(registry_db)
+        if registry_sync.get("status") == "conflict":
+            st.warning(
+                "Реестр Змеелова изменился одновременно в двух сеансах. "
+                "Фоновый планировщик не перезаписывал данные; обновите страницу и проверьте настройки."
+            )
     except Exception:
         # Registry sync must never interrupt the existing manual monitoring UI.
         st.caption("Фоновый планировщик пока не получил актуальный снимок реестра.")
