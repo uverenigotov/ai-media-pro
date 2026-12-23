@@ -44,6 +44,52 @@ def normalize_domain(value: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
+def ensure_assisted_snapshot_cache_schema(db_path: str | Path) -> None:
+    """Create the standalone ChatGPT snapshot cache before any read or write."""
+    with _connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS serp_assisted_snapshot_cache (
+                snapshot_id TEXT PRIMARY KEY,
+                business_slug TEXT NOT NULL DEFAULT '',
+                query_text TEXT NOT NULL DEFAULT '',
+                location_name TEXT NOT NULL DEFAULT '',
+                country_code TEXT NOT NULL DEFAULT '',
+                search_engine TEXT NOT NULL DEFAULT '',
+                language TEXT NOT NULL DEFAULT '',
+                provider TEXT NOT NULL DEFAULT 'chatgpt_assisted',
+                status TEXT NOT NULL DEFAULT 'partial',
+                captured_at TEXT NOT NULL,
+                reliability TEXT NOT NULL DEFAULT 'unverified_assistant_observation',
+                organic_count INTEGER NOT NULL DEFAULT 0,
+                ad_count INTEGER NOT NULL DEFAULT 0,
+                raw_snapshot_json TEXT NOT NULL DEFAULT '{}',
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                cached_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS serp_assisted_snapshot_cache_results (
+                result_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                snapshot_id TEXT NOT NULL,
+                result_type TEXT NOT NULL CHECK(result_type IN ('organic','ad')),
+                position INTEGER,
+                domain TEXT NOT NULL DEFAULT '',
+                result_url TEXT NOT NULL DEFAULT '',
+                result_title TEXT NOT NULL DEFAULT '',
+                snippet TEXT NOT NULL DEFAULT '',
+                ad_text TEXT NOT NULL DEFAULT '',
+                advertiser TEXT NOT NULL DEFAULT '',
+                display_url TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                UNIQUE(snapshot_id, result_type, position, result_url),
+                FOREIGN KEY(snapshot_id) REFERENCES serp_assisted_snapshot_cache(snapshot_id)
+                    ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_serp_assisted_cache_time
+                ON serp_assisted_snapshot_cache(captured_at DESC);
+            """
+        )
+
+
 def ensure_competitor_schema(db_path: str | Path) -> None:
     from .query_registry import ensure_query_schema
 
@@ -115,6 +161,7 @@ def ensure_competitor_schema(db_path: str | Path) -> None:
             "CREATE INDEX IF NOT EXISTS idx_competitor_runs_target_time "
             "ON serp_competitor_runs(target_id, checked_at)"
         )
+    ensure_assisted_snapshot_cache_schema(db_path)
 
 
 def upsert_competitor(
@@ -613,45 +660,6 @@ def cache_neon_assisted_snapshots(
     imported = 0
     duplicates = 0
     with _connect(db_path) as conn:
-        conn.executescript("""
-        CREATE TABLE IF NOT EXISTS serp_assisted_snapshot_cache (
-            snapshot_id TEXT PRIMARY KEY,
-            business_slug TEXT NOT NULL DEFAULT '',
-            query_text TEXT NOT NULL DEFAULT '',
-            location_name TEXT NOT NULL DEFAULT '',
-            country_code TEXT NOT NULL DEFAULT '',
-            search_engine TEXT NOT NULL DEFAULT '',
-            language TEXT NOT NULL DEFAULT '',
-            provider TEXT NOT NULL DEFAULT 'chatgpt_assisted',
-            status TEXT NOT NULL DEFAULT 'partial',
-            captured_at TEXT NOT NULL,
-            reliability TEXT NOT NULL DEFAULT 'unverified_assistant_observation',
-            organic_count INTEGER NOT NULL DEFAULT 0,
-            ad_count INTEGER NOT NULL DEFAULT 0,
-            raw_snapshot_json TEXT NOT NULL DEFAULT '{}',
-            metadata_json TEXT NOT NULL DEFAULT '{}',
-            cached_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS serp_assisted_snapshot_cache_results (
-            result_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            snapshot_id TEXT NOT NULL,
-            result_type TEXT NOT NULL CHECK(result_type IN ('organic','ad')),
-            position INTEGER,
-            domain TEXT NOT NULL DEFAULT '',
-            result_url TEXT NOT NULL DEFAULT '',
-            result_title TEXT NOT NULL DEFAULT '',
-            snippet TEXT NOT NULL DEFAULT '',
-            ad_text TEXT NOT NULL DEFAULT '',
-            advertiser TEXT NOT NULL DEFAULT '',
-            display_url TEXT NOT NULL DEFAULT '',
-            raw_json TEXT NOT NULL DEFAULT '{}',
-            UNIQUE(snapshot_id, result_type, position, result_url),
-            FOREIGN KEY(snapshot_id) REFERENCES serp_assisted_snapshot_cache(snapshot_id)
-                ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_serp_assisted_cache_time
-            ON serp_assisted_snapshot_cache(captured_at DESC);
-        """)
         for entry in snapshots:
             target = entry.get("target") or {}
             snapshot = entry.get("snapshot") or {}
