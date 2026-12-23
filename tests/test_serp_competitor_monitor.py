@@ -83,6 +83,10 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_domain("not a domain")
 
+    def test_rejects_whitespace_padded_hostname(self):
+        with self.assertRaises(ValueError):
+            normalize_domain("https:// example.ru")
+
     def test_records_organic_and_ad_history_for_same_competitor(self):
         organic_id = record_competitor_observation(
             self.db_path, target_id=self.target_id, result_type="organic",
@@ -157,8 +161,7 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 }],
                 "ads": [],
             },
-            "provider": "chatgpt_assisted",
-            "reliability": "unverified_assistant_observation",
+            "provider": "chatgpt_assisted",            "reliability": "unverified_assistant_observation",
         }
         from serp_monitor.competitor_monitor import cache_neon_assisted_snapshots
         result = cache_neon_assisted_snapshots(self.db_path, [entry])
