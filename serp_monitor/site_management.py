@@ -51,7 +51,8 @@ def _ensure_project_query_pairs(db_path: str | Path) -> int:
         counterpart = next(
             (
                 item for item in targets
-                if item["keyword"].strip().casefold() == target["keyword"].strip().casefold()
+                if int(item["business_id"]) == int(target["business_id"])
+                and item["keyword"].strip().casefold() == target["keyword"].strip().casefold()
                 and item["location_name"] == target["location_name"]
                 and item["country_code"] == target["country_code"]
                 and item["provider_region_id"] == target["provider_region_id"]
