@@ -38,18 +38,18 @@ def build_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
         businesses = _rows(raw, """
             SELECT business_id, slug, name, website, category, region,
                    is_active, created_at, updated_at
-            FROM serp_businesses WHERE is_active=1 ORDER BY business_id
+            FROM serp_businesses ORDER BY business_id
         """)
         sites = _rows(raw, """
             SELECT site_id, business_id, url, label, site_type, priority,
                    is_primary, is_active, created_at, updated_at
-            FROM serp_business_sites WHERE is_active=1 ORDER BY site_id
+            FROM serp_business_sites ORDER BY site_id
         """)
         targets = _rows(raw, """
             SELECT target_id, business_id, keyword, location_name, country_code,
                    provider_region_id, search_engine, language, is_active,
                    created_at, updated_at
-            FROM serp_query_targets WHERE is_active=1 ORDER BY target_id
+            FROM serp_query_targets ORDER BY target_id
         """)
         common_queries = _rows(raw, """
             SELECT target_id, created_at FROM serp_project_common_queries
@@ -64,23 +64,6 @@ def build_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
             FROM serp_site_query_assignments ORDER BY site_id, target_id, assignment_scope
         """)
 
-    active_business_ids = {int(row["business_id"]) for row in businesses}
-    active_site_ids = {
-        int(row["site_id"]) for row in sites
-        if int(row["business_id"]) in active_business_ids
-    }
-    sites = [row for row in sites if int(row["business_id"]) in active_business_ids]
-    targets = [row for row in targets if int(row["business_id"]) in active_business_ids]
-    common_queries = [
-        row for row in common_queries
-        if any(int(target["target_id"]) == int(row["target_id"]) for target in targets)
-    ]
-    site_settings = [row for row in site_settings if int(row["site_id"]) in active_site_ids]
-    assignments = [
-        row for row in assignments
-        if int(row["site_id"]) in active_site_ids
-        and any(int(target["target_id"]) == int(row["target_id"]) for target in targets)
-    ]
     return {
         "schema_version": REGISTRY_SCHEMA_VERSION,
         "captured_at": _now(),
