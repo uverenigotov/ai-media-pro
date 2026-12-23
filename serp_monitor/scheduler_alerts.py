@@ -254,6 +254,8 @@ def send_telegram_digest(
     if current:
         chunks.append(current)
 
+    event_ids = [str(row["event_id"]) for row in events]
+    placeholders = ",".join("?" for _ in event_ids)
     try:
         for chunk in chunks:
             body = json.dumps({"chat_id": chat_id, "text": chunk}, ensure_ascii=False).encode("utf-8")
@@ -268,17 +270,15 @@ def send_telegram_digest(
                 if not response_payload.get("ok"):
                     raise ValueError("Telegram API rejected the notification")
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        with connect(db_path) as conn:
-            conn.execute("""
-                UPDATE zmeelov_serp_notifications
-                SET delivery_status='error', delivery_error=?
-                WHERE delivery_status='pending'
-            """, (type(exc).__name__,))
+        if event_ids:
+            with connect(db_path) as conn:
+                conn.execute(
+                    f"UPDATE zmeelov_serp_notifications SET delivery_status='error', delivery_error=? WHERE event_id IN ({placeholders})",
+                    (type(exc).__name__, *event_ids),
+                )
         return {"status": "error", "sent_events": 0, "error_type": type(exc).__name__}
 
-    event_ids = [str(row["event_id"]) for row in events]
     if event_ids:
-        placeholders = ",".join("?" for _ in event_ids)
         with connect(db_path) as conn:
             conn.execute(
                 f"UPDATE zmeelov_serp_notifications SET delivery_status='sent', delivered_at=?, delivery_error='' WHERE event_id IN ({placeholders})",
