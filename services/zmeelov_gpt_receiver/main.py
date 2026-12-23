@@ -283,12 +283,35 @@ def _persist(payload):
             "organic_count": len(organic), "ad_count": len(ads), "stored_in": "neon"}
 
 
+def _log_event(event, **fields):
+    """Emit safe structured diagnostics; never include credentials or snapshot payloads."""
+    record = {
+        "service": "zmeelov-gpt-receiver",
+        "event": str(event),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    record.update(fields)
+    print(json.dumps(record, ensure_ascii=False, default=str), flush=True)
+
+
+def _check_database():
+    dsn = os.environ.get("DATABASE_URL")
+    if not dsn:
+        raise RuntimeError("Neon DATABASE_URL is unavailable")
+    conn = PgWire(dsn).connect()
+    try:
+        return conn.query("SELECT 1")
+    finally:
+        conn.close()
+
+
 async def app(scope, receive, send):
     if scope["type"] != "http":
         return
     method = scope.get("method", "GET")
     path = scope.get("path", "/")
     headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+
     async def respond(status, obj):
         body = json.dumps(obj, ensure_ascii=False).encode()
         await send({"type": "http.response.start", "status": status,
@@ -296,38 +319,76 @@ async def app(scope, receive, send):
                                 (b"content-length", str(len(body)).encode()),
                                 (b"cache-control", b"no-store")]})
         await send({"type": "http.response.body", "body": body})
+
     if method == "GET" and path in ("/", "/health"):
-        await respond(200, {"ok": True, "service": "zmeelov-gpt-receiver", "region": "Neon branch region"})
+        try:
+            _check_database()
+            _log_event("health_ok", database="ok")
+            await respond(200, {
+                "ok": True, "service": "zmeelov-gpt-receiver",
+                "region": "Neon production branch", "database": "ok",
+            })
+        except Exception as exc:
+            _log_event("health_failed", database="unavailable",
+                       error_type=type(exc).__name__, detail=str(exc)[:160])
+            await respond(503, {
+                "ok": False, "service": "zmeelov-gpt-receiver",
+                "database": "unavailable", "error": type(exc).__name__,
+            })
         return
+
     if method != "POST" or path != "/v1/snapshots":
         await respond(404, {"ok": False, "error": "not_found"})
         return
+
+    request_id = uuid.uuid4().hex[:12]
     expected = os.environ.get("ZMELOV_RECEIVER_TOKEN", "")
     supplied = headers.get("authorization", "")
     if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
-        await respond(401, {"ok": False, "error": "unauthorized"})
+        _log_event("snapshot_auth_rejected", request_id=request_id)
+        await respond(401, {"ok": False, "error": "unauthorized", "request_id": request_id})
         return
+
     chunks = []
     size = 0
     while True:
         event = await receive()
         if event["type"] == "http.disconnect":
+            _log_event("snapshot_client_disconnected", request_id=request_id)
             return
         chunk = event.get("body", b"")
         size += len(chunk)
         if size > MAX_BODY:
-            await respond(413, {"ok": False, "error": "payload_too_large"})
+            _log_event("snapshot_payload_too_large", request_id=request_id, body_bytes=size)
+            await respond(413, {"ok": False, "error": "payload_too_large", "request_id": request_id})
             return
         chunks.append(chunk)
         if not event.get("more_body"):
             break
+
     try:
         payload = json.loads(b"".join(chunks))
         if not isinstance(payload, dict) or not isinstance(payload.get("target"), dict) or not isinstance(payload.get("snapshot"), dict):
             raise ValueError("Expected object with target and snapshot")
         result = _persist(payload)
+        event_name = "snapshot_duplicate" if result.get("duplicate") else "snapshot_saved"
+        _log_event(
+            event_name, request_id=request_id,
+            snapshot_id=result.get("snapshot_id"),
+            organic_count=result.get("organic_count", 0),
+            ad_count=result.get("ad_count", 0),
+            stored_in=result.get("stored_in", "neon"),
+        )
+        result["request_id"] = request_id
         await respond(201, result)
     except (ValueError, KeyError, TypeError) as exc:
-        await respond(400, {"ok": False, "error": str(exc)[:240]})
+        _log_event("snapshot_rejected", request_id=request_id,
+                   error_type=type(exc).__name__, detail=str(exc)[:160])
+        await respond(400, {"ok": False, "error": str(exc)[:240], "request_id": request_id})
     except Exception as exc:
-        await respond(503, {"ok": False, "error": "storage_unavailable", "detail": str(exc)[:160]})
+        _log_event("snapshot_storage_failed", request_id=request_id,
+                   error_type=type(exc).__name__, detail=str(exc)[:160])
+        await respond(503, {
+            "ok": False, "error": "storage_unavailable",
+            "detail": str(exc)[:160], "request_id": request_id,
+        })
