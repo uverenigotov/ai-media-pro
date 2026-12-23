@@ -88,6 +88,43 @@ def select_due_targets(
     return ordered[:max(0, int(limit))]
 
 
+def _target_pair_key(target: dict[str, Any]) -> tuple[str, ...]:
+    return (
+        str(target.get("business_id") or target.get("business_slug") or ""),
+        str(target.get("keyword") or "").strip().casefold(),
+        str(target.get("location_name") or "").strip().casefold(),
+        str(target.get("country_code") or "").strip().upper(),
+        str(target.get("provider_region_id") or "").strip(),
+        str(target.get("language") or "ru").strip().lower(),
+    )
+
+
+def select_due_target_groups(
+    targets: list[dict[str, Any]],
+    last_checked: dict[str, str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Select complete Google/Yandex pairs so one engine is not split into another cycle."""
+    groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for target in targets:
+        groups.setdefault(_target_pair_key(target), []).append(target)
+
+    ordered_groups = sorted(
+        groups.values(),
+        key=lambda group: (
+            min((last_checked.get(_target_key(item), "") for item in group), default=""),
+            _target_pair_key(group[0]),
+        ),
+    )
+    selected: list[dict[str, Any]] = []
+    cap = max(0, int(limit))
+    for group in ordered_groups:
+        if len(selected) + len(group) > cap:
+            continue
+        selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
+    return selected
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -318,7 +355,7 @@ def run_scheduled_cycle(
             and int(row["target_id"]) in assigned_target_ids
         ]
         last_checked = _latest_snapshot_map(db_path)
-        due = select_due_targets(targets, last_checked, settings["max_requests_per_cycle"])
+        due = select_due_target_groups(targets, last_checked, settings["max_requests_per_cycle"])
         scan = scan_fn or scan_competitor_target
         results: list[dict[str, Any]] = []
         xmlstock_requests = 0
