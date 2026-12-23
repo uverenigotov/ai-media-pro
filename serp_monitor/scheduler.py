@@ -38,6 +38,11 @@ def _nonnegative_float(value: Any, default: float) -> float:
     return max(0.0, parsed)
 
 
+def _positive_float(value: Any, default: float) -> float:
+    parsed = _nonnegative_float(value, default)
+    return parsed if parsed > 0 else default
+
+
 def scheduler_settings(env: Any = None) -> dict[str, Any]:
     source = env if env is not None else os.environ
     getter = source.get
@@ -50,7 +55,7 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
             _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_DAY"), DEFAULT_MAX_REQUESTS_PER_DAY),
             DEFAULT_MAX_REQUESTS_PER_DAY,
         ),
-        "xmlstock_cost_per_1000_rub": _nonnegative_float(
+        "xmlstock_cost_per_1000_rub": _positive_float(
             getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
         ),
