@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import idna
 import os
 import re
 import sqlite3
@@ -43,8 +44,10 @@ def normalize_domain(value: str) -> str:
         host = raw_host.rstrip(".")
         if not host or "." not in host or any(ch.isspace() for ch in host):
             raise ValueError("Не удалось определить домен. Пример: https://example.ru")
-        host = host.encode("idna").decode("ascii").lower()
-    except UnicodeError as exc:
+        host = idna.encode(
+            host, uts46=True, transitional=False, std3_rules=True
+        ).decode("ascii").lower()
+    except (UnicodeError, idna.IDNAError) as exc:
         raise ValueError("Домен содержит недопустимые символы.") from exc
     except ValueError as exc:
         if str(exc) == "Не удалось определить домен. Пример: https://example.ru":
