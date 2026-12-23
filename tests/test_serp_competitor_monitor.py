@@ -63,6 +63,22 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         self.assertEqual(normalize_domain("https://www.example.ru/path"), "example.ru")
         self.assertEqual(normalize_domain("example.ru"), "example.ru")
 
+    def test_normalizes_internationalized_domain_from_xmlstock_url(self):
+        url = "https://www.пример.рф/ремонт"
+        expected = "xn--e1afmkfd.xn--p1ai"
+        self.assertEqual(normalize_domain(url), expected)
+
+        observation_id = record_competitor_observation(
+            self.db_path, target_id=self.target_id, result_type="organic",
+            website=url, position=4, source="xmlstock_yandex",
+            page_url=url, result_title="Пример",
+        )
+        history = list_competitor_observations(
+            self.db_path, target_id=self.target_id
+        )
+        saved = next(row for row in history if row["observation_id"] == observation_id)
+        self.assertEqual(saved["canonical_domain"], expected)
+
     def test_rejects_invalid_domain(self):
         with self.assertRaises(ValueError):
             normalize_domain("not a domain")
