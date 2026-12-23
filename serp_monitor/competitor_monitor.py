@@ -35,8 +35,14 @@ def normalize_domain(value: str) -> str:
     if not raw:
         raise ValueError("Укажите URL или домен конкурента.")
     candidate = raw if "://" in raw else f"https://{raw}"
-    parsed = urlsplit(candidate)
-    host = (parsed.hostname or "").lower().rstrip(".")
+    try:
+        parsed = urlsplit(candidate)
+        host = (parsed.hostname or "").rstrip(".")
+        # Convert Cyrillic and other internationalized hostnames to their
+        # canonical ASCII IDNA form before applying the existing validation.
+        host = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        raise ValueError("Не удалось определить корректный домен. Пример: https://example.ru")
     if not host or "." not in host or any(ch.isspace() for ch in host):
         raise ValueError("Не удалось определить домен. Пример: https://example.ru")
     if re.fullmatch(r"[a-z0-9.-]+", host) is None:
