@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import idna
 import os
 import re
 import sqlite3
@@ -35,11 +36,25 @@ def normalize_domain(value: str) -> str:
     if not raw:
         raise ValueError("Укажите URL или домен конкурента.")
     candidate = raw if "://" in raw else f"https://{raw}"
-    parsed = urlsplit(candidate)
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not host or "." not in host or any(ch.isspace() for ch in host):
-        raise ValueError("Не удалось определить домен. Пример: https://example.ru")
-    if re.fullmatch(r"[a-z0-9.-]+", host) is None:
+    try:
+        parsed = urlsplit(candidate)
+        raw_host = parsed.hostname or ""
+        if raw_host != raw_host.strip():
+            raise ValueError("Домен содержит недопустимые символы.")
+        host = raw_host.rstrip(".")
+        if not host or "." not in host or any(ch.isspace() for ch in host):
+            raise ValueError("Не удалось определить домен. Пример: https://example.ru")
+        host = idna.encode(
+            host, uts46=True, transitional=False, std3_rules=True
+        ).decode("ascii").lower()
+    except (UnicodeError, idna.IDNAError) as exc:
+        raise ValueError("Домен содержит недопустимые символы.") from exc
+    except ValueError as exc:
+        if str(exc) == "Не удалось определить домен. Пример: https://example.ru":
+            raise
+        raise ValueError("Домен содержит недопустимые символы.") from exc
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if re.fullmatch(rf"(?:{label}\.)+{label}", host) is None:
         raise ValueError("Домен содержит недопустимые символы.")
     return host[4:] if host.startswith("www.") else host
 
