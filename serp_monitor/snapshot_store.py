@@ -65,8 +65,22 @@ def ensure_serp_snapshot_schema(db_path):
         CREATE INDEX IF NOT EXISTS idx_serp_owned_site_time ON serp_owned_site_observations(site_id,checked_at DESC);
         """)
 
-def _owned_sites(conn,business_id):
-    rows=conn.execute("SELECT site_id,url FROM serp_business_sites WHERE business_id=? AND is_active=1",(int(business_id),)).fetchall()
+def _owned_sites(conn,business_id,target_id=None):
+    assignment_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='serp_site_query_assignments'"
+    ).fetchone()
+    if target_id is not None and assignment_table:
+        rows=conn.execute(
+            """SELECT s.site_id,s.url FROM serp_business_sites s
+               JOIN serp_site_query_assignments a ON a.site_id=s.site_id
+               WHERE s.business_id=? AND s.is_active=1 AND a.target_id=?""",
+            (int(business_id),int(target_id))
+        ).fetchall()
+    else:
+        rows=conn.execute(
+            "SELECT site_id,url FROM serp_business_sites WHERE business_id=? AND is_active=1",
+            (int(business_id),)
+        ).fetchall()
     return [{"site_id":int(r["site_id"]),"url":r["url"],"domain":_domain(r["url"])} for r in rows]
 
 def _owned_match(domain,sites):
@@ -92,7 +106,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
     snapshot_id=uuid.uuid4().hex; captured=str(snapshot.get("checked_at") or _now())
     organic=list(snapshot.get("organic") or []); ads=list(snapshot.get("ads") or [])
     with _connect(db_path) as conn:
-        sites=_owned_sites(conn,int(target["business_id"]))
+        sites=_owned_sites(conn,int(target["business_id"]),int(target["target_id"]))
         conn.execute("""INSERT INTO serp_snapshot_headers
         (snapshot_id,target_id,captured_at,provider,status,query_text,location_name,country_code,
          search_engine,language,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json)
@@ -143,7 +157,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
         for idx,item in enumerate(items,1):
             url=str(item.get("url") or "").strip(); domain=_domain(url)
             if not url or not domain: continue
-            if kind=="organic" and _owned_match(domain,_owned_sites_for_target(db_path,int(target["business_id"]))): continue
+            if kind=="organic" and _owned_match(domain,sites): continue
             try: pos=int(item.get("position") or idx)
             except (TypeError,ValueError): pos=idx
             record_competitor_observation(db_path,target_id=int(target["target_id"]),result_type=kind,
@@ -157,7 +171,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
       metadata={"snapshot_id":snapshot_id,"raw_result_count":snapshot.get("raw_result_count",len(organic)+len(ads)),
       "warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {},"region_id":snapshot.get("region_id","")})
     from .neon_history import mirror_snapshot, mirror_run
-    sites=_owned_sites_for_target(db_path,int(target["business_id"]))
+    sites=_owned_sites_for_target(db_path,int(target["business_id"]),int(target["target_id"]))
     neon_snapshot=mirror_snapshot(db_path,snapshot_id=snapshot_id,target=target,snapshot=snapshot,
       provider=provider,status=status,owned_sites=sites,metadata={"warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {}})
     neon_run=mirror_run(db_path,run_key=run_key,target=target,provider=provider,status=status,
@@ -178,7 +192,7 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
     snapshot_id=uuid.uuid4().hex; captured=str(snapshot.get("checked_at") or _now())
     organic=list(snapshot.get("organic") or []); ads=list(snapshot.get("ads") or [])
     with _connect(db_path) as conn:
-        sites=_owned_sites(conn,int(target["business_id"]))
+        sites=_owned_sites(conn,int(target["business_id"]),int(target["target_id"]))
         conn.execute("""INSERT INTO serp_snapshot_headers
           (snapshot_id,target_id,captured_at,provider,status,query_text,location_name,country_code,
            search_engine,language,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json)
@@ -240,8 +254,8 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
     return {"snapshot_id":snapshot_id,"reliability":"unverified_assistant_observation",
             "local_saved": True, "neon_sync": sync_status}
 
-def _owned_sites_for_target(db_path,business_id):
-    with _connect(db_path) as conn: return _owned_sites(conn,business_id)
+def _owned_sites_for_target(db_path,business_id,target_id=None):
+    with _connect(db_path) as conn: return _owned_sites(conn,business_id,target_id)
 
 def is_owned_site_url(db_path,business_id,url):
     domain=_domain(url)

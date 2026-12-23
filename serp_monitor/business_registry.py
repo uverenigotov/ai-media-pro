@@ -24,7 +24,8 @@ DEFAULT_BUSINESSES = (
     },
 )
 
-# Additional websites tracked under the existing ArmavirteleRemont business.
+# Existing configured websites for the two pre-existing projects.
+# New projects receive only their primary website; additional sites are added in the UI.
 DEFAULT_BUSINESS_SITES = (
     {
         "business_slug": "vibe-coding",
@@ -206,14 +207,36 @@ def add_business_site(
         return int(row["site_id"])
 
 
-def list_business_sites(db_path: str | Path, business_id: int | None = None) -> list[dict[str, Any]]:
+def set_business_site_active(
+    db_path: str | Path,
+    site_id: int,
+    is_active: bool,
+) -> None:
+    """Pause or resume one website without deleting its settings or history."""
+    ensure_business_schema(db_path)
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE serp_business_sites SET is_active=?, updated_at=? WHERE site_id=?",
+            (int(bool(is_active)), _now(), int(site_id)),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("Сайт проекта не найден.")
+
+
+def list_business_sites(
+    db_path: str | Path,
+    business_id: int | None = None,
+    *,
+    include_inactive: bool = False,
+) -> list[dict[str, Any]]:
     """List independently tracked websites attached to a business."""
     ensure_business_schema(db_path)
-    clauses = ["s.is_active = 1"]
+    clauses = [] if include_inactive else ["s.is_active = 1"]
     params: list[Any] = []
     if business_id is not None:
         clauses.append("s.business_id = ?")
         params.append(int(business_id))
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     with _connect(db_path) as conn:
         rows = conn.execute(
             """
@@ -221,7 +244,7 @@ def list_business_sites(db_path: str | Path, business_id: int | None = None) -> 
                    b.category AS business_category, b.region AS business_region
             FROM serp_business_sites AS s
             JOIN serp_businesses AS b ON b.business_id = s.business_id
-            WHERE """ + " AND ".join(clauses) + "\nORDER BY b.name COLLATE NOCASE, s.priority, s.site_id",
+            """ + where + "\nORDER BY b.name COLLATE NOCASE, s.priority, s.site_id",
             params,
         ).fetchall()
     return [dict(row) for row in rows]
@@ -542,3 +565,8 @@ def render_business_registry(st, db_path: str | Path, campaigns: list[dict[str, 
         )
     else:
         st.info("Кампании пока не привязаны. После подключения чтения API сопоставим их с бизнесами.")
+
+    # Keep additional-site controls inside the existing Zmeelov business registry.
+    # The protected application entry point remains unchanged.
+    from .site_management import render_site_management
+    render_site_management(st, db_path)
