@@ -235,7 +235,7 @@ def load_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
 
 
 def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> None:
-    """Restore a Neon registry snapshot into an isolated worker SQLite database."""
+    """Restore registry settings without deleting existing SERP history."""
     from .site_management import ensure_site_management_schema
 
     if int(payload.get("schema_version", 0)) != REGISTRY_SCHEMA_VERSION:
@@ -244,24 +244,26 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
     path = Path(db_path)
     with sqlite3.connect(path) as conn:
         conn.execute("PRAGMA foreign_keys=ON")
-        # Clear dependent rows first. This file belongs to the isolated worker.
-        for table in (
-            "serp_site_query_assignments",
-            "serp_site_monitor_settings",
-            "serp_project_common_queries",
-            "serp_position_snapshots",
-            "serp_query_targets",
-            "serp_business_sites",
-            "serp_campaign_assignments",
-            "serp_businesses",
-        ):
-            conn.execute(f"DELETE FROM {table}")
+
+        # Keep historical snapshots and observations intact. Deactivate local
+        # configuration first, then upsert the exact state from the Neon snapshot.
+        conn.execute("UPDATE serp_businesses SET is_active=0")
+        conn.execute("UPDATE serp_business_sites SET is_active=0")
+        conn.execute("UPDATE serp_query_targets SET is_active=0")
+        conn.execute("DELETE FROM serp_site_query_assignments")
+        conn.execute("DELETE FROM serp_site_monitor_settings")
+        conn.execute("DELETE FROM serp_project_common_queries")
 
         for row in payload.get("businesses", []):
             conn.execute("""
                 INSERT INTO serp_businesses
                     (business_id, slug, name, website, category, region, is_active, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(business_id) DO UPDATE SET
+                    slug=excluded.slug, name=excluded.name, website=excluded.website,
+                    category=excluded.category, region=excluded.region,
+                    is_active=excluded.is_active, created_at=excluded.created_at,
+                    updated_at=excluded.updated_at
             """, (
                 int(row["business_id"]), str(row["slug"]), str(row["name"]),
                 str(row.get("website") or ""), str(row.get("category") or ""),
@@ -274,6 +276,12 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                     (site_id, business_id, url, label, site_type, priority, is_primary,
                      is_active, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(site_id) DO UPDATE SET
+                    business_id=excluded.business_id, url=excluded.url,
+                    label=excluded.label, site_type=excluded.site_type,
+                    priority=excluded.priority, is_primary=excluded.is_primary,
+                    is_active=excluded.is_active, created_at=excluded.created_at,
+                    updated_at=excluded.updated_at
             """, (
                 int(row["site_id"]), int(row["business_id"]), str(row["url"]),
                 str(row.get("label") or ""), str(row.get("site_type") or "website"),
@@ -287,6 +295,13 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                     (target_id, business_id, keyword, location_name, country_code,
                      provider_region_id, search_engine, language, is_active, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(target_id) DO UPDATE SET
+                    business_id=excluded.business_id, keyword=excluded.keyword,
+                    location_name=excluded.location_name, country_code=excluded.country_code,
+                    provider_region_id=excluded.provider_region_id,
+                    search_engine=excluded.search_engine, language=excluded.language,
+                    is_active=excluded.is_active, created_at=excluded.created_at,
+                    updated_at=excluded.updated_at
             """, (
                 int(row["target_id"]), int(row["business_id"]), str(row["keyword"]),
                 str(row["location_name"]), str(row.get("country_code") or ""),
