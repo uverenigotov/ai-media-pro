@@ -47,7 +47,7 @@ def _positive_float(value: Any, default: float) -> float:
 def xmlstock_stop_reason(exc: Exception) -> str | None:
     if getattr(exc, "error_type", "") != "XMLstockAPIError":
         return None
-    match = re.search(r"\\(код\\s+(\\d+)\\)", str(exc), flags=re.IGNORECASE)
+    match = re.search(r"\(код\s+(\d+)\)", str(exc), flags=re.IGNORECASE)
     if not match:
         return None
     return {
