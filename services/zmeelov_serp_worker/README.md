@@ -54,6 +54,8 @@ Streamlit хранит редактируемый реестр проектов,
 - `ZMELOV_MAX_REQUESTS_PER_DAY=22`
 - `XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB=25`
 - `ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB=0.55`
+- `ZMELOV_COMPETITOR_ALERT_MIN_SHIFT=3`
+- `ZMELOV_TELEGRAM_BOT_TOKEN` и `ZMELOV_TELEGRAM_CHAT_ID` — если нужна отправка в Telegram через существующего бота.
 
 Не вставляйте секреты в архив, GitHub или логи. Значения из Streamlit Secrets автоматически в Yandex Cloud Function не переносятся — добавьте их отдельно в защищённые переменные функции.
 
