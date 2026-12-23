@@ -46,7 +46,9 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(settings["max_requests_per_cycle"], 11)
         self.assertEqual(settings["max_requests_per_day"], 22)
         self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
-        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 20.0)
+        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
+        higher_price = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "50"})
+        self.assertEqual(higher_price["xmlstock_cost_per_1000_rub"], 50.0)
 
     def test_xmlstock_daily_budget_cannot_be_raised_above_hard_cap(self):
         settings = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
