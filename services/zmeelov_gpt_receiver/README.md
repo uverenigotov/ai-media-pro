@@ -1,6 +1,6 @@
 # Zmeelov GPT receiver
 
-Separate authenticated Neon Function for importing assistant-prepared SERP observations.
+Separate authenticated Neon Function for importing source-attributed SERP observations from GPT, screenshots, and other sources.
 
 - `GET /health`: liveness only; no secrets or database details.
 - `POST /v1/snapshots`: authenticated JSON import.
@@ -22,6 +22,8 @@ Payload:
     "search_engine": "google",
     "language": "ru"
   },
+  "source": { "name": "Google", "type": "browser_observation", "url": "https://www.google.com/search?q=example" },
+  "metadata": { "device": "desktop" },
   "snapshot": {
     "checked_at": "2026-12-23T09:00:00+03:00",
     "organic": [{"position": 1, "url": "https://example.com", "title": "Example", "snippet": ""}],

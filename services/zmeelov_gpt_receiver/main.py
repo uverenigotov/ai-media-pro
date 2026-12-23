@@ -32,6 +32,17 @@ def _domain(url):
     return host[4:] if host.startswith("www.") else host
 
 
+def _has_observed_result(item):
+    if not isinstance(item, dict):
+        return False
+    if str(item.get("url") or "").strip():
+        return True
+    return any(
+        str(item.get(field) or "").strip()
+        for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
+    )
+
+
 def _target_key(target):
     fields = (
         str(target.get("business_slug") or ""),
@@ -42,6 +53,23 @@ def _target_key(target):
         str(target.get("language") or ""),
     )
     return hashlib.sha256("\x1f".join(fields).encode()).hexdigest()
+
+
+def _build_import_metadata(payload):
+    """Preserve source provenance and optional raw input without changing SERP tables."""
+    source = payload.get("source") or {}
+    extra = payload.get("metadata") or {}
+    if not isinstance(source, dict):
+        raise ValueError("source must be an object")
+    if not isinstance(extra, dict):
+        raise ValueError("metadata must be an object")
+    metadata = dict(extra)
+    metadata["collection_method"] = "chatgpt_receiver"
+    metadata["reliability"] = "unverified_assistant_observation"
+    metadata["source"] = source
+    if "raw_snapshot" in payload:
+        metadata["raw_snapshot"] = payload.get("raw_snapshot")
+    return metadata
 
 
 class PgWire:
@@ -178,11 +206,9 @@ def _persist(payload):
     run_key = uuid.uuid4().hex
     target_key = _target_key(target)
     provider = "chatgpt_assisted"
-    metadata = json.dumps({
-        "collection_method": "chatgpt_receiver",
-        "reliability": "unverified_assistant_observation",
-        "note": "GPT observation; not a provider-measured SERP result."
-    }, ensure_ascii=False)
+    import_metadata = _build_import_metadata(payload)
+    import_metadata["note"] = "Assistant-assisted observation; not a provider-measured SERP result."
+    metadata = json.dumps(import_metadata, ensure_ascii=False, default=str)
     conn = PgWire(dsn).connect()
     try:
         conn.query("BEGIN")
@@ -205,8 +231,8 @@ def _persist(payload):
         for kind, items in (("organic", organic), ("ad", ads)):
             for index, item in enumerate(items, 1):
                 url = str(item.get("url") or "").strip()
-                domain = _domain(url)
-                if not url or not domain:
+                domain = _domain(url) if url else str(item.get("domain") or "").lower().removeprefix("www.")
+                if not _has_observed_result(item):
                     continue
                 try:
                     position = int(item.get("position") or index)
