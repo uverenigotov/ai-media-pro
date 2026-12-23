@@ -44,6 +44,23 @@ def _target_key(target):
     return hashlib.sha256("\x1f".join(fields).encode()).hexdigest()
 
 
+def _build_import_metadata(payload):
+    """Preserve source provenance and optional raw input without changing SERP tables."""
+    source = payload.get("source") or {}
+    extra = payload.get("metadata") or {}
+    if not isinstance(source, dict):
+        raise ValueError("source must be an object")
+    if not isinstance(extra, dict):
+        raise ValueError("metadata must be an object")
+    metadata = dict(extra)
+    metadata["collection_method"] = "chatgpt_receiver"
+    metadata["reliability"] = "unverified_assistant_observation"
+    metadata["source"] = source
+    if "raw_snapshot" in payload:
+        metadata["raw_snapshot"] = payload.get("raw_snapshot")
+    return metadata
+
+
 class PgWire:
     """Small stdlib-only PostgreSQL SCRAM-SHA-256 client for Neon Function runtime."""
     def __init__(self, dsn):
@@ -178,11 +195,9 @@ def _persist(payload):
     run_key = uuid.uuid4().hex
     target_key = _target_key(target)
     provider = "chatgpt_assisted"
-    metadata = json.dumps({
-        "collection_method": "chatgpt_receiver",
-        "reliability": "unverified_assistant_observation",
-        "note": "GPT observation; not a provider-measured SERP result."
-    }, ensure_ascii=False)
+    import_metadata = _build_import_metadata(payload)
+    import_metadata["note"] = "Assistant-assisted observation; not a provider-measured SERP result."
+    metadata = json.dumps(import_metadata, ensure_ascii=False, default=str)
     conn = PgWire(dsn).connect()
     try:
         conn.query("BEGIN")
