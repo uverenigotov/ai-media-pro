@@ -123,9 +123,9 @@ def record_scheduler_notification(
     data = dict(payload or {})
     target_key = str(data.get("target_key") or "system")
     entity = str(data.get("entity") or event_type)
-    event_id = hashlib.sha256(
-        "|".join((run_id, event_type, entity, message)).encode("utf-8")
-    ).hexdigest()
+    dedupe_key = str(data.get("dedupe_key") or "")
+    event_id_source = dedupe_key or "|".join((run_id, event_type, entity, message))
+    event_id = hashlib.sha256(event_id_source.encode("utf-8")).hexdigest()
     from publishing.store import connect
 
     with connect(db_path) as conn:
