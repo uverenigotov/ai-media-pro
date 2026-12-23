@@ -54,6 +54,7 @@ Streamlit хранит редактируемый реестр проектов,
 - `ZMELOV_MAX_REQUESTS_PER_DAY=22`
 - `XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB=25`
 - `ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB=0.55`
+- `ZMELOV_ALLOW_YANDEX_SEARCH_API=true` — только если отдельно разрешено использовать резервный Yandex Search API в расписании; по умолчанию worker принудительно использует XMLstock.
 - `ZMELOV_COMPETITOR_ALERT_MIN_SHIFT=3`
 - `ZMELOV_SERPER_TOTAL_REQUEST_LIMIT=2500` — накопительный предел Serper.
 - `ZMELOV_SERPAPI_MONTHLY_REQUEST_LIMIT=250` — месячный предел SerpApi.
