@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,8 @@ DEFAULT_MAX_REQUESTS_PER_DAY = 22
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
 # Conservative ceiling: 22 Yandex Live requests/day at the public Basic rate.
 DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
+DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 2500
+DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT = 250
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -43,6 +46,23 @@ def _positive_float(value: Any, default: float) -> float:
     return parsed if parsed > 0 else default
 
 
+def xmlstock_stop_reason(exc: Exception) -> str | None:
+    if getattr(exc, "error_type", "") != "XMLstockAPIError":
+        return None
+    match = re.search(r"\(код\s+(\d+)\)", str(exc), flags=re.IGNORECASE)
+    if not match:
+        return None
+    return {
+        "200": "insufficient_balance",
+        "32": "provider_daily_limit",
+        "31": "invalid_user_id",
+        "42": "invalid_api_key",
+        "55": "provider_rate_limit",
+        "101": "provider_unavailable",
+        "110": "no_free_channels",
+    }.get(match.group(1))
+
+
 def scheduler_settings(env: Any = None) -> dict[str, Any]:
     source = env if env is not None else os.environ
     getter = source.get
@@ -55,13 +75,30 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
             _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_DAY"), DEFAULT_MAX_REQUESTS_PER_DAY),
             DEFAULT_MAX_REQUESTS_PER_DAY,
         ),
-        "xmlstock_cost_per_1000_rub": _positive_float(
-            getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
+        "xmlstock_cost_per_1000_rub": max(
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
+            _positive_float(
+                getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
+                DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
+            ),
         ),
-        "xmlstock_daily_budget_rub": _nonnegative_float(
-            getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+        "xmlstock_daily_budget_rub": min(
+            _nonnegative_float(
+                getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+                DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+            ),
             DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+        ),
+        "competitor_alert_min_shift": _positive_int(
+            getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
+        ),
+        "serper_total_request_limit": min(
+            _positive_int(getter("ZMELOV_SERPER_TOTAL_REQUEST_LIMIT"), DEFAULT_SERPER_TOTAL_REQUEST_LIMIT),
+            DEFAULT_SERPER_TOTAL_REQUEST_LIMIT,
+        ),
+        "serpapi_monthly_request_limit": min(
+            _positive_int(getter("ZMELOV_SERPAPI_MONTHLY_REQUEST_LIMIT"), DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT),
+            DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT,
         ),
     }
 
@@ -174,6 +211,14 @@ def _ensure_scheduler_tables(db_path: str | Path) -> None:
                 report_json TEXT NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS zmeelov_serp_scheduler_google_usage (
+                provider TEXT NOT NULL,
+                usage_period TEXT NOT NULL,
+                requests_total INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(provider, usage_period)
+            )
+        """)
 
 
 def _claim_run(db_path: str | Path, run_id: str, run_date: str) -> bool:
@@ -197,6 +242,9 @@ def _reserve_request(
     cost_per_request: float,
     max_requests_per_day: int,
     xmlstock_daily_budget_rub: float,
+    google_provider: str | None = None,
+    google_usage_period: str | None = None,
+    google_request_limit: int = 0,
 ) -> tuple[bool, str]:
     """Reserve usage before an outbound request; failures still count conservatively."""
     from publishing.store import connect
@@ -214,6 +262,19 @@ def _reserve_request(
         """, (usage_date,)).fetchone()
         requests_total = int(row["requests_total"] or 0)
         spent = float(row["estimated_cost_rub"] or 0)
+        if google_provider and google_usage_period and google_request_limit > 0:
+            conn.execute("""
+                INSERT INTO zmeelov_serp_scheduler_google_usage
+                    (provider, usage_period, requests_total)
+                VALUES (?, ?, 0)
+                ON CONFLICT(provider, usage_period) DO NOTHING
+            """, (google_provider, google_usage_period))
+            google_row = conn.execute("""
+                SELECT requests_total FROM zmeelov_serp_scheduler_google_usage
+                WHERE provider=? AND usage_period=? FOR UPDATE
+            """, (google_provider, google_usage_period)).fetchone()
+            if int(google_row["requests_total"] or 0) >= google_request_limit:
+                return False, "google_provider_limit"
         if requests_total >= max_requests_per_day:
             return False, "daily_request_limit"
         if is_xmlstock and spent + cost_per_request > xmlstock_daily_budget_rub + 1e-9:
@@ -225,6 +286,12 @@ def _reserve_request(
                 estimated_cost_rub=estimated_cost_rub+?
             WHERE usage_date=?
         """, (1 if is_xmlstock else 0, cost_per_request if is_xmlstock else 0.0, usage_date))
+        if google_provider and google_usage_period and google_request_limit > 0:
+            conn.execute("""
+                UPDATE zmeelov_serp_scheduler_google_usage
+                SET requests_total=requests_total+1
+                WHERE provider=? AND usage_period=?
+            """, (google_provider, google_usage_period))
     return True, "reserved"
 
 
@@ -275,12 +342,18 @@ def _finish_run(
 ) -> dict[str, Any]:
     from publishing.store import connect
 
+    google_provider_requests: dict[str, int] = {}
+    for item in results:
+        if item.get("attempted") and str(item.get("search_engine") or "").lower() == "google":
+            provider = str(item.get("provider") or "google_unknown")
+            google_provider_requests[provider] = google_provider_requests.get(provider, 0) + 1
     report = {
         "run_id": run_id,
         "created_at": _now_iso(),
         "status": status,
         "requests_total": len([item for item in results if item.get("attempted")]),
         "xmlstock_requests": xmlstock_requests,
+        "google_provider_requests": google_provider_requests,
         "estimated_xmlstock_cost_rub": round(estimated_cost_rub, 6),
         "results": results,
     }
@@ -314,11 +387,26 @@ def run_scheduled_cycle(
     """Run one capped Google/Yandex cycle from the registry mirrored to Neon."""
     from publishing.store import get_database_provider
     from .query_registry import list_query_targets
-    from .serp_providers import get_yandex_provider_name
+    from .serp_providers import get_google_provider_name, get_yandex_provider_name
+    from .scheduler_alerts import (
+        build_periodic_report,
+        collect_snapshot_notifications,
+        ensure_notification_schema,
+        latest_snapshot_id,
+        periodic_report_lines,
+        record_scheduler_notification,
+        send_telegram_digest,
+    )
 
     if get_database_provider() != "neon_postgresql":
         raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
-    source = secrets if secrets is not None else os.environ
+    source = dict(secrets if secrets is not None else os.environ)
+    allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
+    if (
+        str(source.get("YANDEX_SERP_PROVIDER") or "").strip().lower() == "yandex_search_api"
+        and not allow_yandex_search_api
+    ):
+        source["YANDEX_SERP_PROVIDER"] = "xmlstock"
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
@@ -332,6 +420,11 @@ def run_scheduled_cycle(
     try:
         registry = load_scheduler_registry(db_path)
         restore_scheduler_registry(registry, db_path)
+        try:
+            ensure_notification_schema(db_path)
+        except Exception:
+            # Notifications are best-effort; SERP collection must continue.
+            pass
         active_businesses = {
             int(row["business_id"])
             for row in registry.get("businesses", [])
@@ -360,16 +453,97 @@ def run_scheduled_cycle(
         xmlstock_requests = 0
         estimated_cost = 0.0
         blocked_by_daily_limit = False
-        xmlstock_balance_blocked = False
+        xmlstock_block_reason: str | None = None
+        xmlstock_budget_blocked = False
+        google_blocked_providers: set[str] = set()
+        notifications_created: list[dict[str, Any]] = []
 
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
-            is_xmlstock = engine == "yandex" and get_yandex_provider_name(source) == "xmlstock"
-            if is_xmlstock and xmlstock_balance_blocked:
+            yandex_provider = get_yandex_provider_name(source) if engine == "yandex" else None
+            is_xmlstock = yandex_provider == "xmlstock"
+            google_provider = get_google_provider_name(source) if engine == "google" else None
+            allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
+            if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
+                # The scheduled worker uses XMLstock unless the paid/alternative
+                # Yandex Search API fallback is explicitly enabled.
+                yandex_provider = "xmlstock"
+                is_xmlstock = True
+            google_usage_period = None
+            google_request_limit = 0
+            yandex_key_missing = (
+                yandex_provider == "xmlstock" and (
+                    not str(source.get("XMLSTOCK_USER_ID") or "").strip()
+                    or not str(source.get("XMLSTOCK_API_KEY") or "").strip()
+                )
+            ) or (
+                yandex_provider == "yandex_search_api" and (
+                    not str(source.get("YANDEX_SEARCH_API_KEY") or "").strip()
+                    or not str(source.get("YANDEX_SEARCH_FOLDER_ID") or "").strip()
+                )
+            )
+            if engine == "yandex" and yandex_key_missing:
+                event_id = record_scheduler_notification(
+                    db_path, run_id=run_id, event_type="xmlstock_credentials_missing",
+                    severity="warning",
+                    message=(
+                        "Для XMLstock не заданы USER ID или API KEY; запросы Яндекса пропущены без обращения к провайдеру."
+                        if yandex_provider == "xmlstock"
+                        else "Для Yandex Search API не заданы API KEY или Folder ID; запросы Яндекса пропущены."
+                    ),
+                    payload={"keyword": target.get("keyword", ""), "search_engine": "yandex", "provider": yandex_provider},
+                )
+                notifications_created.append({"event_id": event_id, "event_type": "xmlstock_credentials_missing"})
+                results.append({
+                    "attempted": False, "status": "paused_by_configuration",
+                    "reason": "missing_yandex_credentials", "target_id": target["target_id"],
+                    "keyword": target["keyword"], "search_engine": engine,
+                })
+                continue
+            if google_provider:
+                google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
+                if not str(source.get(google_key_name) or "").strip():
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="google_provider_credentials_missing",
+                        severity="warning",
+                        message=f"Для Google не задан {google_key_name}; запрос пропущен без обращения к провайдеру.",
+                        payload={"keyword": target.get("keyword", ""), "search_engine": "google"},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_credentials_missing"})
+                    results.append({
+                        "attempted": False, "status": "paused_by_configuration",
+                        "reason": "missing_google_credentials", "target_id": target["target_id"],
+                        "keyword": target["keyword"], "search_engine": engine,
+                    })
+                    continue
+                if google_provider in google_blocked_providers:
+                    results.append({
+                        "attempted": False, "status": "paused_by_limit",
+                        "reason": "google_provider_limit", "target_id": target["target_id"],
+                        "keyword": target["keyword"], "search_engine": engine,
+                    })
+                    continue
+                if google_provider == "serper":
+                    google_usage_period = "lifetime"
+                    google_request_limit = settings["serper_total_request_limit"]
+                else:
+                    google_usage_period = usage_date[:7]
+                    google_request_limit = settings["serpapi_monthly_request_limit"]
+            if is_xmlstock and xmlstock_budget_blocked:
                 results.append({
                     "attempted": False,
-                    "status": "paused_by_xmlstock_balance",
-                    "reason": "insufficient_balance",
+                    "status": "paused_by_limit",
+                    "reason": "xmlstock_daily_budget",
+                    "target_id": target["target_id"],
+                    "keyword": target["keyword"],
+                    "search_engine": engine,
+                })
+                continue
+            if is_xmlstock and xmlstock_block_reason:
+                results.append({
+                    "attempted": False,
+                    "status": "paused_by_xmlstock_provider",
+                    "reason": xmlstock_block_reason,
                     "target_id": target["target_id"],
                     "keyword": target["keyword"],
                     "search_engine": engine,
@@ -385,6 +559,9 @@ def run_scheduled_cycle(
                 cost_per_request=cost_per_request,
                 max_requests_per_day=settings["max_requests_per_day"],
                 xmlstock_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+                google_provider=google_provider,
+                google_usage_period=google_usage_period,
+                google_request_limit=google_request_limit,
             )
             if not reserved:
                 results.append({
@@ -395,8 +572,38 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"],
                     "search_engine": engine,
                 })
+                if reason == "google_provider_limit" and google_provider:
+                    google_blocked_providers.add(google_provider)
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="google_provider_free_limit_reached",
+                        severity="warning",
+                        message=f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены.",
+                        payload={
+                            "provider": google_provider,
+                            "usage_period": google_usage_period,
+                            "request_limit": google_request_limit,
+                            "dedupe_key": f"google-provider-limit|{google_provider}|{google_usage_period}",
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_free_limit_reached"})
+                if reason == "xmlstock_daily_budget":
+                    xmlstock_budget_blocked = True
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="xmlstock_budget_reached",
+                        severity="warning",
+                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Яндекса приостановлены.",
+                        payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
                 if reason == "daily_request_limit":
                     blocked_by_daily_limit = True
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="serp_daily_request_limit",
+                        severity="warning",
+                        message="Достигнут суточный лимит SERP-запросов; оставшиеся цели перенесены на следующий цикл.",
+                        payload={"usage_date": usage_date, "daily_limit": settings["max_requests_per_day"]},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "serp_daily_request_limit"})
                     break
                 continue
 
@@ -404,40 +611,74 @@ def run_scheduled_cycle(
                 xmlstock_requests += 1
                 estimated_cost += cost_per_request
             try:
+                previous_snapshot = latest_snapshot_id(db_path, target)
+            except Exception:
+                previous_snapshot = None
+            try:
                 result = scan(db_path, target, source)
-                scan_status = str(result.get("status") or "success")
-                sync_statuses = [
-                    str((result.get("neon_sync") or {}).get("status") or "").lower(),
-                    str((result.get("neon_run_sync") or {}).get("status") or "").lower(),
-                ]
-                if "error" in sync_statuses and scan_status == "success":
-                    scan_status = "partial"
-                results.append({
-                    "attempted": True,
-                    "status": scan_status,
-                    "target_id": target["target_id"],
-                    "business_slug": target.get("business_slug", ""),
-                    "keyword": target["keyword"],
-                    "region": target["location_name"],
-                    "search_engine": engine,
-                    "provider": "xmlstock_yandex" if is_xmlstock else (
-                        "google_serp" if engine == "google" else "yandex_search_api"
-                    ),
-                    "snapshot_id": result.get("snapshot_id", ""),
-                    "organic_count": int(result.get("organic_count") or 0),
-                    "ad_count": int(result.get("ad_count") or 0),
-                    "neon_sync": result.get("neon_sync") or {},
-                    "error": "",
-                })
-                if result.get("snapshot_id"):
-                    results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
             except Exception as exc:
-                if is_xmlstock and (
-                    getattr(exc, "error_type", "") == "XMLstockAPIError"
-                    and "(код 200)" in str(exc)
-                ):
-                    # Insufficient balance: do not spend the remaining cycle on doomed calls.
-                    xmlstock_balance_blocked = True
+                stop_reason = xmlstock_stop_reason(exc) if is_xmlstock else None
+                try:
+                    google_http_status = int(getattr(exc, "http_status", 0) or 0)
+                except (TypeError, ValueError):
+                    google_http_status = 0
+                google_stop = bool(
+                    google_provider and (
+                        google_http_status in {401, 402, 403, 429}
+                        or any(token in str(exc).lower() for token in (
+                            "quota", "credits", "credit", "unauthorized", "forbidden",
+                            "limit", "run out", "out of searches", "searches remaining",
+                        ))
+                    )
+                )
+                if google_stop:
+                    google_blocked_providers.add(google_provider)
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="google_provider_error",
+                        severity="warning",
+                        message=f"Google-провайдер {google_provider} вернул ошибку доступа или лимита; остальные его запросы в этом цикле приостановлены.",
+                        payload={
+                            "provider": google_provider,
+                            "usage_period": google_usage_period,
+                            "http_status": getattr(exc, "http_status", None),
+                            "error_type": type(exc).__name__,
+                            "dedupe_key": f"google-provider-error|{google_provider}|{google_usage_period}",
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_error"})
+                if stop_reason:
+                    # Provider/account errors should not be repeated for every Yandex target.
+                    xmlstock_block_reason = stop_reason
+                    messages = {
+                        "insufficient_balance": ("xmlstock_balance_low", "XMLstock сообщил о недостаточном балансе. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "provider_daily_limit": ("xmlstock_provider_limit", "XMLstock сообщил о достижении дневного лимита провайдера. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "invalid_user_id": ("xmlstock_credentials_error", "XMLstock отклонил USER ID. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "invalid_api_key": ("xmlstock_credentials_error", "XMLstock отклонил API KEY. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "provider_rate_limit": ("xmlstock_rate_limit", "XMLstock ограничил частоту запросов. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "provider_unavailable": ("xmlstock_unavailable", "XMLstock временно недоступен. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "no_free_channels": ("xmlstock_unavailable", "У XMLstock нет свободных каналов. Остальные запросы Яндекса в этом цикле приостановлены."),
+                    }
+                    event_type, message = messages[stop_reason]
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type=event_type,
+                        severity="warning", message=message,
+                        payload={"usage_date": usage_date, "keyword": target.get("keyword", ""), "reason": stop_reason},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": event_type})
+                elif not google_stop:
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="serp_scan_error",
+                        severity="warning",
+                        message=f"Ошибка проверки {engine.upper()} для запроса «{target.get('keyword', '')}» ({type(exc).__name__}).",
+                        payload={
+                            "usage_date": usage_date,
+                            "keyword": target.get("keyword", ""),
+                            "region": target.get("location_name", ""),
+                            "search_engine": engine,
+                            "error_type": type(exc).__name__,
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "serp_scan_error"})
                 results.append({
                     "attempted": True,
                     "status": "error",
@@ -447,10 +688,65 @@ def run_scheduled_cycle(
                     "region": target["location_name"],
                     "search_engine": engine,
                     "provider": "xmlstock_yandex" if is_xmlstock else (
-                        "google_serp" if engine == "google" else "yandex_search_api"
+                        f"{google_provider}_google" if google_provider else "yandex_search_api"
                     ),
                     "error": f"{type(exc).__name__}: {str(exc)[:240]}",
                 })
+                continue
+
+            scan_status = str(result.get("status") or "success")
+            sync_statuses = [
+                str((result.get("neon_sync") or {}).get("status") or "").lower(),
+                str((result.get("neon_run_sync") or {}).get("status") or "").lower(),
+            ]
+            if "error" in sync_statuses and scan_status == "success":
+                scan_status = "partial"
+                event_id = record_scheduler_notification(
+                    db_path, run_id=run_id, event_type="neon_history_sync_error",
+                    severity="warning",
+                    message=f"Снимок {engine.upper()} сохранён локально, но не синхронизирован с Neon.",
+                    payload={
+                        "keyword": target.get("keyword", ""),
+                        "region": target.get("location_name", ""),
+                        "search_engine": engine,
+                    },
+                )
+                notifications_created.append({"event_id": event_id, "event_type": "neon_history_sync_error"})
+            results.append({
+                "attempted": True,
+                "status": scan_status,
+                "target_id": target["target_id"],
+                "business_slug": target.get("business_slug", ""),
+                "keyword": target["keyword"],
+                "region": target["location_name"],
+                "search_engine": engine,
+                "provider": "xmlstock_yandex" if is_xmlstock else (
+                    f"{google_provider}_google" if google_provider else "yandex_search_api"
+                ),
+                "snapshot_id": result.get("snapshot_id", ""),
+                "organic_count": int(result.get("organic_count") or 0),
+                "ad_count": int(result.get("ad_count") or 0),
+                "neon_sync": result.get("neon_sync") or {},
+                "neon_run_sync": result.get("neon_run_sync") or {},
+                "error": "",
+            })
+            if result.get("snapshot_id"):
+                try:
+                    results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
+                except Exception as detail_exc:
+                    results[-1]["report_details_error"] = type(detail_exc).__name__
+                if "error" not in sync_statuses:
+                    try:
+                        notifications_created.extend(collect_snapshot_notifications(
+                            db_path,
+                            run_id=run_id,
+                            target=target,
+                            previous_snapshot_id=previous_snapshot,
+                            current_snapshot_id=str(result["snapshot_id"]),
+                            competitor_shift_threshold=settings["competitor_alert_min_shift"],
+                        ))
+                    except Exception as alert_exc:
+                        results[-1]["notification_error"] = type(alert_exc).__name__
 
         attempted = [item for item in results if item.get("attempted")]
         errors = sum(1 for item in attempted if item.get("status") == "error")
@@ -466,6 +762,79 @@ def run_scheduled_cycle(
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
         report["daily_limit_reached"] = blocked_by_daily_limit
+        report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
+
+        periodic_reports: list[dict[str, Any]] = []
+        periodic_report_errors: list[str] = []
+        local_now = current.astimezone(MOSCOW)
+
+        def try_build_periodic_report(period_type: str) -> dict[str, Any] | None:
+            try:
+                return build_periodic_report(
+                    db_path, period_type=period_type, end_date=usage_date
+                )
+            except Exception as periodic_exc:
+                periodic_report_errors.append(
+                    f"{period_type}:{type(periodic_exc).__name__}"
+                )
+                return None
+
+        if run_id.endswith("-21"):
+            daily = try_build_periodic_report("daily")
+            if daily:
+                periodic_reports.append(daily)
+            if local_now.weekday() == 0:
+                weekly = try_build_periodic_report("weekly")
+                if weekly:
+                    periodic_reports.append(weekly)
+
+        extra_lines: list[str] = []
+        for periodic in periodic_reports:
+            extra_lines.extend(periodic_report_lines(periodic))
+        try:
+            telegram_delivery = send_telegram_digest(
+                db_path, env=source, extra_lines=extra_lines
+            )
+        except Exception as delivery_exc:
+            telegram_delivery = {
+                "status": "error",
+                "error_type": type(delivery_exc).__name__,
+            }
+
+        # Refresh report payloads after Telegram delivery status has been updated.
+        if run_id.endswith("-21"):
+            daily = try_build_periodic_report("daily")
+            if daily:
+                periodic_reports = [item for item in periodic_reports if item.get("report_type") != "daily"]
+                periodic_reports.append(daily)
+            if local_now.weekday() == 0:
+                weekly = try_build_periodic_report("weekly")
+                if weekly:
+                    periodic_reports = [item for item in periodic_reports if item.get("report_type") != "weekly"]
+                    periodic_reports.append(weekly)
+
+        report["periodic_reports"] = [
+            {"report_id": item["report_id"], "report_type": item["report_type"]}
+            for item in periodic_reports
+        ]
+        report["telegram_delivery"] = telegram_delivery
+        report["periodic_report_errors"] = periodic_report_errors
+        encoded = json.dumps(report, ensure_ascii=False, default=str)
+        from publishing.store import connect
+        try:
+            with connect(db_path) as conn:
+                conn.execute(
+                    "UPDATE zmeelov_serp_scheduler_runs SET report_json=? WHERE run_id=?",
+                    (encoded, run_id),
+                )
+                conn.execute(
+                    "UPDATE zmeelov_serp_scheduler_reports SET report_json=? WHERE report_id=?",
+                    (encoded, run_id),
+                )
+        except Exception as metadata_exc:
+            # The core run record was already persisted by _finish_run.
+            # A secondary metadata update must not turn a successful scan into an error.
+            report["report_metadata_persistence_error"] = type(metadata_exc).__name__
         return report
     except Exception as exc:
         from publishing.store import connect

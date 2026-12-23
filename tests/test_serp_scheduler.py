@@ -12,6 +12,7 @@ from serp_monitor.scheduler import (
     scheduler_settings,
     select_due_targets,
     select_due_target_groups,
+    xmlstock_stop_reason,
 )
 from serp_monitor.neon_history import _target_key
 
@@ -29,6 +30,8 @@ class SerpSchedulerTests(unittest.TestCase):
         settings = scheduler_settings({})
         self.assertEqual(settings["max_requests_per_cycle"], 11)
         self.assertEqual(settings["max_requests_per_day"], 22)
+        self.assertEqual(settings["serper_total_request_limit"], 2500)
+        self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
         self.assertEqual(
             settings["xmlstock_daily_budget_rub"],
             DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
@@ -46,7 +49,38 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(settings["max_requests_per_cycle"], 11)
         self.assertEqual(settings["max_requests_per_day"], 22)
         self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
-        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 20.0)
+        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
+        higher_price = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "50"})
+        self.assertEqual(higher_price["xmlstock_cost_per_1000_rub"], 50.0)
+
+    def test_xmlstock_daily_budget_cannot_be_raised_above_hard_cap(self):
+        settings = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
+        self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.55)
+
+    def test_competitor_alert_shift_threshold_is_configurable(self):
+        self.assertEqual(scheduler_settings({})["competitor_alert_min_shift"], 3)
+        self.assertEqual(
+            scheduler_settings({"ZMELOV_COMPETITOR_ALERT_MIN_SHIFT": "1"})["competitor_alert_min_shift"],
+            1,
+        )
+
+    def test_xmlstock_provider_errors_stop_remaining_yandex_requests(self):
+        class XmlstockError(Exception):
+            error_type = "XMLstockAPIError"
+
+        self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 200)")), "insufficient_balance")
+        self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 32)")), "provider_daily_limit")
+        self.assertEqual(xmlstock_stop_reason(XmlstockError("ошибка (код 42)")), "invalid_api_key")
+        self.assertIsNone(xmlstock_stop_reason(XmlstockError("ошибка (код 15)")))
+        self.assertIsNone(xmlstock_stop_reason(RuntimeError("ошибка (код 200)")))
+
+    def test_google_free_limits_cannot_be_raised_by_environment(self):
+        settings = scheduler_settings({
+            "ZMELOV_SERPER_TOTAL_REQUEST_LIMIT": "99999",
+            "ZMELOV_SERPAPI_MONTHLY_REQUEST_LIMIT": "99999",
+        })
+        self.assertEqual(settings["serper_total_request_limit"], 2500)
+        self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
 
     def test_cost_estimate_uses_cost_per_thousand(self):
         self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
