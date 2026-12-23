@@ -10,6 +10,7 @@ from serp_monitor.competitor_monitor import (
     import_chatgpt_snapshot,
 )
 from serp_monitor.query_registry import list_query_targets, list_position_history
+from serp_monitor.business_registry import add_business_site
 from serp_monitor.snapshot_store import (
     list_owned_site_observations, list_serp_run_journal, list_serp_snapshots,
 )
@@ -101,6 +102,43 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         self.assertEqual(len(journal), 1)
         self.assertEqual(journal[0]["http_status"], 200)
         self.assertEqual(journal[0]["status"], "success")
+
+    def test_assisted_import_respects_target_specific_site_assignments(self):
+        # A newly connected site in the same project is not automatically owned
+        # for every query: it must be assigned to this exact target.
+        business_id = int(self.target["business_id"])
+        add_business_site(
+            self.db,
+            business_id=business_id,
+            url="https://unassigned-project-site.example/",
+            label="Unassigned project site",
+        )
+        payload = {
+            "query": self.target["keyword"],
+            "location": self.target["location_name"],
+            "country_code": self.target["country_code"],
+            "search_engine": self.target["search_engine"],
+            "organic": [
+                {"position": 1, "url": "https://unassigned-project-site.example/"},
+                {"position": 2, "url": "https://external-competitor.example/"},
+            ],
+            "ads": [],
+        }
+        result = import_chatgpt_snapshot(self.db, self.target, payload)
+        self.assertTrue(result["local_saved"])
+        competitors = list_competitor_observations(self.db, target_id=self.target["target_id"])
+        self.assertEqual(
+            {row["canonical_domain"] for row in competitors},
+            {"unassigned-project-site.example", "external-competitor.example"},
+        )
+        snapshots = list_serp_snapshots(self.db, self.target["target_id"])
+        self.assertEqual(len(snapshots), 1)
+        unassigned = next(
+            row for row in snapshots[0]["results"]
+            if row["domain"] == "unassigned-project-site.example"
+        )
+        self.assertFalse(unassigned["is_owned"])
+        self.assertIsNone(unassigned["site_id"])
 
     def test_chatgpt_snapshot_is_stored_as_unverified_and_not_measured_position(self):
         payload = {
