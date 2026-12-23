@@ -37,9 +37,6 @@ def ensure_site_management_schema(db_path: str | Path) -> None:
     """Create additive site settings and target links; preserve all existing history."""
     ensure_query_schema(db_path)
     with _connect(db_path) as conn:
-        settings_existed = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='serp_site_monitor_settings'"
-        ).fetchone()
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS serp_site_monitor_settings (
@@ -81,7 +78,9 @@ def ensure_site_management_schema(db_path: str | Path) -> None:
             FROM serp_site_monitor_settings AS settings
             JOIN serp_business_sites AS sites ON sites.site_id = settings.site_id
             JOIN serp_project_common_queries AS common
+            JOIN serp_query_targets AS targets ON targets.target_id = common.target_id
             WHERE settings.include_project_common = 1 AND sites.is_active = 1
+              AND targets.is_active = 1
             """
         )
 
