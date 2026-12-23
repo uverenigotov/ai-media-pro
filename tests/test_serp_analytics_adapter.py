@@ -157,3 +157,48 @@ def test_keyword_report_filter_does_not_mix_campaign_totals(tmp_path, monkeypatc
         date_from="2026-12-01", date_to="2026-12-31", limit=100,
     )
     assert campaign == [] and len(query) == 1 and query[0]["Conversions"] == 1
+
+
+def test_direct_report_filters_bind_like_patterns_for_postgres_compatibility(tmp_path, monkeypatch):
+    registry = tmp_path / "serp.sqlite3"
+    _registry(registry)
+
+    class _Cursor:
+        def fetchall(self):
+            return []
+
+    class _RecordingConnection:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params=()):
+            self.calls.append((sql, tuple(params)))
+            return _Cursor()
+
+    connection = _RecordingConnection()
+
+    @contextmanager
+    def _report_connection(_path):
+        yield connection
+
+    from serp_monitor import analytics_adapter
+    monkeypatch.setattr(analytics_adapter, "_report_connection", _report_connection)
+
+    analytics_adapter._load_direct_rows(
+        registry, campaign_ids=[], business_id=None, keyword=None,
+        date_from="2026-12-01", date_to="2026-12-31", limit=100,
+    )
+    sql, params = connection.calls[-1]
+    assert "s.report_name NOT LIKE ?" in sql
+    assert "%SearchQueries%" in params
+    assert "%SearchQueries%" not in sql
+
+    analytics_adapter._load_direct_rows(
+        registry, campaign_ids=[], business_id=None, keyword="ремонт",
+        date_from="2026-12-01", date_to="2026-12-31", limit=100,
+    )
+    sql, params = connection.calls[-1]
+    assert "s.report_name LIKE ?" in sql
+    assert "%SearchQueries%" in params
+    assert "%SearchQueries%" not in sql
+
