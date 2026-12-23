@@ -9,6 +9,7 @@ from serp_monitor.business_registry import list_business_sites, list_businesses
 from serp_monitor.query_registry import list_query_targets
 from serp_monitor.scheduler_registry import (
     _registry_payload,
+    _sync_action,
     build_scheduler_registry,
     restore_scheduler_registry,
 )
@@ -71,6 +72,27 @@ class SchedulerRegistryTests(unittest.TestCase):
                 "SELECT COUNT(*) FROM serp_site_query_assignments"
             ).fetchone()[0]
         self.assertEqual(assignments, len(payload["assignments"]))
+
+    def test_sync_direction_restores_remote_when_local_state_is_missing(self):
+        self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")
+
+    def test_sync_direction_preserves_concurrent_changes(self):
+        self.assertEqual(
+            _sync_action("last-synced", "local-new", "remote-new"),
+            "conflict",
+        )
+
+    def test_sync_direction_pushes_local_edits_when_remote_is_unchanged(self):
+        self.assertEqual(
+            _sync_action("last-synced", "local-new", "last-synced"),
+            "push",
+        )
+
+    def test_sync_direction_avoids_writes_when_both_sides_match(self):
+        self.assertEqual(
+            _sync_action("same", "same", "same"),
+            "unchanged",
+        )
 
     def test_restore_rejects_unknown_schema_version(self):
         with self.assertRaisesRegex(ValueError, "Версия снимка"):
