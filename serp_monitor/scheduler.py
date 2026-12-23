@@ -455,19 +455,10 @@ def run_scheduled_cycle(
             google_provider = get_google_provider_name(source) if engine == "google" else None
             allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
             if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
-                event_id = record_scheduler_notification(
-                    db_path, run_id=run_id, event_type="yandex_search_api_scheduled_disabled",
-                    severity="warning",
-                    message="Yandex Search API оставлен резервным и не запускается по расписанию без отдельного разрешения; используется XMLstock.",
-                    payload={"keyword": target.get("keyword", ""), "search_engine": "yandex"},
-                )
-                notifications_created.append({"event_id": event_id, "event_type": "yandex_search_api_scheduled_disabled"})
-                results.append({
-                    "attempted": False, "status": "paused_by_configuration",
-                    "reason": "yandex_search_api_scheduled_disabled", "target_id": target["target_id"],
-                    "keyword": target["keyword"], "search_engine": engine,
-                })
-                continue
+                # The scheduled worker uses XMLstock unless the paid/alternative
+                # Yandex Search API fallback is explicitly enabled.
+                yandex_provider = "xmlstock"
+                is_xmlstock = True
             google_usage_period = None
             google_request_limit = 0
             yandex_key_missing = (
