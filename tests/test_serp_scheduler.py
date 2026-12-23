@@ -84,7 +84,7 @@ class SerpSchedulerTests(unittest.TestCase):
                     "keyword": f"keyword-{index}",
                     "location_name": "Armavir",
                     "country_code": "RU",
-                    "provider_region_id": "",
+                    "provider_region_id": "yandex-77" if engine == "yandex" else "",
                     "search_engine": engine,
                     "language": "ru",
                 })
