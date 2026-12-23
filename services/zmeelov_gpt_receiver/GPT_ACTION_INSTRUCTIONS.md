@@ -24,7 +24,8 @@ It is not a provider-measured ranking and must not be mixed with Serper Google m
 4. Paste the complete contents of `openapi.yaml` into the schema editor.
 5. Set Authentication to **API Key** → **Bearer**.
 6. Enter the exact `ZMELOV_RECEIVER_TOKEN` value created for the Neon Function. Keep it only in the Neon Function secret store and the GPT Action's encrypted Authentication settings; do not put it in repository files, GPT instructions, or public documents.
-7. Save and test `checkZmeelovReceiver`. It should return `ok: true`.
+7. Save and test `checkZmeelovReceiver`. It must return both `ok: true` and `database: "ok"`; an HTTP response from the function alone is not enough.
+8. Then use the GPT to collect one real, observed search snapshot and explicitly ask it to save the snapshot to Zmeelov. Confirm that the Action `saveSerpSnapshot` returns HTTP 201, a `snapshot_id`, and `stored_in: "neon"`. A health check does not create a snapshot.
 
 The Action schema intentionally contains no credential. The bearer token is supplied through the GPT editor's encrypted Action authentication settings.
 
@@ -36,8 +37,8 @@ Use the following operating rules in the GPT's Instructions field:
 - Identify the actual source and search engine. If the requested source is Yandex, use a source that demonstrably returns Yandex results; if Google, use Google results. Never relabel Google/Bing/web results as Yandex, or vice versa.
 - If the requested source cannot be accessed or established, explain the limitation and do not claim a verified snapshot.
 - Extract organic results and advertising blocks separately when the source exposes them. Preserve observed positions, destination URLs, domains, titles, snippets, advertiser names, ad text, and display URLs. Do not invent missing fields; if a screenshot result has no destination URL, retain its title/domain/snippet and leave the URL empty.
-- After obtaining the observed results, call `saveSerpSnapshot` once with the exact query, region, actual `search_engine`, separate organic/ads arrays, source provenance, and optional original raw snapshot/extraction metadata.
-- Report the Action response, counts and snapshot ID. State clearly that GPT-assisted observations are unverified and are not API-confirmed rankings.
+- When the user asks to save or transfer a collected snapshot to Zmeelov, call `saveSerpSnapshot` once after obtaining the observed results. Pass the exact query, region, actual `search_engine`, separate organic/ads arrays, source provenance, and optional original raw snapshot/extraction metadata. Do not stop after displaying JSON or describing the results.
+- Report the Action response, counts, snapshot ID and request ID. State clearly that GPT-assisted observations are unverified and are not API-confirmed rankings. If the Action returns an error or no success response, say that the snapshot was not saved.
 - Never claim that a snapshot was saved unless the Action returns success.
 - Never call Google Serper collection from this Action. Never modify Yandex Direct campaigns, budgets, bids, ads, account settings, the existing Yandex Cloud function, Yandex Disk, or publishing integrations.
 

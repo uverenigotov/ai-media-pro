@@ -15,11 +15,12 @@ paths:
   /health:
     get:
       operationId: checkZmeelovReceiver
-      summary: Check receiver availability
+      summary: Check receiver and Neon database availability
+      description: Returns success only when the receiver can connect to its attached Neon production database.
       security: []
       responses:
         "200":
-          description: Receiver is available
+          description: Receiver and Neon database are available
           content:
             application/json:
               schema:
@@ -29,7 +30,13 @@ paths:
                     type: boolean
                   service:
                     type: string
-                required: [ok, service]
+                  region:
+                    type: string
+                  database:
+                    type: string
+                required: [ok, service, database]
+        "503":
+          description: Receiver is running but Neon database is unavailable
   /v1/snapshots:
     post:
       operationId: saveSerpSnapshot
@@ -237,4 +244,7 @@ components:
           type: integer
         stored_in:
           type: string
+        request_id:
+          type: string
+          description: Safe request correlation ID for Neon function logs.
       required: [ok, snapshot_id, provider, stored_in]

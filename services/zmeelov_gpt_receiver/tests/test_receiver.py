@@ -1,11 +1,38 @@
+import asyncio
+import contextlib
 import hashlib
 import importlib.util
+import io
+import json
+import os
 import pathlib
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("receiver", pathlib.Path(__file__).parents[1] / "main.py")
 receiver = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(receiver)
+
+
+
+def call_asgi(method, path, *, headers=(), body=b""):
+    sent = []
+    events = [{"type": "http.request", "body": body, "more_body": False}]
+
+    async def receive():
+        return events.pop(0) if events else {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(receiver.app(
+        {"type": "http", "method": method, "path": path, "headers": list(headers)},
+        receive, send,
+    ))
+    status = sent[0]["status"]
+    payload = json.loads(sent[1]["body"].decode("utf-8"))
+    return status, payload
+
 
 class ReceiverUnitTests(unittest.TestCase):
     def test_domain_normalization(self):
@@ -55,6 +82,129 @@ class ReceiverUnitTests(unittest.TestCase):
             self.assertIn("domain:", block)
             self.assertIn("description:", block)
             self.assertIn("text:", block)
+
+
+    def test_health_checks_database_instead_of_reporting_runtime_only(self):
+        class FakePgWire:
+            def __init__(self, dsn):
+                self.dsn = dsn
+                self.closed = False
+
+            def connect(self):
+                return self
+
+            def query(self, sql):
+                self.assert_query = sql
+                return "SELECT 1"
+
+            def close(self):
+                self.closed = True
+
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://test/test"}):
+            with patch.object(receiver, "PgWire", FakePgWire):
+                status, payload = call_asgi("GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["database"], "ok")
+
+    def test_health_returns_503_when_database_is_unavailable(self):
+        class BrokenPgWire:
+            def __init__(self, dsn):
+                pass
+
+            def connect(self):
+                raise RuntimeError("database unavailable")
+
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://test/test"}):
+            with patch.object(receiver, "PgWire", BrokenPgWire):
+                status, payload = call_asgi("GET", "/health")
+        self.assertEqual(status, 503)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["database"], "unavailable")
+
+    def test_post_rejects_missing_bearer_token_with_request_id(self):
+        with patch.dict(os.environ, {"ZMELOV_RECEIVER_TOKEN": "secret-test"}):
+            status, payload = call_asgi("POST", "/v1/snapshots", body=b"{}")
+        self.assertEqual(status, 401)
+        self.assertEqual(payload["error"], "unauthorized")
+        self.assertTrue(payload["request_id"])
+
+    def test_post_reports_success_and_emits_safe_event(self):
+        payload = {
+            "target": {"query": "q", "location": "Armavir", "search_engine": "yandex"},
+            "snapshot": {"organic": [{"title": "Observed result"}], "ads": []},
+        }
+        expected = {
+            "ok": True, "snapshot_id": "test-snapshot", "organic_count": 1,
+            "ad_count": 0, "stored_in": "neon",
+        }
+        output = io.StringIO()
+        with patch.dict(os.environ, {"ZMELOV_RECEIVER_TOKEN": "secret-test"}):
+            with patch.object(receiver, "_persist", return_value=dict(expected)):
+                with contextlib.redirect_stdout(output):
+                    status, result = call_asgi(
+                        "POST", "/v1/snapshots",
+                        headers=[(b"authorization", b"Bearer secret-test")],
+                        body=json.dumps(payload).encode(),
+                    )
+        self.assertEqual(status, 201)
+        self.assertEqual(result["snapshot_id"], "test-snapshot")
+        self.assertTrue(result["request_id"])
+        self.assertIn('"event": "snapshot_saved"', output.getvalue())
+        self.assertNotIn("secret-test", output.getvalue())
+        self.assertNotIn("Armavir", output.getvalue())
+
+    def test_persist_writes_header_results_and_run_in_one_transaction(self):
+        class RecordingPgWire:
+            instances = []
+
+            def __init__(self, dsn):
+                self.queries = []
+                self.closed = False
+                self.instances.append(self)
+
+            def connect(self):
+                return self
+
+            def query(self, sql):
+                self.queries.append(sql)
+                if sql.startswith("INSERT INTO public.zmeelov_serp_snapshots"):
+                    return "INSERT 0 1"
+                return "INSERT 0 1"
+
+            def close(self):
+                self.closed = True
+
+        payload = {
+            "target": {
+                "business_slug": "armavirtele-remont",
+                "query": "ремонт телевизоров Армавир",
+                "location": "Армавир",
+                "country_code": "RU",
+                "search_engine": "yandex",
+                "language": "ru",
+            },
+            "source": {"name": "Yandex", "type": "screenshot"},
+            "snapshot": {
+                "organic": [{"position": 1, "title": "Observed result"}],
+                "ads": [{"position": 1, "text": "Observed ad"}],
+            },
+        }
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://test/test"}):
+            with patch.object(receiver, "PgWire", RecordingPgWire):
+                result = receiver._persist(payload)
+        wire = RecordingPgWire.instances[-1]
+        sql = "\\n".join(wire.queries)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["provider"], "chatgpt_assisted")
+        self.assertEqual(result["organic_count"], 1)
+        self.assertEqual(result["ad_count"], 1)
+        self.assertIn("INSERT INTO public.zmeelov_serp_snapshots", sql)
+        self.assertIn("INSERT INTO public.zmeelov_serp_snapshot_results", sql)
+        self.assertIn("INSERT INTO public.zmeelov_serp_run_journal", sql)
+        self.assertIn("COMMIT", wire.queries)
+        self.assertEqual(wire.queries[-1], "COMMIT")
+        self.assertTrue(wire.closed)
 
 if __name__ == "__main__":
     unittest.main()
