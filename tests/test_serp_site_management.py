@@ -33,6 +33,29 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_fresh_projects_seed_only_the_primary_website(self):
+        for business in list_businesses(self.db):
+            sites = list_business_sites(
+                self.db, int(business["business_id"]), include_inactive=True
+            )
+            self.assertEqual(len(sites), 1)
+            self.assertEqual(sites[0]["is_primary"], 1)
+
+    def test_existing_additional_site_is_preserved_by_site_migration(self):
+        legacy_site_id = add_business_site(
+            self.db,
+            business_id=self.business_id,
+            url="https://legacy-extra.example/",
+            label="Ранее подключённый сайт",
+        )
+        ensure_site_management_schema(self.db)
+        site_ids = {
+            row["site_id"] for row in list_business_sites(
+                self.db, self.business_id, include_inactive=True
+            )
+        }
+        self.assertIn(legacy_site_id, site_ids)
+
     def test_existing_active_project_targets_are_migrated_as_common(self):
         sites = list_business_sites(self.db, self.business_id)
         active_targets = [
