@@ -405,9 +405,16 @@ def run_scheduled_cycle(
                 estimated_cost += cost_per_request
             try:
                 result = scan(db_path, target, source)
+                scan_status = str(result.get("status") or "success")
+                sync_statuses = [
+                    str((result.get("neon_sync") or {}).get("status") or "").lower(),
+                    str((result.get("neon_run_sync") or {}).get("status") or "").lower(),
+                ]
+                if "error" in sync_statuses and scan_status == "success":
+                    scan_status = "partial"
                 results.append({
                     "attempted": True,
-                    "status": str(result.get("status") or "success"),
+                    "status": scan_status,
                     "target_id": target["target_id"],
                     "business_slug": target.get("business_slug", ""),
                     "keyword": target["keyword"],
@@ -447,9 +454,10 @@ def run_scheduled_cycle(
 
         attempted = [item for item in results if item.get("attempted")]
         errors = sum(1 for item in attempted if item.get("status") == "error")
-        paused = any(item.get("status") == "paused_by_limit" for item in results)
+        partials = sum(1 for item in attempted if item.get("status") == "partial")
+        paused = any(item.get("status", "").startswith("paused_by_") for item in results)
         status = "error" if attempted and errors == len(attempted) else (
-            "partial" if errors or paused else "success"
+            "partial" if errors or partials or paused else "success"
         )
         report = _finish_run(
             db_path, run_id=run_id, status=status, results=results,
