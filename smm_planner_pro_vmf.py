@@ -2084,8 +2084,9 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     from serp_monitor.analytics_adapter import render_ai_dispatcher_analytics
     render_ai_dispatcher_analytics(st, registry_db)
 
-    from serp_monitor.scheduler_ui import render_scheduler_reports
+    from serp_monitor.scheduler_ui import render_scheduler_reports, render_scheduler_notifications
     render_scheduler_reports(st, registry_db)
+    render_scheduler_notifications(st, registry_db)
 
     st.markdown("#### Принцип учёта общего рекламного счёта")
     st.markdown(
