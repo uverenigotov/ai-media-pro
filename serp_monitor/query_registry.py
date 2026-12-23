@@ -80,6 +80,24 @@ def ensure_query_schema(db_path: str | Path) -> None:
             )
             """
         )
+        common_table_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='serp_project_common_queries'"
+        ).fetchone()
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS serp_project_common_queries (
+                target_id INTEGER PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (target_id) REFERENCES serp_query_targets(target_id)
+            )
+            """
+        )
+        if not common_table_exists:
+            conn.execute(
+                "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) "
+                "SELECT target_id, ? FROM serp_query_targets",
+                (_now(),),
+            )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS serp_position_snapshots (
@@ -119,6 +137,19 @@ def ensure_query_schema(db_path: str | Path) -> None:
                 (business_id, keyword, location, country, region_id, engine,
                  language, active, now, now),
             )
+            target_row = conn.execute(
+                """
+                SELECT target_id FROM serp_query_targets
+                WHERE business_id=? AND keyword=? AND location_name=? AND country_code=?
+                  AND provider_region_id=? AND search_engine=? AND language=?
+                """,
+                (business_id, keyword, location, country, region_id, engine, language),
+            ).fetchone()
+            if target_row:
+                conn.execute(
+                    "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
+                    (int(target_row["target_id"]), now),
+                )
 
 
 def list_query_targets(
@@ -166,6 +197,7 @@ def save_query_target(
     provider_region_id: str = "",
     target_id: int | None = None,
     is_active: bool = True,
+    project_common: bool = True,
 ) -> int:
     clean_keyword = str(keyword or "").strip()
     clean_location = str(location_name or "").strip()
@@ -207,7 +239,13 @@ def save_query_target(
                     """,
                     values[:8] + (now, now),
                 )
-                return int(cursor.lastrowid)
+                new_target_id = int(cursor.lastrowid)
+                if project_common:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
+                        (new_target_id, now),
+                    )
+                return new_target_id
             except sqlite3.IntegrityError as exc:
                 raise ValueError("Такой запрос для этого бизнеса, региона и поисковика уже есть.") from exc
 
@@ -225,6 +263,11 @@ def save_query_target(
             raise ValueError("Такой запрос для этого бизнеса, региона и поисковика уже есть.") from exc
         if cursor.rowcount != 1:
             raise ValueError("Набор мониторинга не найден.")
+        if project_common:
+            conn.execute(
+                "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
+                (int(target_id), now),
+            )
         return int(target_id)
 
 
