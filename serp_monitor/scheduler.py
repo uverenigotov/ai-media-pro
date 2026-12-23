@@ -63,6 +63,9 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
             getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
             DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
         ),
+        "competitor_alert_min_shift": _positive_int(
+            getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
+        ),
     }
 
 
@@ -315,6 +318,14 @@ def run_scheduled_cycle(
     from publishing.store import get_database_provider
     from .query_registry import list_query_targets
     from .serp_providers import get_yandex_provider_name
+    from .scheduler_alerts import (
+        build_periodic_report,
+        collect_snapshot_notifications,
+        ensure_notification_schema,
+        latest_snapshot_id,
+        periodic_report_lines,
+        send_telegram_digest,
+    )
 
     if get_database_provider() != "neon_postgresql":
         raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
@@ -332,6 +343,7 @@ def run_scheduled_cycle(
     try:
         registry = load_scheduler_registry(db_path)
         restore_scheduler_registry(registry, db_path)
+        ensure_notification_schema(db_path)
         active_businesses = {
             int(row["business_id"])
             for row in registry.get("businesses", [])
@@ -361,6 +373,7 @@ def run_scheduled_cycle(
         estimated_cost = 0.0
         blocked_by_daily_limit = False
         xmlstock_balance_blocked = False
+        notifications_created: list[dict[str, Any]] = []
 
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
@@ -403,6 +416,7 @@ def run_scheduled_cycle(
             if is_xmlstock:
                 xmlstock_requests += 1
                 estimated_cost += cost_per_request
+            previous_snapshot = latest_snapshot_id(db_path, target)
             try:
                 result = scan(db_path, target, source)
                 scan_status = str(result.get("status") or "success")
@@ -431,6 +445,15 @@ def run_scheduled_cycle(
                 })
                 if result.get("snapshot_id"):
                     results[-1].update(_snapshot_report_details(db_path, str(result["snapshot_id"])))
+                    if "error" not in sync_statuses:
+                        notifications_created.extend(collect_snapshot_notifications(
+                            db_path,
+                            run_id=run_id,
+                            target=target,
+                            previous_snapshot_id=previous_snapshot,
+                            current_snapshot_id=str(result["snapshot_id"]),
+                            competitor_shift_threshold=settings["competitor_alert_min_shift"],
+                        ))
             except Exception as exc:
                 if is_xmlstock and (
                     getattr(exc, "error_type", "") == "XMLstockAPIError"
@@ -466,6 +489,68 @@ def run_scheduled_cycle(
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
         report["daily_limit_reached"] = blocked_by_daily_limit
+        report["notifications_created"] = len(notifications_created)
+
+        periodic_reports: list[dict[str, Any]] = []
+        local_now = current.astimezone(MOSCOW)
+        if run_id.endswith("-21"):
+            daily = build_periodic_report(
+                db_path, period_type="daily", end_date=usage_date
+            )
+            if daily:
+                periodic_reports.append(daily)
+            if local_now.weekday() == 0:
+                weekly = build_periodic_report(
+                    db_path, period_type="weekly", end_date=usage_date
+                )
+                if weekly:
+                    periodic_reports.append(weekly)
+
+        extra_lines: list[str] = []
+        for periodic in periodic_reports:
+            extra_lines.extend(periodic_report_lines(periodic))
+        try:
+            telegram_delivery = send_telegram_digest(
+                db_path, env=source, extra_lines=extra_lines
+            )
+        except Exception as delivery_exc:
+            telegram_delivery = {
+                "status": "error",
+                "error_type": type(delivery_exc).__name__,
+            }
+
+        # Refresh report payloads after Telegram delivery status has been updated.
+        if run_id.endswith("-21"):
+            daily = build_periodic_report(
+                db_path, period_type="daily", end_date=usage_date
+            )
+            if daily:
+                periodic_reports = [item for item in periodic_reports if item.get("report_type") != "daily"]
+                periodic_reports.append(daily)
+            if local_now.weekday() == 0:
+                weekly = build_periodic_report(
+                    db_path, period_type="weekly", end_date=usage_date
+                )
+                if weekly:
+                    periodic_reports = [item for item in periodic_reports if item.get("report_type") != "weekly"]
+                    periodic_reports.append(weekly)
+
+        report["periodic_reports"] = [
+            {"report_id": item["report_id"], "report_type": item["report_type"]}
+            for item in periodic_reports
+        ]
+        report["telegram_delivery"] = telegram_delivery
+        encoded = json.dumps(report, ensure_ascii=False, default=str)
+        from publishing.store import connect
+        with connect(db_path) as conn:
+            conn.execute(
+                "UPDATE zmeelov_serp_scheduler_runs SET report_json=? WHERE run_id=?",
+                (encoded, run_id),
+            )
+            conn.execute(
+                "UPDATE zmeelov_serp_scheduler_reports SET report_json=? WHERE report_id=?",
+                (encoded, run_id),
+            )
         return report
     except Exception as exc:
         from publishing.store import connect
