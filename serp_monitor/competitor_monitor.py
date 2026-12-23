@@ -935,7 +935,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             "Выбранная цель мониторинга не влияет на импорт: запрос, регион и поисковик "
             "берутся из самого снимка."
         )
-        if st.button("Забрать новые снимки из ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
+        if st.button("Импортировать архивные снимки ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
             try:
                 from .neon_history import load_neon_assisted_snapshots
                 remote = load_neon_assisted_snapshots(db_path, limit=500)
