@@ -12,6 +12,7 @@ from serp_monitor.scheduler import (
     scheduler_settings,
     select_due_targets,
     select_due_target_groups,
+    effective_cycle_request_limit,
     xmlstock_stop_reason,
 )
 from serp_monitor.neon_history import _target_key
@@ -63,6 +64,11 @@ class SerpSchedulerTests(unittest.TestCase):
             scheduler_settings({"ZMELOV_COMPETITOR_ALERT_MIN_SHIFT": "1"})["competitor_alert_min_shift"],
             1,
         )
+
+    def test_serpapi_free_plan_uses_four_pairs_per_cycle(self):
+        self.assertEqual(effective_cycle_request_limit(11, {"SERPAPI_API_KEY": "test"}), 8)
+        self.assertEqual(effective_cycle_request_limit(11, {"SERPER_API_KEY": "test"}), 11)
+        self.assertEqual(effective_cycle_request_limit(11, {}), 11)
 
     def test_xmlstock_provider_errors_stop_remaining_yandex_requests(self):
         class XmlstockError(Exception):

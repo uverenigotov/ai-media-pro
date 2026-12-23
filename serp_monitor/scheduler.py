@@ -103,6 +103,17 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
     }
 
 
+def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
+    """Keep SerpApi's free 250/month plan evenly below its monthly cap."""
+    from .serp_providers import get_google_provider_name
+
+    provider = get_google_provider_name(env)
+    if provider == "serpapi" and str(env.get("SERPAPI_API_KEY") or "").strip():
+        # Four paired targets per cycle yield at most eight Google searches per day.
+        return min(max(1, int(configured_limit)), 8)
+    return max(1, int(configured_limit))
+
+
 def estimate_xmlstock_cost(request_count: int, cost_per_1000_rub: float) -> float:
     return round(max(0, int(request_count)) * max(0.0, float(cost_per_1000_rub)) / 1000.0, 6)
 
@@ -245,6 +256,7 @@ def _reserve_request(
     google_provider: str | None = None,
     google_usage_period: str | None = None,
     google_request_limit: int = 0,
+    google_daily_request_limit: int = 0,
 ) -> tuple[bool, str]:
     """Reserve usage before an outbound request; failures still count conservatively."""
     from publishing.store import connect
@@ -262,6 +274,20 @@ def _reserve_request(
         """, (usage_date,)).fetchone()
         requests_total = int(row["requests_total"] or 0)
         spent = float(row["estimated_cost_rub"] or 0)
+        if google_provider == "serpapi" and google_daily_request_limit > 0:
+            daily_provider = f"{google_provider}_daily"
+            conn.execute("""
+                INSERT INTO zmeelov_serp_scheduler_google_usage
+                    (provider, usage_period, requests_total)
+                VALUES (?, ?, 0)
+                ON CONFLICT(provider, usage_period) DO NOTHING
+            """, (daily_provider, usage_date))
+            daily_google_row = conn.execute("""
+                SELECT requests_total FROM zmeelov_serp_scheduler_google_usage
+                WHERE provider=? AND usage_period=? FOR UPDATE
+            """, (daily_provider, usage_date)).fetchone()
+            if int(daily_google_row["requests_total"] or 0) >= google_daily_request_limit:
+                return False, "google_provider_daily_limit"
         if google_provider and google_usage_period and google_request_limit > 0:
             conn.execute("""
                 INSERT INTO zmeelov_serp_scheduler_google_usage
@@ -292,6 +318,12 @@ def _reserve_request(
                 SET requests_total=requests_total+1
                 WHERE provider=? AND usage_period=?
             """, (google_provider, google_usage_period))
+        if google_provider == "serpapi" and google_daily_request_limit > 0:
+            conn.execute("""
+                UPDATE zmeelov_serp_scheduler_google_usage
+                SET requests_total=requests_total+1
+                WHERE provider=? AND usage_period=?
+            """, (f"{google_provider}_daily", usage_date))
     return True, "reserved"
 
 
@@ -447,7 +479,10 @@ def run_scheduled_cycle(
             and int(row["target_id"]) in assigned_target_ids
         ]
         last_checked = _latest_snapshot_map(db_path)
-        due = select_due_target_groups(targets, last_checked, settings["max_requests_per_cycle"])
+        cycle_request_limit = effective_cycle_request_limit(
+            settings["max_requests_per_cycle"], source
+        )
+        due = select_due_target_groups(targets, last_checked, cycle_request_limit)
         scan = scan_fn or scan_competitor_target
         results: list[dict[str, Any]] = []
         xmlstock_requests = 0
@@ -471,6 +506,7 @@ def run_scheduled_cycle(
                 is_xmlstock = True
             google_usage_period = None
             google_request_limit = 0
+            google_daily_request_limit = 0
             yandex_key_missing = (
                 yandex_provider == "xmlstock" and (
                     not str(source.get("XMLSTOCK_USER_ID") or "").strip()
@@ -529,6 +565,7 @@ def run_scheduled_cycle(
                 else:
                     google_usage_period = usage_date[:7]
                     google_request_limit = settings["serpapi_monthly_request_limit"]
+                    google_daily_request_limit = 8
             if is_xmlstock and xmlstock_budget_blocked:
                 results.append({
                     "attempted": False,
@@ -562,6 +599,7 @@ def run_scheduled_cycle(
                 google_provider=google_provider,
                 google_usage_period=google_usage_period,
                 google_request_limit=google_request_limit,
+                google_daily_request_limit=google_daily_request_limit,
             )
             if not reserved:
                 results.append({
@@ -572,20 +610,34 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"],
                     "search_engine": engine,
                 })
-                if reason == "google_provider_limit" and google_provider:
+                if reason in {"google_provider_limit", "google_provider_daily_limit"} and google_provider:
                     google_blocked_providers.add(google_provider)
+                    is_daily_limit = reason == "google_provider_daily_limit"
                     event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="google_provider_free_limit_reached",
+                        db_path, run_id=run_id,
+                        event_type="google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
                         severity="warning",
-                        message=f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены.",
+                        message=(
+                            f"Достигнут дневной бесплатный лимит {google_provider} для Google; "
+                            "остальные запросы этого провайдера в текущем цикле приостановлены."
+                            if is_daily_limit else
+                            f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены."
+                        ),
                         payload={
                             "provider": google_provider,
-                            "usage_period": google_usage_period,
-                            "request_limit": google_request_limit,
-                            "dedupe_key": f"google-provider-limit|{google_provider}|{google_usage_period}",
+                            "usage_period": usage_date if is_daily_limit else google_usage_period,
+                            "request_limit": google_daily_request_limit if is_daily_limit else google_request_limit,
+                            "dedupe_key": (
+                                f"google-provider-daily-limit|{google_provider}|{usage_date}"
+                                if is_daily_limit else
+                                f"google-provider-limit|{google_provider}|{google_usage_period}"
+                            ),
                         },
                     )
-                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_free_limit_reached"})
+                    notifications_created.append({
+                        "event_id": event_id,
+                        "event_type": "google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
+                    })
                 if reason == "xmlstock_daily_budget":
                     xmlstock_budget_blocked = True
                     event_id = record_scheduler_notification(
@@ -761,6 +813,7 @@ def run_scheduled_cycle(
         )
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
+        report["max_requests_per_cycle_effective"] = cycle_request_limit
         report["daily_limit_reached"] = blocked_by_daily_limit
         report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
 
