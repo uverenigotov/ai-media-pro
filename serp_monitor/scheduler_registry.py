@@ -95,7 +95,11 @@ def build_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
 
 def _registry_payload(db_path: str | Path) -> tuple[dict[str, Any], str]:
     payload = build_scheduler_registry(db_path)
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    fingerprint_payload = {key: value for key, value in payload.items() if key != "captured_at"}
+    canonical = json.dumps(
+        fingerprint_payload, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), default=str,
+    )
     return payload, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
