@@ -301,9 +301,21 @@ def run_scheduled_cycle(
             for row in registry.get("businesses", [])
             if int(row.get("is_active", 0)) == 1
         }
+        active_site_ids = {
+            int(row["site_id"])
+            for row in registry.get("sites", [])
+            if int(row.get("is_active", 0)) == 1
+            and int(row["business_id"]) in active_businesses
+        }
+        assigned_target_ids = {
+            int(row["target_id"])
+            for row in registry.get("assignments", [])
+            if int(row["site_id"]) in active_site_ids
+        }
         targets = [
             row for row in list_query_targets(db_path, include_inactive=False)
             if int(row["business_id"]) in active_businesses
+            and int(row["target_id"]) in assigned_target_ids
         ]
         last_checked = _latest_snapshot_map(db_path)
         due = select_due_targets(targets, last_checked, settings["max_requests_per_cycle"])
