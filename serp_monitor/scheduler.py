@@ -103,6 +103,17 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
     }
 
 
+def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
+    """Keep SerpApi's free 250/month plan evenly below its monthly cap."""
+    from .serp_providers import get_google_provider_name
+
+    provider = get_google_provider_name(env)
+    if provider == "serpapi" and str(env.get("SERPAPI_API_KEY") or "").strip():
+        # Eight Google searches per day stays below 250 even in a 31-day month.
+        return min(max(1, int(configured_limit)), 9)
+    return max(1, int(configured_limit))
+
+
 def estimate_xmlstock_cost(request_count: int, cost_per_1000_rub: float) -> float:
     return round(max(0, int(request_count)) * max(0.0, float(cost_per_1000_rub)) / 1000.0, 6)
 
@@ -447,7 +458,10 @@ def run_scheduled_cycle(
             and int(row["target_id"]) in assigned_target_ids
         ]
         last_checked = _latest_snapshot_map(db_path)
-        due = select_due_target_groups(targets, last_checked, settings["max_requests_per_cycle"])
+        cycle_request_limit = effective_cycle_request_limit(
+            settings["max_requests_per_cycle"], source
+        )
+        due = select_due_target_groups(targets, last_checked, cycle_request_limit)
         scan = scan_fn or scan_competitor_target
         results: list[dict[str, Any]] = []
         xmlstock_requests = 0
@@ -761,6 +775,7 @@ def run_scheduled_cycle(
         )
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
+        report["max_requests_per_cycle_effective"] = cycle_request_limit
         report["daily_limit_reached"] = blocked_by_daily_limit
         report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
 
