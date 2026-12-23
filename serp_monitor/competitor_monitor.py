@@ -761,6 +761,21 @@ def _configured_secret(st, key: str) -> str:
     return str(value or os.getenv(key, ""))
 
 
+def _yandex_scan_configuration(st) -> tuple[str, bool]:
+    """Return the selected Yandex provider and whether its credentials are ready."""
+    from .serp_providers import get_yandex_provider_name
+
+    provider = get_yandex_provider_name(st.secrets)
+    if provider == "xmlstock":
+        ready = bool(
+            _configured_secret(st, "XMLSTOCK_USER_ID")
+            and _configured_secret(st, "XMLSTOCK_API_KEY")
+        )
+        return provider, ready
+    # The official Yandex Search API remains opt-in and is not enabled by this UI.
+    return provider, False
+
+
 def render_competitor_monitor(st, db_path: str | Path) -> None:
     from .query_registry import list_query_targets
 
@@ -773,9 +788,10 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     targets = list_query_targets(db_path, include_inactive=True)
     st.markdown("#### Импорт снимков из ChatGPT")
     st.caption(
-        "Сначала отправь снимок из GPT через настроенное действие Змеелова. "
-        "Здесь приложение само заберёт новые снимки из Neon. Выбранная цель мониторинга "
-        "не влияет на импорт; запрос, регион и поисковик берутся из самого снимка."
+        "Кнопка ниже только читает Neon и не запускает ChatGPT или GPT Action. "
+        "Снимок отправляет настроенное действие из отдельного пользовательского GPT. "
+        "Выбранная цель мониторинга не влияет на импорт: запрос, регион и поисковик "
+        "берутся из самого снимка."
     )
     if st.button("Забрать новые снимки из ChatGPT", key="zmeelov_fetch_chatgpt_snapshots"):
         try:
@@ -857,7 +873,10 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 use_container_width=True, hide_index=True,
             )
     else:
-        st.caption("Локальная история пока пуста. Нажмите кнопку после отправки снимка из GPT.")
+        st.caption(
+            "Локальная история пока пуста. Импорт читает уже отправленные в Neon снимки "
+            "и сам по себе не запускает GPT Action."
+        )
 
     if not targets:
         st.info("Сначала создайте поисковые цели в реестре Змеелова.")
@@ -876,12 +895,49 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     st.markdown("#### Автоматический сбор поисковой выдачи")
     engine = str(selected_target.get("search_engine") or "").lower()
     if engine == "yandex":
-        st.info(
-            "Для Яндекса используйте GPT Action для отправки наблюдения в Neon, "
-            "затем нажмите кнопку импорта выше. Прямые платные запросы Yandex Search API "
-            "в интерфейсе отключены: расходы на них не закладываем."
-        )
-        can_scan = False
+        try:
+            yandex_provider, yandex_ready = _yandex_scan_configuration(st)
+            if yandex_provider == "xmlstock":
+                st.info(
+                    "Источник: XMLstock Yandex Live. Один ручной запуск = один запрос "
+                    "к провайдеру; скрытых повторных запросов и автозапуска нет."
+                )
+                st.caption(
+                    "XMLstock учитывает запрос и регион выбранной цели. "
+                    "Результаты сохраняются в историю Змеелова и Neon как provider_measured."
+                )
+            else:
+                st.info(
+                    "Прямой сбор Яндекса отключён: официальный Yandex Search API платный. "
+                    "Чтобы использовать уже подключённый XMLstock, явно задайте "
+                    "YANDEX_SERP_PROVIDER = \"xmlstock\" в Streamlit Secrets."
+                )
+            can_scan = yandex_ready
+        except Exception as exc:
+            st.error(str(exc))
+            can_scan = False
+
+        if st.button(
+            "Снять реальный снимок Яндекса сейчас",
+            key=f"zmeelov_live_scan_{selected_target_id}",
+            disabled=not can_scan,
+        ):
+            try:
+                result = scan_competitor_target(db_path, selected_target, st.secrets)
+                st.success(
+                    f"Снимок сохранён: органика — {result['organic_count']}, "
+                    f"реклама — {result['ad_count']}."
+                )
+                for warning in result.get("warnings", []):
+                    st.warning(warning)
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+        if not can_scan:
+            st.caption(
+                "Сбор Яндекса не активен. Для XMLstock задайте YANDEX_SERP_PROVIDER, "
+                "XMLSTOCK_USER_ID и XMLSTOCK_API_KEY в Streamlit Secrets."
+            )
     else:
         from .serp_providers import get_google_provider_name
         try:
