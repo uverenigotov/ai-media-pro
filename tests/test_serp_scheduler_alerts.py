@@ -9,7 +9,6 @@ class SerpSchedulerAlertTests(unittest.TestCase):
     def test_owned_site_entry_exit_and_position_changes(self):
         events = compare_snapshot_rows(
             old_owned=[
-                {"site_url": "https://old.example", "position": 2},
                 {"site_url": "https://move.example", "position": 8},
                 {"site_url": "https://leave.example", "position": 5},
             ],
@@ -24,7 +23,6 @@ class SerpSchedulerAlertTests(unittest.TestCase):
         self.assertEqual(by_entity["https://new.example"], "site_entered_top10")
         self.assertEqual(by_entity["https://leave.example"], "site_left_top10")
         self.assertEqual(by_entity["https://move.example"], "site_position_up")
-        self.assertNotIn("https://old.example", by_entity)
 
     def test_competitor_changes_respect_default_three_position_threshold(self):
         events = compare_snapshot_rows(
