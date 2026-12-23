@@ -42,7 +42,19 @@ class ReceiverUnitTests(unittest.TestCase):
     def test_screenshot_results_without_urls_are_not_discarded(self):
         item = {"position": 3, "title": "Local repair shop", "domain": "example.ru"}
         self.assertTrue(receiver._has_observed_result(item))
+        self.assertTrue(receiver._has_observed_result({"description": "Visible screenshot text"}))
+        self.assertTrue(receiver._has_observed_result({"text": "Visible ad text"}))
         self.assertFalse(receiver._has_observed_result({"position": 4}))
+
+    def test_openapi_accepts_screenshot_rows_without_destination_urls(self):
+        schema = (pathlib.Path(__file__).parents[1] / "openapi.yaml").read_text(encoding="utf-8")
+        organic = schema.split("    SearchResult:", 1)[1].split("    AdResult:", 1)[0]
+        ads = schema.split("    AdResult:", 1)[1].split("    ImportResult:", 1)[0]
+        for block in (organic, ads):
+            self.assertNotIn("required: [position, url]", block)
+            self.assertIn("domain:", block)
+            self.assertIn("description:", block)
+            self.assertIn("text:", block)
 
 if __name__ == "__main__":
     unittest.main()
