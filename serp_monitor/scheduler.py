@@ -109,8 +109,8 @@ def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
 
     provider = get_google_provider_name(env)
     if provider == "serpapi" and str(env.get("SERPAPI_API_KEY") or "").strip():
-        # Eight Google searches per day stays below 250 even in a 31-day month.
-        return min(max(1, int(configured_limit)), 9)
+        # Four paired targets per cycle yield at most eight Google searches per day.
+        return min(max(1, int(configured_limit)), 8)
     return max(1, int(configured_limit))
 
 
@@ -256,6 +256,7 @@ def _reserve_request(
     google_provider: str | None = None,
     google_usage_period: str | None = None,
     google_request_limit: int = 0,
+    google_daily_request_limit: int = 0,
 ) -> tuple[bool, str]:
     """Reserve usage before an outbound request; failures still count conservatively."""
     from publishing.store import connect
@@ -273,6 +274,20 @@ def _reserve_request(
         """, (usage_date,)).fetchone()
         requests_total = int(row["requests_total"] or 0)
         spent = float(row["estimated_cost_rub"] or 0)
+        if google_provider == "serpapi" and google_daily_request_limit > 0:
+            daily_provider = f"{google_provider}_daily"
+            conn.execute("""
+                INSERT INTO zmeelov_serp_scheduler_google_usage
+                    (provider, usage_period, requests_total)
+                VALUES (?, ?, 0)
+                ON CONFLICT(provider, usage_period) DO NOTHING
+            """, (daily_provider, usage_date))
+            daily_google_row = conn.execute("""
+                SELECT requests_total FROM zmeelov_serp_scheduler_google_usage
+                WHERE provider=? AND usage_period=? FOR UPDATE
+            """, (daily_provider, usage_date)).fetchone()
+            if int(daily_google_row["requests_total"] or 0) >= google_daily_request_limit:
+                return False, "google_provider_daily_limit"
         if google_provider and google_usage_period and google_request_limit > 0:
             conn.execute("""
                 INSERT INTO zmeelov_serp_scheduler_google_usage
@@ -303,6 +318,12 @@ def _reserve_request(
                 SET requests_total=requests_total+1
                 WHERE provider=? AND usage_period=?
             """, (google_provider, google_usage_period))
+        if google_provider == "serpapi" and google_daily_request_limit > 0:
+            conn.execute("""
+                UPDATE zmeelov_serp_scheduler_google_usage
+                SET requests_total=requests_total+1
+                WHERE provider=? AND usage_period=?
+            """, (f"{google_provider}_daily", usage_date))
     return True, "reserved"
 
 
