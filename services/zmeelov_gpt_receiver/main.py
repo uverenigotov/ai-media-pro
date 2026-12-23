@@ -39,7 +39,10 @@ def _has_observed_result(item):
         return True
     return any(
         str(item.get(field) or "").strip()
-        for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
+        for field in (
+            "title", "snippet", "description", "text", "ad_text",
+            "advertiser", "display_url", "domain", "name",
+        )
     )
 
 
@@ -231,18 +234,22 @@ def _persist(payload):
         for kind, items in (("organic", organic), ("ad", ads)):
             for index, item in enumerate(items, 1):
                 url = str(item.get("url") or "").strip()
-                domain = _domain(url) if url else str(item.get("domain") or "").lower().removeprefix("www.")
+                domain = _domain(url) if url else _domain(item.get("domain") or "")
                 if not _has_observed_result(item):
                     continue
                 try:
                     position = int(item.get("position") or index)
                 except (TypeError, ValueError):
                     position = index
+                title = item.get("title") or item.get("name") or ""
+                snippet = item.get("snippet") or item.get("description") or item.get("text") or ""
+                ad_text = item.get("ad_text") or (item.get("text") if kind == "ad" else "") or ""
+                advertiser = item.get("advertiser") or item.get("display_name") or ""
+                display_url = item.get("display_url") or domain
                 raw = json.dumps(item, ensure_ascii=False, default=str)
                 values = [
-                    sid, kind, position, domain, url, item.get("title", ""), item.get("snippet", ""),
-                    item.get("ad_text", ""), item.get("advertiser", ""), item.get("display_url", ""),
-                    False, "", raw
+                    sid, kind, position, domain, url, title, snippet,
+                    ad_text, advertiser, display_url, False, "", raw
                 ]
                 conn.query(
                     "INSERT INTO public.zmeelov_serp_snapshot_results "
