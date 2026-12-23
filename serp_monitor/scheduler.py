@@ -520,6 +520,20 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"],
                     "search_engine": engine,
                 })
+                if reason == "google_provider_limit" and google_provider:
+                    google_blocked_providers.add(google_provider)
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="google_provider_free_limit_reached",
+                        severity="warning",
+                        message=f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены.",
+                        payload={
+                            "provider": google_provider,
+                            "usage_period": google_usage_period,
+                            "request_limit": google_request_limit,
+                            "dedupe_key": f"google-provider-limit|{google_provider}|{google_usage_period}",
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_free_limit_reached"})
                 if reason == "xmlstock_daily_budget":
                     xmlstock_budget_blocked = True
                     event_id = record_scheduler_notification(
@@ -552,6 +566,27 @@ def run_scheduled_cycle(
                 result = scan(db_path, target, source)
             except Exception as exc:
                 stop_reason = xmlstock_stop_reason(exc) if is_xmlstock else None
+                google_stop = bool(
+                    google_provider and (
+                        getattr(exc, "http_status", None) in {401, 402, 403, 429}
+                        or any(token in str(exc).lower() for token in ("quota", "credits", "credit", "unauthorized", "forbidden"))
+                    )
+                )
+                if google_stop:
+                    google_blocked_providers.add(google_provider)
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="google_provider_error",
+                        severity="warning",
+                        message=f"Google-провайдер {google_provider} вернул ошибку доступа или лимита; остальные его запросы в этом цикле приостановлены.",
+                        payload={
+                            "provider": google_provider,
+                            "usage_period": google_usage_period,
+                            "http_status": getattr(exc, "http_status", None),
+                            "error_type": type(exc).__name__,
+                            "dedupe_key": f"google-provider-error|{google_provider}|{google_usage_period}",
+                        },
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_error"})
                 if stop_reason:
                     # Provider/account errors should not be repeated for every Yandex target.
                     xmlstock_block_reason = stop_reason
@@ -594,7 +629,7 @@ def run_scheduled_cycle(
                     "region": target["location_name"],
                     "search_engine": engine,
                     "provider": "xmlstock_yandex" if is_xmlstock else (
-                        "google_serp" if engine == "google" else "yandex_search_api"
+                        f"{google_provider}_google" if google_provider else "yandex_search_api"
                     ),
                     "error": f"{type(exc).__name__}: {str(exc)[:240]}",
                 })
@@ -627,7 +662,7 @@ def run_scheduled_cycle(
                 "region": target["location_name"],
                 "search_engine": engine,
                 "provider": "xmlstock_yandex" if is_xmlstock else (
-                    "google_serp" if engine == "google" else "yandex_search_api"
+                    f"{google_provider}_google" if google_provider else "yandex_search_api"
                 ),
                 "snapshot_id": result.get("snapshot_id", ""),
                 "organic_count": int(result.get("organic_count") or 0),
