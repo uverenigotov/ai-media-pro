@@ -506,6 +506,7 @@ def run_scheduled_cycle(
                 is_xmlstock = True
             google_usage_period = None
             google_request_limit = 0
+            google_daily_request_limit = 0
             yandex_key_missing = (
                 yandex_provider == "xmlstock" and (
                     not str(source.get("XMLSTOCK_USER_ID") or "").strip()
@@ -564,6 +565,7 @@ def run_scheduled_cycle(
                 else:
                     google_usage_period = usage_date[:7]
                     google_request_limit = settings["serpapi_monthly_request_limit"]
+                    google_daily_request_limit = 8
             if is_xmlstock and xmlstock_budget_blocked:
                 results.append({
                     "attempted": False,
@@ -597,6 +599,7 @@ def run_scheduled_cycle(
                 google_provider=google_provider,
                 google_usage_period=google_usage_period,
                 google_request_limit=google_request_limit,
+                google_daily_request_limit=google_daily_request_limit,
             )
             if not reserved:
                 results.append({
@@ -607,20 +610,34 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"],
                     "search_engine": engine,
                 })
-                if reason == "google_provider_limit" and google_provider:
+                if reason in {"google_provider_limit", "google_provider_daily_limit"} and google_provider:
                     google_blocked_providers.add(google_provider)
+                    is_daily_limit = reason == "google_provider_daily_limit"
                     event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="google_provider_free_limit_reached",
+                        db_path, run_id=run_id,
+                        event_type="google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
                         severity="warning",
-                        message=f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены.",
+                        message=(
+                            f"Достигнут дневной бесплатный лимит {google_provider} для Google; "
+                            "остальные запросы этого провайдера в текущем цикле приостановлены."
+                            if is_daily_limit else
+                            f"Достигнут бесплатный лимит {google_provider} для Google; остальные запросы этого провайдера приостановлены."
+                        ),
                         payload={
                             "provider": google_provider,
-                            "usage_period": google_usage_period,
-                            "request_limit": google_request_limit,
-                            "dedupe_key": f"google-provider-limit|{google_provider}|{google_usage_period}",
+                            "usage_period": usage_date if is_daily_limit else google_usage_period,
+                            "request_limit": google_daily_request_limit if is_daily_limit else google_request_limit,
+                            "dedupe_key": (
+                                f"google-provider-daily-limit|{google_provider}|{usage_date}"
+                                if is_daily_limit else
+                                f"google-provider-limit|{google_provider}|{google_usage_period}"
+                            ),
                         },
                     )
-                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_free_limit_reached"})
+                    notifications_created.append({
+                        "event_id": event_id,
+                        "event_type": "google_provider_daily_limit" if is_daily_limit else "google_provider_free_limit_reached",
+                    })
                 if reason == "xmlstock_daily_budget":
                     xmlstock_budget_blocked = True
                     event_id = record_scheduler_notification(
