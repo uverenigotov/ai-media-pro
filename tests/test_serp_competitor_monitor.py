@@ -63,6 +63,10 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         self.assertEqual(normalize_domain("https://www.example.ru/path"), "example.ru")
         self.assertEqual(normalize_domain("example.ru"), "example.ru")
 
+    def test_normalizes_internationalized_domain_to_idna_ascii(self):
+        expected = "ремонт-тв.рф".encode("idna").decode("ascii")
+        self.assertEqual(normalize_domain("https://ремонт-тв.рф/услуги"), expected)
+
     def test_rejects_invalid_domain(self):
         with self.assertRaises(ValueError):
             normalize_domain("not a domain")
