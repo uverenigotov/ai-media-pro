@@ -224,7 +224,7 @@ XMLSTOCK_REGION_FALLBACKS = {
 
 
 def get_yandex_provider_name(secrets: Any) -> str:
-    """Resolve the Yandex SERP provider; keep the existing API as the default."""
+    """Resolve the Yandex SERP provider; XMLstock is the default source."""
     configured = _secret_value(secrets, "YANDEX_SERP_PROVIDER").strip().lower()
     if configured in {"xmlstock", "yandex_search_api"}:
         return configured
@@ -232,7 +232,7 @@ def get_yandex_provider_name(secrets: Any) -> str:
         raise SerpProviderError(
             "YANDEX_SERP_PROVIDER должен быть xmlstock или yandex_search_api."
         )
-    return "yandex_search_api"
+    return "xmlstock"
 
 
 def fetch_yandex_xmlstock(
