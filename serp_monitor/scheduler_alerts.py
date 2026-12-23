@@ -361,12 +361,21 @@ def build_periodic_report(
     statuses = {"success": 0, "partial": 0, "error": 0}
     total_requests = xmlstock_requests = 0
     estimated_cost = 0.0
+    google_provider_requests: dict[str, int] = {}
     for row in runs:
         status = str(row["status"] or "error")
         statuses[status] = statuses.get(status, 0) + 1
         total_requests += int(row["requests_total"] or 0)
         xmlstock_requests += int(row["xmlstock_requests"] or 0)
         estimated_cost += float(row["estimated_cost_rub"] or 0)
+        try:
+            run_payload = json.loads(row["report_json"] or "{}")
+        except (TypeError, ValueError):
+            run_payload = {}
+        for provider, count in (run_payload.get("google_provider_requests") or {}).items():
+            google_provider_requests[str(provider)] = (
+                google_provider_requests.get(str(provider), 0) + int(count or 0)
+            )
 
     notifications = []
     for row in events:
@@ -390,6 +399,7 @@ def build_periodic_report(
         "runs_count": len(runs),
         "requests_total": total_requests,
         "xmlstock_requests": xmlstock_requests,
+        "google_provider_requests": google_provider_requests,
         "estimated_xmlstock_cost_rub": round(estimated_cost, 6),
         "run_statuses": statuses,
         "changes_count": len(notifications),
