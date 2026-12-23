@@ -152,32 +152,61 @@ components:
     SearchResult:
       type: object
       additionalProperties: false
-      required: [position, url]
+      anyOf:
+        - required: [url]
+        - required: [title]
+        - required: [snippet]
+        - required: [description]
+        - required: [text]
+        - required: [domain]
       properties:
         position:
           type: integer
           minimum: 1
+          description: Observed rank when available; the receiver assigns an order fallback when omitted.
         url:
           type: string
           format: uri
+        domain:
+          type: string
         title:
           type: string
         snippet:
+          type: string
+        description:
+          type: string
+        text:
           type: string
     AdResult:
       type: object
       additionalProperties: false
-      required: [position, url]
+      anyOf:
+        - required: [url]
+        - required: [title]
+        - required: [snippet]
+        - required: [description]
+        - required: [text]
+        - required: [ad_text]
+        - required: [advertiser]
+        - required: [domain]
+        - required: [display_url]
       properties:
         position:
           type: integer
           minimum: 1
+          description: Observed ad position when available; the receiver assigns an order fallback when omitted.
         url:
           type: string
           format: uri
+        domain:
+          type: string
         title:
           type: string
         snippet:
+          type: string
+        description:
+          type: string
+        text:
           type: string
         ad_text:
           type: string
