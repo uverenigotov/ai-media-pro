@@ -16,6 +16,7 @@ from serp_monitor.competitor_monitor import (
     record_competitor_observation,
     _yandex_scan_configuration,
     scan_competitor_target,
+    scan_competitor_target_pair,
 )
 from serp_monitor.query_registry import list_query_targets
 
@@ -211,6 +212,42 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         self.assertEqual(result["neon_sync"]["status"], "error")
         self.assertEqual(result["neon_run_sync"]["status"], "saved")
         self.assertEqual(result["snapshot_id"], "test-snapshot")
+
+
+    def test_paired_scan_attempts_both_engines_when_one_fails(self):
+        targets = list_query_targets(self.db_path, include_inactive=True)
+        yandex = next(row for row in targets if row["search_engine"] == "yandex")
+        calls = []
+
+        def fake_scan(db_path, target, secrets):
+            calls.append(target["search_engine"])
+            if target["search_engine"] == "google":
+                raise RuntimeError("Google quota unavailable")
+            return {"organic_count": 7, "ad_count": 1}
+
+        result = scan_competitor_target_pair(
+            self.db_path, yandex, targets, {}, scan_fn=fake_scan
+        )
+        self.assertEqual(calls, ["google", "yandex"])
+        self.assertEqual(result["google"]["status"], "error")
+        self.assertEqual(result["yandex"]["status"], "success")
+        self.assertEqual(result["yandex"]["result"]["organic_count"], 7)
+
+    def test_paired_scan_does_not_invent_missing_counterpart(self):
+        targets = list_query_targets(self.db_path, include_inactive=True)
+        yandex = next(row for row in targets if row["search_engine"] == "yandex")
+        calls = []
+
+        def fake_scan(db_path, target, secrets):
+            calls.append(target["search_engine"])
+            return {"organic_count": 1, "ad_count": 0}
+
+        result = scan_competitor_target_pair(
+            self.db_path, yandex, [yandex], {}, scan_fn=fake_scan
+        )
+        self.assertEqual(calls, ["yandex"])
+        self.assertEqual(result["google"]["status"], "missing_target")
+        self.assertEqual(result["yandex"]["status"], "success")
 
 
 if __name__ == "__main__":
