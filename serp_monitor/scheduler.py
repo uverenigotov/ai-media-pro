@@ -448,6 +448,23 @@ def run_scheduled_cycle(
             google_provider = get_google_provider_name(source) if engine == "google" else None
             google_usage_period = None
             google_request_limit = 0
+            if is_xmlstock and (
+                not str(source.get("XMLSTOCK_USER_ID") or "").strip()
+                or not str(source.get("XMLSTOCK_API_KEY") or "").strip()
+            ):
+                event_id = record_scheduler_notification(
+                    db_path, run_id=run_id, event_type="xmlstock_credentials_missing",
+                    severity="warning",
+                    message="Для XMLstock не заданы USER ID или API KEY; запросы Яндекса пропущены без обращения к провайдеру.",
+                    payload={"keyword": target.get("keyword", ""), "search_engine": "yandex"},
+                )
+                notifications_created.append({"event_id": event_id, "event_type": "xmlstock_credentials_missing"})
+                results.append({
+                    "attempted": False, "status": "paused_by_configuration",
+                    "reason": "missing_xmlstock_credentials", "target_id": target["target_id"],
+                    "keyword": target["keyword"], "search_engine": engine,
+                })
+                continue
             if google_provider:
                 google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
                 if not str(source.get(google_key_name) or "").strip():
