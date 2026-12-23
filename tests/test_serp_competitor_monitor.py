@@ -161,7 +161,8 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
                 }],
                 "ads": [],
             },
-            "provider": "chatgpt_assisted",            "reliability": "unverified_assistant_observation",
+            "provider": "chatgpt_assisted",
+            "reliability": "unverified_assistant_observation",
         }
         from serp_monitor.competitor_monitor import cache_neon_assisted_snapshots
         result = cache_neon_assisted_snapshots(self.db_path, [entry])
