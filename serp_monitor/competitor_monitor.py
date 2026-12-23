@@ -453,6 +453,54 @@ def scan_competitor_target(db_path: str | Path, target: dict[str, Any], secrets:
 
 
 
+
+def scan_competitor_target_pair(
+    db_path: str | Path,
+    target: dict[str, Any],
+    targets: list[dict[str, Any]],
+    secrets: Any,
+    *,
+    scan_fn=None,
+) -> dict[str, Any]:
+    """Run one manual Google + Yandex collection for the same logical query."""
+    engine = str(target.get("search_engine") or "").strip().lower()
+    if engine not in {"google", "yandex"}:
+        raise ValueError("Для парного сбора цель должна быть Google или Yandex.")
+    identity_fields = (
+        "business_id", "keyword", "location_name", "country_code",
+        "provider_region_id", "language",
+    )
+    counterpart = next((
+        row for row in targets
+        if str(row.get("search_engine") or "").strip().lower() != engine
+        and all(str(row.get(field) or "") == str(target.get(field) or "") for field in identity_fields)
+    ), None)
+    by_engine = {engine: target}
+    if counterpart is not None:
+        by_engine[str(counterpart.get("search_engine") or "").strip().lower()] = counterpart
+    run_scan = scan_fn or scan_competitor_target
+    results: dict[str, Any] = {}
+    for search_engine in ("google", "yandex"):
+        engine_target = by_engine.get(search_engine)
+        if engine_target is None:
+            results[search_engine] = {
+                "status": "missing_target",
+                "message": "Для этого запроса ещё не создана парная цель.",
+            }
+            continue
+        try:
+            results[search_engine] = {
+                "status": "success",
+                "result": run_scan(db_path, engine_target, secrets),
+            }
+        except Exception as exc:
+            results[search_engine] = {
+                "status": "error",
+                "message": f"{type(exc).__name__}: {exc}",
+            }
+    return results
+
+
 def import_chatgpt_snapshot(
     db_path: str | Path, target: dict[str, Any], payload: str | dict[str, Any]
 ) -> dict[str, Any]:
@@ -810,6 +858,53 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     )
     selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
     engine = str(selected_target.get("search_engine") or "").lower()
+
+    paired_target_exists = any(
+        row["target_id"] != selected_target_id
+        and str(row.get("search_engine") or "").lower() != engine
+        and all(
+            str(row.get(field) or "") == str(selected_target.get(field) or "")
+            for field in ("business_id", "keyword", "location_name", "country_code",
+                          "provider_region_id", "language")
+        )
+        for row in targets
+    )
+    st.markdown("#### Парный сбор Google + Яндекс")
+    if paired_target_exists:
+        st.caption(
+            "Одна ручная команда выполняет отдельный запрос к каждому настроенному источнику. "
+            "Истории поисковиков остаются раздельными; автоматических запусков нет."
+        )
+        if st.button(
+            "Снять снимки Google и Яндекса",
+            key=f"zmeelov_dual_serp_scan_{selected_target_id}",
+        ):
+            with st.spinner("Собираем Google и Яндекс независимо..."):
+                paired_results = scan_competitor_target_pair(
+                    db_path, selected_target, targets, st.secrets
+                )
+            st.session_state["zmeelov_dual_serp_notice"] = paired_results
+            st.rerun()
+    else:
+        st.warning(
+            "Для этого запроса пока нет парной цели второго поисковика. "
+            "Обычный сбор выбранного поисковика ниже остаётся доступен."
+        )
+
+    paired_notice = st.session_state.get("zmeelov_dual_serp_notice")
+    if paired_notice:
+        for search_engine in ("google", "yandex"):
+            item = paired_notice.get(search_engine) or {}
+            if item.get("status") == "success":
+                result = item.get("result") or {}
+                st.success(
+                    f"{search_engine.title()}: сохранено — органика {result.get('organic_count', 0)}, "
+                    f"реклама {result.get('ad_count', 0)}."
+                )
+            elif item.get("status") == "missing_target":
+                st.warning(f"{search_engine.title()}: {item.get('message')}")
+            else:
+                st.error(f"{search_engine.title()}: сбор не выполнен — {item.get('message', 'ошибка')}")
 
     if engine == "yandex":
         st.markdown("#### Снимок Яндекса через XMLstock")
