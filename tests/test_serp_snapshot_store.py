@@ -11,6 +11,7 @@ from serp_monitor.competitor_monitor import (
 )
 from serp_monitor.query_registry import list_query_targets, list_position_history
 from serp_monitor.business_registry import add_business_site
+from serp_monitor.site_management import ensure_site_management_schema
 from serp_monitor.snapshot_store import (
     list_owned_site_observations, list_serp_run_journal, list_serp_snapshots,
 )
@@ -106,6 +107,9 @@ class SerpSnapshotStoreTests(unittest.TestCase):
     def test_assisted_import_respects_target_specific_site_assignments(self):
         # A newly connected site in the same project is not automatically owned
         # for every query: it must be assigned to this exact target.
+        # Create the assignment tables and seed existing-site assignments first.
+        # The newly added site must remain unassigned to this target.
+        ensure_site_management_schema(self.db)
         business_id = int(self.target["business_id"])
         add_business_site(
             self.db,
