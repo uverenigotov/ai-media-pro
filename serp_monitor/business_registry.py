@@ -206,6 +206,22 @@ def add_business_site(
         return int(row["site_id"])
 
 
+def set_business_site_active(
+    db_path: str | Path,
+    site_id: int,
+    is_active: bool,
+) -> None:
+    """Pause or resume one website without deleting its settings or history."""
+    ensure_business_schema(db_path)
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE serp_business_sites SET is_active=?, updated_at=? WHERE site_id=?",
+            (int(bool(is_active)), _now(), int(site_id)),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("Сайт проекта не найден.")
+
+
 def list_business_sites(
     db_path: str | Path,
     business_id: int | None = None,
