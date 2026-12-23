@@ -381,7 +381,7 @@ def run_scheduled_cycle(
     """Run one capped Google/Yandex cycle from the registry mirrored to Neon."""
     from publishing.store import get_database_provider
     from .query_registry import list_query_targets
-    from .serp_providers import get_yandex_provider_name
+    from .serp_providers import get_google_provider_name, get_yandex_provider_name
     from .scheduler_alerts import (
         build_periodic_report,
         collect_snapshot_notifications,
@@ -439,11 +439,44 @@ def run_scheduled_cycle(
         blocked_by_daily_limit = False
         xmlstock_block_reason: str | None = None
         xmlstock_budget_blocked = False
+        google_blocked_providers: set[str] = set()
         notifications_created: list[dict[str, Any]] = []
 
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
             is_xmlstock = engine == "yandex" and get_yandex_provider_name(source) == "xmlstock"
+            google_provider = get_google_provider_name(source) if engine == "google" else None
+            google_usage_period = None
+            google_request_limit = 0
+            if google_provider:
+                google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
+                if not str(source.get(google_key_name) or "").strip():
+                    event_id = record_scheduler_notification(
+                        db_path, run_id=run_id, event_type="google_provider_credentials_missing",
+                        severity="warning",
+                        message=f"Для Google не задан {google_key_name}; запрос пропущен без обращения к провайдеру.",
+                        payload={"keyword": target.get("keyword", ""), "search_engine": "google"},
+                    )
+                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_credentials_missing"})
+                    results.append({
+                        "attempted": False, "status": "paused_by_configuration",
+                        "reason": "missing_google_credentials", "target_id": target["target_id"],
+                        "keyword": target["keyword"], "search_engine": engine,
+                    })
+                    continue
+                if google_provider in google_blocked_providers:
+                    results.append({
+                        "attempted": False, "status": "paused_by_limit",
+                        "reason": "google_provider_limit", "target_id": target["target_id"],
+                        "keyword": target["keyword"], "search_engine": engine,
+                    })
+                    continue
+                if google_provider == "serper":
+                    google_usage_period = "lifetime"
+                    google_request_limit = settings["serper_total_request_limit"]
+                else:
+                    google_usage_period = usage_date[:7]
+                    google_request_limit = settings["serpapi_monthly_request_limit"]
             if is_xmlstock and xmlstock_budget_blocked:
                 results.append({
                     "attempted": False,
@@ -474,6 +507,9 @@ def run_scheduled_cycle(
                 cost_per_request=cost_per_request,
                 max_requests_per_day=settings["max_requests_per_day"],
                 xmlstock_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+                google_provider=google_provider,
+                google_usage_period=google_usage_period,
+                google_request_limit=google_request_limit,
             )
             if not reserved:
                 results.append({
