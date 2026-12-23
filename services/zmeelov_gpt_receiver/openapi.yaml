@@ -244,4 +244,7 @@ components:
           type: integer
         stored_in:
           type: string
+        request_id:
+          type: string
+          description: Safe request correlation ID for Neon function logs.
       required: [ok, snapshot_id, provider, stored_in]
