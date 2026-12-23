@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +42,23 @@ def _nonnegative_float(value: Any, default: float) -> float:
 def _positive_float(value: Any, default: float) -> float:
     parsed = _nonnegative_float(value, default)
     return parsed if parsed > 0 else default
+
+
+def xmlstock_stop_reason(exc: Exception) -> str | None:
+    if getattr(exc, "error_type", "") != "XMLstockAPIError":
+        return None
+    match = re.search(r"\\(код\\s+(\\d+)\\)", str(exc), flags=re.IGNORECASE)
+    if not match:
+        return None
+    return {
+        "200": "insufficient_balance",
+        "32": "provider_daily_limit",
+        "31": "invalid_user_id",
+        "42": "invalid_api_key",
+        "55": "provider_rate_limit",
+        "101": "provider_unavailable",
+        "110": "no_free_channels",
+    }.get(match.group(1))
 
 
 def scheduler_settings(env: Any = None) -> dict[str, Any]:
@@ -379,7 +397,7 @@ def run_scheduled_cycle(
         xmlstock_requests = 0
         estimated_cost = 0.0
         blocked_by_daily_limit = False
-        xmlstock_balance_blocked = False
+        xmlstock_block_reason: str | None = None
         xmlstock_budget_blocked = False
         notifications_created: list[dict[str, Any]] = []
 
@@ -396,11 +414,11 @@ def run_scheduled_cycle(
                     "search_engine": engine,
                 })
                 continue
-            if is_xmlstock and xmlstock_balance_blocked:
+            if is_xmlstock and xmlstock_block_reason:
                 results.append({
                     "attempted": False,
-                    "status": "paused_by_xmlstock_balance",
-                    "reason": "insufficient_balance",
+                    "status": "paused_by_xmlstock_provider",
+                    "reason": xmlstock_block_reason,
                     "target_id": target["target_id"],
                     "keyword": target["keyword"],
                     "search_engine": engine,
@@ -457,19 +475,26 @@ def run_scheduled_cycle(
             try:
                 result = scan(db_path, target, source)
             except Exception as exc:
-                if is_xmlstock and (
-                    getattr(exc, "error_type", "") == "XMLstockAPIError"
-                    and "(код 200)" in str(exc)
-                ):
-                    # Insufficient balance: do not spend the remaining cycle on doomed calls.
-                    xmlstock_balance_blocked = True
+                stop_reason = xmlstock_stop_reason(exc) if is_xmlstock else None
+                if stop_reason:
+                    # Provider/account errors should not be repeated for every Yandex target.
+                    xmlstock_block_reason = stop_reason
+                    messages = {
+                        "insufficient_balance": ("xmlstock_balance_low", "XMLstock сообщил о недостаточном балансе. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "provider_daily_limit": ("xmlstock_provider_limit", "XMLstock сообщил о достижении дневного лимита провайдера. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "invalid_user_id": ("xmlstock_credentials_error", "XMLstock отклонил USER ID. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "invalid_api_key": ("xmlstock_credentials_error", "XMLstock отклонил API KEY. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "provider_rate_limit": ("xmlstock_rate_limit", "XMLstock ограничил частоту запросов. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "provider_unavailable": ("xmlstock_unavailable", "XMLstock временно недоступен. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "no_free_channels": ("xmlstock_unavailable", "У XMLstock нет свободных каналов. Остальные запросы Яндекса в этом цикле приостановлены."),
+                    }
+                    event_type, message = messages[stop_reason]
                     event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="xmlstock_balance_low",
-                        severity="warning",
-                        message="XMLstock сообщил о недостаточном балансе. Остальные запросы Яндекса в этом цикле приостановлены.",
-                        payload={"usage_date": usage_date, "keyword": target.get("keyword", "")},
+                        db_path, run_id=run_id, event_type=event_type,
+                        severity="warning", message=message,
+                        payload={"usage_date": usage_date, "keyword": target.get("keyword", ""), "reason": stop_reason},
                     )
-                    notifications_created.append({"event_id": event_id, "event_type": "xmlstock_balance_low"})
+                    notifications_created.append({"event_id": event_id, "event_type": event_type})
                 else:
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id, event_type="serp_scan_error",
