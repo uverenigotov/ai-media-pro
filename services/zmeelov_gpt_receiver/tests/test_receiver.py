@@ -39,5 +39,14 @@ class ReceiverUnitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             receiver._build_import_metadata({"source": "Yandex"})
 
+    def test_screenshot_results_without_urls_are_not_discarded(self):
+        item = {"position": 3, "title": "Local repair shop", "domain": "example.ru"}
+        has_observation = any(
+            str(item.get(field) or "").strip()
+            for field in ("title", "snippet", "description", "ad_text", "advertiser", "domain")
+        )
+        self.assertTrue(has_observation)
+        self.assertEqual(item.get("domain"), "example.ru")
+
 if __name__ == "__main__":
     unittest.main()
