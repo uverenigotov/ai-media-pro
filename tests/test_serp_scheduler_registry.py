@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from serp_monitor.business_registry import list_business_sites, list_businesses
-from serp_monitor.query_registry import list_query_targets
+from serp_monitor.query_registry import list_query_targets, save_position_snapshot
 from serp_monitor.scheduler_registry import (
     _registry_payload,
     _sync_action,
@@ -67,11 +67,25 @@ class SchedulerRegistryTests(unittest.TestCase):
             [row["slug"] for row in list_businesses(self.source_db)],
             [row["slug"] for row in list_businesses(self.worker_db)],
         )
+        target = worker_targets[0]
+        save_position_snapshot(
+            self.worker_db,
+            target_id=int(target["target_id"]),
+            position=4,
+            source="registry-restore-test",
+            result_url="https://example.ru/",
+        )
+        # A second registry restore must not delete existing SERP history.
+        restore_scheduler_registry(payload, self.worker_db)
         with sqlite3.connect(self.worker_db) as conn:
             assignments = conn.execute(
                 "SELECT COUNT(*) FROM serp_site_query_assignments"
             ).fetchone()[0]
+            history_rows = conn.execute(
+                "SELECT COUNT(*) FROM serp_position_snapshots"
+            ).fetchone()[0]
         self.assertEqual(assignments, len(payload["assignments"]))
+        self.assertEqual(history_rows, 1)
 
     def test_sync_direction_restores_remote_when_local_state_is_missing(self):
         self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")
