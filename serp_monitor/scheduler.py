@@ -762,7 +762,7 @@ def run_scheduled_cycle(
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
         report["daily_limit_reached"] = blocked_by_daily_limit
-        report["notifications_created"] = len(notifications_created)
+        report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
 
         periodic_reports: list[dict[str, Any]] = []
         periodic_report_errors: list[str] = []
