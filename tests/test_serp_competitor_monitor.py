@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from serp_monitor.business_registry import list_businesses
@@ -14,6 +15,7 @@ from serp_monitor.competitor_monitor import (
     normalize_domain,
     record_competitor_observation,
     _yandex_scan_configuration,
+    scan_competitor_target,
 )
 from serp_monitor.query_registry import list_query_targets
 
@@ -177,6 +179,38 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         self.assertEqual(second, {"imported": 0, "duplicates": 1})
         self.assertEqual(len(list_cached_assisted_snapshots(self.db_path)), 1)
 
+
+
+    def test_scan_result_exposes_local_and_neon_persistence_status(self):
+        target = next(
+            row for row in list_query_targets(self.db_path, include_inactive=True)
+            if row["search_engine"] == "yandex"
+        )
+        snapshot = {
+            "organic": [{"position": 1, "url": "https://example.ru/", "title": "Example"}],
+            "ads": [],
+            "checked_at": "2026-12-23T12:00:00Z",
+            "warnings": [],
+            "raw_result_count": 1,
+        }
+        saved = {
+            "snapshot_id": "test-snapshot",
+            "organic_count": 1,
+            "ad_count": 0,
+            "neon_sync": {"status": "error", "reason": "temporary database error"},
+            "neon_run_sync": {"status": "saved"},
+        }
+        with patch("serp_monitor.serp_providers.fetch_target_serp", return_value=snapshot):
+            with patch("serp_monitor.snapshot_store.save_serp_snapshot", return_value=saved):
+                with patch("serp_monitor.competitor_monitor.record_competitor_run"):
+                    result = scan_competitor_target(
+                        self.db_path, target,
+                        {"YANDEX_SERP_PROVIDER": "xmlstock"},
+                    )
+        self.assertTrue(result["local_saved"])
+        self.assertEqual(result["neon_sync"]["status"], "error")
+        self.assertEqual(result["neon_run_sync"]["status"], "saved")
+        self.assertEqual(result["snapshot_id"], "test-snapshot")
 
 
 if __name__ == "__main__":
