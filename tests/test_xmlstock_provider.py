@@ -126,11 +126,15 @@ class XmlstockYandexProviderTests(unittest.TestCase):
                 user_id="test-user", api_key="do-not-print-this",
             )
 
-    def test_provider_selection_keeps_existing_default_and_supports_xmlstock(self):
-        self.assertEqual(get_yandex_provider_name({}), "yandex_search_api")
+    def test_provider_selection_defaults_to_xmlstock_and_keeps_api_fallback(self):
+        self.assertEqual(get_yandex_provider_name({}), "xmlstock")
         self.assertEqual(
             get_yandex_provider_name({"YANDEX_SERP_PROVIDER": "xmlstock"}),
             "xmlstock",
+        )
+        self.assertEqual(
+            get_yandex_provider_name({"YANDEX_SERP_PROVIDER": "yandex_search_api"}),
+            "yandex_search_api",
         )
         with self.assertRaises(SerpProviderError):
             get_yandex_provider_name({"YANDEX_SERP_PROVIDER": "unknown"})
