@@ -1,6 +1,7 @@
 """Isolated SERP snapshot history, owned-site positions and run journal."""
 from __future__ import annotations
 import json, sqlite3, uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,11 +20,16 @@ def _domain(value):
         return ""
     return host[4:] if host.startswith("www.") else host
 
+@contextmanager
 def _connect(db_path):
     path=Path(db_path); path.parent.mkdir(parents=True,exist_ok=True)
     conn=sqlite3.connect(path,timeout=15); conn.row_factory=sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 def ensure_serp_snapshot_schema(db_path):
     with _connect(db_path) as conn:
