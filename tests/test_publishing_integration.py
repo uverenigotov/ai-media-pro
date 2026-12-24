@@ -19,7 +19,7 @@ try:
 except ImportError:
     sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
 
-from media_library import ensure_media_schema, get_media_asset, list_media_assets, read_media_asset, save_asset_bytes
+from media_library import ensure_media_schema, get_media_asset, get_media_root, list_media_assets, read_media_asset, save_asset_bytes
 from publishing.integrated_ui import (
     _asset_upload_name, _clean_text, _post_label, _today_in_timezone,
     _vk_media_scope_available, build_publication_preview, render_publication_preview,
@@ -229,7 +229,7 @@ class PublishingIntegrationTests(unittest.TestCase):
         loaded = get_media_asset(main_db, asset["id"])
         self.assertIsNotNone(loaded)
         self.assertEqual(read_media_asset(app_dir, loaded), PNG_BYTES)
-        self.assertTrue((app_dir / asset["relative_path"]).is_file())
+        self.assertTrue((get_media_root(app_dir) / asset["stored_name"]).is_file())
 
     def test_today_default_uses_selected_timezone_not_server_timezone(self):
         utc_now = datetime.fromisoformat("2026-12-06T23:30:00+00:00")
