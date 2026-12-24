@@ -59,6 +59,21 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
                 )
         request.assert_not_called()
 
+    def test_unknown_region_is_rejected_instead_of_using_account_default(self):
+        with patch.object(serp_providers, "_http_json") as request:
+            with self.assertRaisesRegex(
+                serp_providers.SerpProviderError,
+                "provider_region_id",
+            ):
+                serp_providers.fetch_google_xmlstock(
+                    query="test",
+                    region_id="",
+                    location_name="Неизвестный регион",
+                    user_id="test-user",
+                    api_key="test-key",
+                )
+        request.assert_not_called()
+
     def test_google_provider_is_xmlstock_only(self):
         self.assertEqual(serp_providers.get_google_provider_name({}), "xmlstock")
         self.assertEqual(
