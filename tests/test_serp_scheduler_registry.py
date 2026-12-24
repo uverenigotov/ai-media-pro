@@ -77,13 +77,16 @@ class SchedulerRegistryTests(unittest.TestCase):
         )
         # A second registry restore must not delete existing SERP history.
         restore_scheduler_registry(payload, self.worker_db)
-        with sqlite3.connect(self.worker_db) as conn:
+        conn = sqlite3.connect(self.worker_db)
+        try:
             assignments = conn.execute(
                 "SELECT COUNT(*) FROM serp_site_query_assignments"
             ).fetchone()[0]
             history_rows = conn.execute(
                 "SELECT COUNT(*) FROM serp_position_snapshots"
             ).fetchone()[0]
+        finally:
+            conn.close()
         self.assertEqual(assignments, len(payload["assignments"]))
         self.assertEqual(history_rows, 1)
 
