@@ -67,7 +67,7 @@ XMLSTOCK_USER_ID = "ваш USER ID"
 XMLSTOCK_API_KEY = "ваш API KEY"
 ```
 
-Старые `SERPER_API_KEY`, `SERPAPI_API_KEY` и `GOOGLE_SERP_PROVIDER=serper/serpapi` не используются. Если старая переменная `GOOGLE_SERP_PROVIDER` осталась, её нужно удалить или установить в `xmlstock`.
+Старые `SERPER_API_KEY` и `SERPAPI_API_KEY` не используются. Значения `GOOGLE_SERP_PROVIDER=serper/serpapi` автоматически игнорируются: запросы всё равно идут через XMLstock. Для ясности старую переменную можно удалить.
 
 ## Проверка
 
