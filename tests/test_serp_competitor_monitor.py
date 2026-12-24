@@ -137,12 +137,15 @@ class ZmeelovCompetitorMonitorTests(unittest.TestCase):
         empty_db = Path(self.temp.name) / "fresh" / "serp_monitor.sqlite3"
         self.assertEqual(list_cached_assisted_snapshots(empty_db), [])
         import sqlite3
-        with sqlite3.connect(empty_db) as conn:
+        conn = sqlite3.connect(empty_db)
+        try:
             tables = {
                 row[0] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
             }
+        finally:
+            conn.close()
         self.assertIn("serp_assisted_snapshot_cache", tables)
         self.assertIn("serp_assisted_snapshot_cache_results", tables)
 
