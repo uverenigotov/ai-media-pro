@@ -86,7 +86,8 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
         "xmlstock_cost_per_1000_rub": max(
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
             _positive_float(
-                getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
+                getter("XMLSTOCK_COST_PER_1000_RUB")
+                or getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
                 DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
             ),
         ),
@@ -112,13 +113,7 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
 
 
 def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
-    """Keep SerpApi's free 250/month plan evenly below its monthly cap."""
-    from .serp_providers import get_google_provider_name
-
-    provider = get_google_provider_name(env)
-    if provider == "serpapi" and str(env.get("SERPAPI_API_KEY") or "").strip():
-        # Four paired targets per cycle yield at most eight Google searches per day.
-        return min(max(1, int(configured_limit)), 8)
+    """Apply the shared XMLstock request cap to Google and Yandex targets."""
     return max(1, int(configured_limit))
 
 
@@ -442,15 +437,6 @@ def run_scheduled_cycle(
         raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
     source = dict(secrets if secrets is not None else os.environ)
     allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
-    allow_paid_google_api = str(source.get("ZMELOV_ALLOW_PAID_GOOGLE_API") or "").strip().lower() in {"1", "true", "yes"}
-    if (
-        not allow_paid_google_api
-        and not str(source.get("GOOGLE_SERP_PROVIDER") or "").strip()
-        and str(source.get("SERPER_API_KEY") or "").strip()
-        and str(source.get("SERPAPI_API_KEY") or "").strip()
-    ):
-        # Prefer the free SerpApi tier when both keys are present.
-        source["GOOGLE_SERP_PROVIDER"] = "serpapi"
     if (
         str(source.get("YANDEX_SERP_PROVIDER") or "").strip().lower() == "yandex_search_api"
         and not allow_yandex_search_api
@@ -513,8 +499,8 @@ def run_scheduled_cycle(
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
             yandex_provider = get_yandex_provider_name(source) if engine == "yandex" else None
-            is_xmlstock = yandex_provider == "xmlstock"
             google_provider = get_google_provider_name(source) if engine == "google" else None
+            is_xmlstock = yandex_provider == "xmlstock" or google_provider == "xmlstock"
             allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
             if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
                 # The scheduled worker uses XMLstock unless the paid/alternative
@@ -553,59 +539,25 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"], "search_engine": engine,
                 })
                 continue
-            if google_provider:
-                google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
-                if not str(source.get(google_key_name) or "").strip():
+            if engine == "google" and google_provider == "xmlstock":
+                google_key_missing = (
+                    not str(source.get("XMLSTOCK_USER_ID") or "").strip()
+                    or not str(source.get("XMLSTOCK_API_KEY") or "").strip()
+                )
+                if google_key_missing:
                     event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="google_provider_credentials_missing",
+                        db_path, run_id=run_id, event_type="xmlstock_credentials_missing",
                         severity="warning",
-                        message=f"Для Google не задан {google_key_name}; запрос пропущен без обращения к провайдеру.",
-                        payload={"keyword": target.get("keyword", ""), "search_engine": "google"},
+                        message="Для Google XMLstock не заданы XMLSTOCK_USER_ID или XMLSTOCK_API_KEY; запрос пропущен без обращения к провайдеру.",
+                        payload={"keyword": target.get("keyword", ""), "search_engine": "google", "provider": "xmlstock"},
                     )
-                    notifications_created.append({"event_id": event_id, "event_type": "google_provider_credentials_missing"})
+                    notifications_created.append({"event_id": event_id, "event_type": "xmlstock_credentials_missing"})
                     results.append({
                         "attempted": False, "status": "paused_by_configuration",
-                        "reason": "missing_google_credentials", "target_id": target["target_id"],
+                        "reason": "missing_xmlstock_credentials", "target_id": target["target_id"],
                         "keyword": target["keyword"], "search_engine": engine,
                     })
                     continue
-                if google_provider == "serper" and (
-                    not allow_paid_google_api or settings["serper_total_request_limit"] <= 0
-                ):
-                    event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="serper_paid_requests_disabled",
-                        severity="warning",
-                        message=(
-                            "Serper — платный провайдер. Расписание не использует его без "
-                            "ZMELOV_ALLOW_PAID_GOOGLE_API=true и положительного "
-                            "ZMELOV_SERPER_TOTAL_REQUEST_LIMIT."
-                        ),
-                        payload={
-                            "provider": "serper",
-                            "dedupe_key": "serper-paid-scheduled-disabled",
-                        },
-                    )
-                    notifications_created.append({"event_id": event_id, "event_type": "serper_paid_requests_disabled"})
-                    results.append({
-                        "attempted": False, "status": "paused_by_configuration",
-                        "reason": "paid_serper_not_approved", "target_id": target["target_id"],
-                        "keyword": target["keyword"], "search_engine": engine,
-                    })
-                    continue
-                if google_provider in google_blocked_providers:
-                    results.append({
-                        "attempted": False, "status": "paused_by_limit",
-                        "reason": "google_provider_limit", "target_id": target["target_id"],
-                        "keyword": target["keyword"], "search_engine": engine,
-                    })
-                    continue
-                if google_provider == "serper":
-                    google_usage_period = "lifetime"
-                    google_request_limit = settings["serper_total_request_limit"]
-                else:
-                    google_usage_period = usage_date[:7]
-                    google_request_limit = settings["serpapi_monthly_request_limit"]
-                    google_daily_request_limit = 8
             if is_xmlstock and xmlstock_budget_blocked:
                 results.append({
                     "attempted": False,
@@ -691,7 +643,7 @@ def run_scheduled_cycle(
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id, event_type="xmlstock_budget_reached",
                         severity="warning",
-                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Яндекса приостановлены.",
+                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Google и Яндекса приостановлены.",
                         payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
@@ -723,7 +675,7 @@ def run_scheduled_cycle(
                 except (TypeError, ValueError):
                     google_http_status = 0
                 google_stop = bool(
-                    google_provider and (
+                    google_provider and google_provider != "xmlstock" and (
                         google_http_status in {401, 402, 403, 429}
                         or any(token in str(exc).lower() for token in (
                             "quota", "credits", "credit", "unauthorized", "forbidden",
@@ -750,13 +702,13 @@ def run_scheduled_cycle(
                     # Provider/account errors should not be repeated for every Yandex target.
                     xmlstock_block_reason = stop_reason
                     messages = {
-                        "insufficient_balance": ("xmlstock_balance_low", "XMLstock сообщил о недостаточном балансе. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "provider_daily_limit": ("xmlstock_provider_limit", "XMLstock сообщил о достижении дневного лимита провайдера. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "invalid_user_id": ("xmlstock_credentials_error", "XMLstock отклонил USER ID. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "invalid_api_key": ("xmlstock_credentials_error", "XMLstock отклонил API KEY. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "provider_rate_limit": ("xmlstock_rate_limit", "XMLstock ограничил частоту запросов. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "provider_unavailable": ("xmlstock_unavailable", "XMLstock временно недоступен. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "no_free_channels": ("xmlstock_unavailable", "У XMLstock нет свободных каналов. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "insufficient_balance": ("xmlstock_balance_low", "XMLstock сообщил о недостаточном балансе. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "provider_daily_limit": ("xmlstock_provider_limit", "XMLstock сообщил о достижении дневного лимита провайдера. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "invalid_user_id": ("xmlstock_credentials_error", "XMLstock отклонил USER ID. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "invalid_api_key": ("xmlstock_credentials_error", "XMLstock отклонил API KEY. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "provider_rate_limit": ("xmlstock_rate_limit", "XMLstock ограничил частоту запросов. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "provider_unavailable": ("xmlstock_unavailable", "XMLstock временно недоступен. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "no_free_channels": ("xmlstock_unavailable", "У XMLstock нет свободных каналов. Остальные запросы XMLstock в этом цикле приостановлены."),
                     }
                     event_type, message = messages[stop_reason]
                     event_id = record_scheduler_notification(
@@ -787,7 +739,8 @@ def run_scheduled_cycle(
                     "keyword": target["keyword"],
                     "region": target["location_name"],
                     "search_engine": engine,
-                    "provider": "xmlstock_yandex" if is_xmlstock else (
+                    "provider": (
+                        f"xmlstock_{engine}" if is_xmlstock else
                         f"{google_provider}_google" if google_provider else "yandex_search_api"
                     ),
                     "error": f"{type(exc).__name__}: {str(exc)[:240]}",
@@ -820,7 +773,8 @@ def run_scheduled_cycle(
                 "keyword": target["keyword"],
                 "region": target["location_name"],
                 "search_engine": engine,
-                "provider": "xmlstock_yandex" if is_xmlstock else (
+                "provider": (
+                    f"xmlstock_{engine}" if is_xmlstock else
                     f"{google_provider}_google" if google_provider else "yandex_search_api"
                 ),
                 "snapshot_id": result.get("snapshot_id", ""),
