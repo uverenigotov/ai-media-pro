@@ -3,27 +3,40 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+import xml.etree.ElementTree as ET
 
 from serp_monitor import serp_providers
 
 
+GOOGLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<response>
+  <group id="1">
+    <doc>
+      <url>https://www.example.ru/service</url>
+      <title>Ремонт телевизоров</title>
+      <contenttype>organic</contenttype>
+      <breadcrumbs>Главная &gt; Услуги</breadcrumbs>
+      <passages><passage>Ремонт телевизоров на дому.</passage></passages>
+    </doc>
+  </group>
+  <group id="2">
+    <doc>
+      <url>https://another.example.ru/</url>
+      <title>Второй результат</title>
+      <contenttype>organic</contenttype>
+      <passages><passage>Описание второго результата.</passage></passages>
+    </doc>
+  </group>
+</response>
+"""
+
+
 class GoogleXmlstockProviderTests(unittest.TestCase):
     def test_google_request_uses_shared_credentials_and_target_parameters(self):
-        payload = {
-            "_http_status": 200,
-            "query": "ремонт телевизоров",
-            "date": "20261224T171000",
-            "results": [
-                {
-                    "contenttype": "organic",
-                    "url": "https://example.ru/service",
-                    "title": "Ремонт телевизоров",
-                    "snippet": "Описание результата",
-                    "position": 1,
-                }
-            ],
-        }
-        with patch.object(serp_providers, "_http_json", return_value=payload) as request:
+        xml_root = ET.fromstring(GOOGLE_XML)
+        with patch.object(
+            serp_providers, "_http_xml", return_value=(xml_root, 200)
+        ) as request:
             result = serp_providers.fetch_google_xmlstock(
                 query="ремонт телевизоров",
                 region_id="225",
@@ -32,10 +45,11 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
                 api_key="test-key",
                 language="ru-RU",
                 device="mobile",
+                domain="ru",
             )
 
         url = request.call_args.args[0]
-        self.assertEqual(urlsplit(url).path, "/google/json/")
+        self.assertEqual(urlsplit(url).path, "/google/xml/")
         params = parse_qs(urlsplit(url).query)
         self.assertEqual(params["user"], ["test-user"])
         self.assertEqual(params["key"], ["test-key"])
@@ -43,24 +57,29 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
         self.assertEqual(params["lr"], ["225"])
         self.assertEqual(params["hl"], ["ru"])
         self.assertEqual(params["device"], ["mobile"])
+        self.assertEqual(params["domain"], ["ru"])
+        self.assertEqual(params["punycode"], ["0"])
         self.assertEqual(result["provider"], "xmlstock_google")
         self.assertEqual(result["organic"][0]["domain"], "example.ru")
         self.assertEqual(result["organic"][0]["position"], 1)
+        self.assertEqual(result["organic"][0]["title"], "Ремонт телевизоров")
+        self.assertEqual(result["organic"][0]["snippet"], "Ремонт телевизоров на дому.")
+        self.assertEqual(result["organic"][1]["position"], 2)
 
     def test_missing_shared_credentials_stops_before_http(self):
-        with patch.object(serp_providers, "_http_json") as request:
+        with patch.object(serp_providers, "_http_xml") as request:
             with self.assertRaises(serp_providers.SerpProviderError):
                 serp_providers.fetch_google_xmlstock(
                     query="test",
-                    region_id="",
-                    location_name="",
+                    region_id="225",
+                    location_name="Россия",
                     user_id="",
                     api_key="",
                 )
         request.assert_not_called()
 
     def test_unknown_region_is_rejected_instead_of_using_account_default(self):
-        with patch.object(serp_providers, "_http_json") as request:
+        with patch.object(serp_providers, "_http_xml") as request:
             with self.assertRaisesRegex(
                 serp_providers.SerpProviderError,
                 "provider_region_id",
@@ -74,13 +93,31 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
                 )
         request.assert_not_called()
 
+    def test_provider_error_code_is_translated(self):
+        xml_root = ET.fromstring('<response><error code="42">Invalid key</error></response>')
+        with patch.object(
+            serp_providers, "_http_xml", return_value=(xml_root, 200)
+        ):
+            with self.assertRaisesRegex(
+                serp_providers.SerpProviderError,
+                "неверный API KEY",
+            ) as caught:
+                serp_providers.fetch_google_xmlstock(
+                    query="test",
+                    region_id="225",
+                    location_name="Россия",
+                    user_id="test-user",
+                    api_key="test-key",
+                )
+        self.assertEqual(caught.exception.error_type, "XMLstockAPIError")
+
     def test_google_provider_is_xmlstock_only(self):
         self.assertEqual(serp_providers.get_google_provider_name({}), "xmlstock")
         self.assertEqual(
             serp_providers.get_google_provider_name({"GOOGLE_SERP_PROVIDER": "xmlstock"}),
             "xmlstock",
         )
-        # Legacy values are ignored and cannot redirect traffic to another provider.
+        # Legacy values cannot redirect traffic to paid providers.
         self.assertEqual(
             serp_providers.get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serper"}),
             "xmlstock",
@@ -97,6 +134,7 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
             "provider_region_id": "225",
             "location_name": "Россия",
             "language": "ru",
+            "country_code": "ru",
         }
         with patch.object(
             serp_providers, "fetch_google_xmlstock",
@@ -109,7 +147,7 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
         self.assertEqual(result["provider"], "xmlstock_google")
         self.assertEqual(fetch.call_args.kwargs["region_id"], "225")
         self.assertEqual(fetch.call_args.kwargs["user_id"], "user")
-
+        self.assertEqual(fetch.call_args.kwargs["domain"], "ru")
 
     def test_scheduler_uses_one_shared_xmlstock_request_cap(self):
         from serp_monitor.scheduler import effective_cycle_request_limit, scheduler_settings
