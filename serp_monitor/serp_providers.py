@@ -616,13 +616,14 @@ def _secret_value(secrets: Any, key: str) -> str:
 
 
 def get_google_provider_name(secrets: Any) -> str:
-    """Resolve Google SERP provider; XMLstock is the default shared provider."""
+    """Use XMLstock for Google, sharing the same account and budget as Yandex."""
     configured = _secret_value(secrets, "GOOGLE_SERP_PROVIDER").strip().lower()
-    if configured in {"xmlstock", "serper", "serpapi"}:
-        return configured
-    if configured:
-        raise SerpProviderError("GOOGLE_SERP_PROVIDER должен быть xmlstock, serper или serpapi.")
-    return "xmlstock"
+    if configured in {"", "xmlstock"}:
+        return "xmlstock"
+    raise SerpProviderError(
+        "Для Google выбран единый провайдер XMLstock. Удалите старую настройку "
+        "GOOGLE_SERP_PROVIDER=serper или serpapi."
+    )
 
 
 
