@@ -65,8 +65,15 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
             serp_providers.get_google_provider_name({"GOOGLE_SERP_PROVIDER": "xmlstock"}),
             "xmlstock",
         )
-        with self.assertRaises(serp_providers.SerpProviderError):
-            serp_providers.get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serper"})
+        # Legacy values are ignored and cannot redirect traffic to another provider.
+        self.assertEqual(
+            serp_providers.get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serper"}),
+            "xmlstock",
+        )
+        self.assertEqual(
+            serp_providers.get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serpapi"}),
+            "xmlstock",
+        )
 
     def test_google_target_routes_to_xmlstock(self):
         target = {
@@ -87,6 +94,20 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
         self.assertEqual(result["provider"], "xmlstock_google")
         self.assertEqual(fetch.call_args.kwargs["region_id"], "225")
         self.assertEqual(fetch.call_args.kwargs["user_id"], "user")
+
+
+    def test_scheduler_uses_one_shared_xmlstock_request_cap(self):
+        from serp_monitor.scheduler import effective_cycle_request_limit, scheduler_settings
+
+        self.assertEqual(
+            effective_cycle_request_limit(
+                11,
+                {"SERPAPI_API_KEY": "legacy-key", "GOOGLE_SERP_PROVIDER": "serpapi"},
+            ),
+            11,
+        )
+        settings = scheduler_settings({"XMLSTOCK_COST_PER_1000_RUB": "40"})
+        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 40.0)
 
 
 if __name__ == "__main__":
