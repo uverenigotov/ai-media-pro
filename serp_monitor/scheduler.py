@@ -437,6 +437,7 @@ def run_scheduled_cycle(
         record_scheduler_notification,
         send_telegram_digest,
     )
+    from .gmail_delivery import send_gmail_digest
 
     if get_database_provider() != "neon_postgresql":
         raise RuntimeError("Фоновый сбор Змеелова требует подключённую Neon PostgreSQL.")
@@ -893,16 +894,33 @@ def run_scheduled_cycle(
         for periodic in periodic_reports:
             extra_lines.extend(periodic_report_lines(periodic))
         try:
-            telegram_delivery = send_telegram_digest(
+            email_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
             )
         except Exception as delivery_exc:
-            telegram_delivery = {
+            email_delivery = {
                 "status": "error",
                 "error_type": type(delivery_exc).__name__,
             }
 
-        # Refresh report payloads after Telegram delivery status has been updated.
+        # Telegram remains a fallback only when Gmail is not configured.
+        if email_delivery.get("status") == "not_configured":
+            try:
+                telegram_delivery = send_telegram_digest(
+                    db_path, env=source, extra_lines=extra_lines
+                )
+            except Exception as delivery_exc:
+                telegram_delivery = {
+                    "status": "error",
+                    "error_type": type(delivery_exc).__name__,
+                }
+        else:
+            telegram_delivery = {
+                "status": "skipped_gmail_configured",
+                "sent_events": 0,
+            }
+
+        # Refresh report payloads after email/Telegram delivery status has been updated.
         if run_id.endswith("-21"):
             daily = try_build_periodic_report("daily")
             if daily:
@@ -918,6 +936,7 @@ def run_scheduled_cycle(
             {"report_id": item["report_id"], "report_type": item["report_type"]}
             for item in periodic_reports
         ]
+        report["email_delivery"] = email_delivery
         report["telegram_delivery"] = telegram_delivery
         report["periodic_report_errors"] = periodic_report_errors
         encoded = json.dumps(report, ensure_ascii=False, default=str)
