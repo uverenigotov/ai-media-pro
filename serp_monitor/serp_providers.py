@@ -616,14 +616,14 @@ def _secret_value(secrets: Any, key: str) -> str:
 
 
 def get_google_provider_name(secrets: Any) -> str:
-    """Use XMLstock for Google, sharing the same account and budget as Yandex."""
+    """Use XMLstock for Google; legacy Serper/SerpApi settings cannot reroute requests."""
     configured = _secret_value(secrets, "GOOGLE_SERP_PROVIDER").strip().lower()
-    if configured in {"", "xmlstock"}:
-        return "xmlstock"
-    raise SerpProviderError(
-        "Для Google выбран единый провайдер XMLstock. Удалите старую настройку "
-        "GOOGLE_SERP_PROVIDER=serper или serpapi."
-    )
+    if configured and configured not in {"xmlstock", "serper", "serpapi"}:
+        raise SerpProviderError(
+            "GOOGLE_SERP_PROVIDER допускает только пустое значение или xmlstock."
+        )
+    # Ignore legacy serper/serpapi values deliberately: no fallback is permitted.
+    return "xmlstock"
 
 
 
