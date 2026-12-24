@@ -1045,30 +1045,39 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         from .serp_providers import get_google_provider_name
         try:
             google_provider = get_google_provider_name(st.secrets)
-            google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
-            google_label = "Serper" if google_provider == "serper" else "SerpApi"
-            google_ready = bool(_configured_secret(st, google_key_name))
+            google_ready = bool(
+                _configured_secret(st, "XMLSTOCK_USER_ID")
+                and _configured_secret(st, "XMLSTOCK_API_KEY")
+            )
         except Exception as exc:
-            google_provider = "serper"
-            google_key_name = "SERPER_API_KEY"
-            google_label = "Google SERP"
+            google_provider = "xmlstock"
             google_ready = False
             st.error(str(exc))
+        st.markdown("#### Снимок Google через XMLstock")
+        st.caption("Сервис: [XMLstock Google XML Search](https://xmlstock.com/)")
         st.info(
-            f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
-            "Автоматического перехода на платный сервис или другой ключ нет."
+            "Источник: XMLstock Google. Используется тот же USER ID и API KEY, "
+            "что и для Яндекса. Отдельные Serper/SerpApi не используются."
         )
-        st.caption(f"API-ключ {google_label} ({google_key_name}): " + ("настроен" if google_ready else "не настроен"))
+        st.caption(
+            f'Запрос: «{selected_target.get("keyword") or ""}» · '
+            f'Регион: {selected_target.get("location_name") or "не указан"} · '
+            f'ID региона XMLstock: {selected_target.get("provider_region_id") or "по настройкам XMLstock"}.'
+        )
+        st.caption(
+            "Доступ XMLstock: " + ("настроен" if google_ready else "не настроен")
+        )
         can_scan = google_ready
         if st.button(
-            "Снять реальный снимок Google сейчас",
+            "Снять реальный снимок Google через XMLstock",
             key=f"zmeelov_live_scan_{selected_target_id}",
             disabled=not can_scan,
         ):
             try:
-                result = scan_competitor_target(db_path, selected_target, st.secrets)
+                with st.spinner("Получаем реальную выдачу Google через XMLstock..."):
+                    result = scan_competitor_target(db_path, selected_target, st.secrets)
                 st.success(
-                    f"Снимок сохранён: органика — {result['organic_count']}, "
+                    f"Снимок Google XMLstock сохранён: органика — {result['organic_count']}, "
                     f"реклама — {result['ad_count']}."
                 )
                 for warning in result.get("warnings", []):
@@ -1077,7 +1086,10 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             except Exception as exc:
                 st.error(str(exc))
         if not can_scan:
-            st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
+            st.caption(
+                "Google-сбор не активен: проверьте общие XMLSTOCK_USER_ID и "
+                "XMLSTOCK_API_KEY в Streamlit Secrets."
+            )
 
 
     with st.expander("Архив старых снимков ChatGPT", expanded=False):
