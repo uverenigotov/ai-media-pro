@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+@contextmanager
+def _connect(db_path: str | Path):
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 def _rows(conn: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
     return [dict(row) for row in conn.execute(sql).fetchall()]
 
@@ -33,7 +46,7 @@ def build_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
 
     ensure_site_management_schema(db_path)
     path = Path(db_path)
-    with sqlite3.connect(path) as raw:
+    with _connect(path) as raw:
         raw.row_factory = sqlite3.Row
         businesses = _rows(raw, """
             SELECT business_id, slug, name, website, category, region,
@@ -87,7 +100,7 @@ def _registry_payload(db_path: str | Path) -> tuple[dict[str, Any], str]:
 
 
 def _local_sync_hash(db_path: str | Path) -> str | None:
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS zmeelov_serp_registry_sync_state (
                 registry_key TEXT PRIMARY KEY,
@@ -103,7 +116,7 @@ def _local_sync_hash(db_path: str | Path) -> str | None:
 
 
 def _set_local_sync_hash(db_path: str | Path, fingerprint: str) -> None:
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS zmeelov_serp_registry_sync_state (
                 registry_key TEXT PRIMARY KEY,
@@ -248,7 +261,7 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
         raise ValueError("Версия снимка реестра Змеелова не поддерживается.")
     ensure_site_management_schema(db_path)
     path = Path(db_path)
-    with sqlite3.connect(path) as conn:
+    with _connect(path) as conn:
         conn.execute("PRAGMA foreign_keys=ON")
 
         # Keep historical snapshots and observations intact. Deactivate local
