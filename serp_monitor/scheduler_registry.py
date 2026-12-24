@@ -135,6 +135,19 @@ def _sync_action(local_sync_hash: str | None, local_current_hash: str,
     return "push"
 
 
+def _ensure_remote_registry_table(conn: Any) -> None:
+    """Create the versioned registry table before either sync or worker reads it."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS zmeelov_serp_schedule_registry (
+            registry_key TEXT PRIMARY KEY,
+            schema_version INTEGER NOT NULL,
+            payload_json TEXT NOT NULL,
+            payload_hash TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+
+
 def sync_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
     """Synchronize local registry and Neon without overwriting newer remote data."""
     from publishing.store import connect, get_database_provider
@@ -147,15 +160,7 @@ def sync_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
     with connect(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS zmeelov_serp_schedule_registry (
-                registry_key TEXT PRIMARY KEY,
-                schema_version INTEGER NOT NULL,
-                payload_json TEXT NOT NULL,
-                payload_hash TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
+        _ensure_remote_registry_table(conn)
         existing = conn.execute(
             "SELECT schema_version, payload_json, payload_hash FROM zmeelov_serp_schedule_registry WHERE registry_key=?",
             (REGISTRY_KEY,),
@@ -217,6 +222,7 @@ def load_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
     if get_database_provider() != "neon_postgresql":
         raise RuntimeError("Для фонового планировщика требуется DATABASE_URL с Neon PostgreSQL.")
     with connect(db_path) as conn:
+        _ensure_remote_registry_table(conn)
         row = conn.execute(
             "SELECT schema_version, payload_json FROM zmeelov_serp_schedule_registry WHERE registry_key=?",
             (REGISTRY_KEY,),
