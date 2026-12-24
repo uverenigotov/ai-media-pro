@@ -387,6 +387,11 @@ def fetch_google_xmlstock(
     effective_region = str(
         region_id or XMLSTOCK_REGION_FALLBACKS.get(str(location_name or "").strip().lower(), "")
     ).strip()
+    if not effective_region:
+        raise SerpProviderError(
+            "Для Google XMLstock не найден ID региона. Укажите provider_region_id "
+            "в цели мониторинга, чтобы не использовать регион по умолчанию из аккаунта."
+        )
     params = {
         "user": str(user_id),
         "key": str(api_key),
