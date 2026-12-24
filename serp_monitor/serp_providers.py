@@ -373,6 +373,120 @@ def fetch_yandex_xmlstock(
     }
 
 
+
+def fetch_google_xmlstock(
+    *, query: str, region_id: str, location_name: str,
+    user_id: str, api_key: str, language: str = "ru",
+    page: int = 0, device: str = "desktop",
+) -> dict[str, Any]:
+    """Fetch one live Google SERP page through XMLstock and normalize its JSON."""
+    if not user_id or not api_key:
+        raise SerpProviderError(
+            "Для Google через XMLstock задайте XMLSTOCK_USER_ID и XMLSTOCK_API_KEY в Secrets."
+        )
+    effective_region = str(
+        region_id or XMLSTOCK_REGION_FALLBACKS.get(str(location_name or "").strip().lower(), "")
+    ).strip()
+    params = {
+        "user": str(user_id),
+        "key": str(api_key),
+        "query": str(query),
+        "page": str(max(0, int(page))),
+        "device": device if device in {"desktop", "mobile"} else "desktop",
+        "hl": str(language or "ru").split("-")[0],
+        "punycode": "0",
+    }
+    if effective_region:
+        params["lr"] = effective_region
+    result = _http_json(
+        "https://xmlstock.com/google/json/?" + urlencode(params),
+        timeout=60,
+    )
+    api_error = result.get("error")
+    api_code = result.get("error_code") or result.get("errorCode")
+    if isinstance(api_error, dict):
+        api_code = api_code or api_error.get("code")
+        api_message = _clean(api_error.get("message") or api_error.get("description"))
+    else:
+        api_message = _clean(api_error)
+    if api_error not in (None, "", False, 0) or api_code not in (None, "", 0, "0"):
+        code_text = str(api_code or api_error or "").strip()
+        known = {
+            "31": "неверный USER ID",
+            "32": "достигнут дневной лимит",
+            "42": "неверный API KEY",
+            "55": "слишком много запросов в секунду",
+            "101": "сервис временно недоступен",
+            "110": "нет свободных каналов",
+            "200": "недостаточно средств на балансе",
+        }
+        error = SerpProviderError(f"XMLstock Google: {known.get(code_text, api_message or 'ошибка API')} (код {code_text}).")
+        error.http_status = result.get("_http_status")
+        error.error_type = "XMLstockAPIError"
+        raise error
+
+    raw_items = result.get("results") or result.get("organic") or []
+    if isinstance(raw_items, dict):
+        items = list(raw_items.items())
+        items.sort(key=lambda pair: int(pair[0]) if str(pair[0]).isdigit() else 10**9)
+    elif isinstance(raw_items, list):
+        items = list(enumerate(raw_items, start=1))
+    else:
+        raise SerpProviderError("XMLstock Google вернул некорректную структуру результатов.")
+
+    organic: list[dict[str, Any]] = []
+    for fallback_position, raw_item in items:
+        if not isinstance(raw_item, dict):
+            continue
+        kind = _clean(raw_item.get("contenttype") or raw_item.get("type")).lower()
+        if kind and kind not in {"organic", "result", "search_result"}:
+            continue
+        url = _clean(raw_item.get("url") or raw_item.get("link"))
+        domain = _domain(url)
+        if not domain:
+            continue
+        try:
+            position = int(raw_item.get("position") or fallback_position)
+        except (TypeError, ValueError):
+            position = len(organic) + 1
+        organic.append({
+            "domain": domain,
+            "url": url,
+            "title": _clean(raw_item.get("title") or raw_item.get("name")),
+            "snippet": _clean(raw_item.get("snippet") or raw_item.get("passage") or raw_item.get("description") or raw_item.get("text")),
+            "position": position,
+            "ad_text": "",
+            "advertiser": "",
+            "display_url": _clean(raw_item.get("display_url") or domain),
+        })
+
+    if not organic:
+        raise SerpProviderError(
+            "XMLstock Google вернул пустую органическую выдачу или неизвестную структуру JSON."
+        )
+    raw_date = _clean(result.get("date"))
+    checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    if re.fullmatch(r"\\d{8}T\\d{6}", raw_date):
+        checked_at = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}T{raw_date[9:11]}:{raw_date[11:13]}:{raw_date[13:15]}Z"
+    return {
+        "provider": "xmlstock_google",
+        "http_status": result.get("_http_status"),
+        "organic": organic[:100],
+        "ads": [],
+        "raw_result_count": len(organic),
+        "checked_at": checked_at,
+        "region_id": effective_region,
+        "warnings": ["Google XML Search возвращает органическую выдачу; рекламные блоки в РФ не поддерживаются XMLstock."],
+        "provider_metadata": {
+            "query": _clean(result.get("query") or query),
+            "provider_date": raw_date,
+            "page": result.get("page", page),
+            "device": params["device"],
+            "language": params["hl"],
+        },
+    }
+
+
 def fetch_google_serpapi(*, query: str, location: str, country_code: str,
                          language: str, api_key: str) -> dict[str, Any]:
     if not api_key:
@@ -502,15 +616,13 @@ def _secret_value(secrets: Any, key: str) -> str:
 
 
 def get_google_provider_name(secrets: Any) -> str:
-    """Resolve the configured Google provider without silently switching to a paid fallback."""
+    """Resolve Google SERP provider; XMLstock is the default shared provider."""
     configured = _secret_value(secrets, "GOOGLE_SERP_PROVIDER").strip().lower()
-    if configured in {"serper", "serpapi"}:
+    if configured in {"xmlstock", "serper", "serpapi"}:
         return configured
     if configured:
-        raise SerpProviderError("GOOGLE_SERP_PROVIDER должен быть serper или serpapi.")
-    if _secret_value(secrets, "SERPER_API_KEY"):
-        return "serper"
-    return "serpapi"
+        raise SerpProviderError("GOOGLE_SERP_PROVIDER должен быть xmlstock, serper или serpapi.")
+    return "xmlstock"
 
 
 
@@ -535,9 +647,18 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
             folder_id=_secret_value(secrets, "YANDEX_SEARCH_FOLDER_ID"),
         )
     if engine == "google":
+        provider_name = get_google_provider_name(secrets)
+        if provider_name == "xmlstock":
+            return fetch_google_xmlstock(
+                query=target["keyword"],
+                region_id=str(target.get("provider_region_id") or ""),
+                location_name=str(target.get("location_name") or ""),
+                user_id=_secret_value(secrets, "XMLSTOCK_USER_ID"),
+                api_key=_secret_value(secrets, "XMLSTOCK_API_KEY"),
+                language=target.get("language") or "ru",
+            )
         location_name = str(target.get("location_name") or "")
         location = SERPAPI_LOCATION_FALLBACKS.get(location_name.strip().lower(), location_name)
-        provider_name = get_google_provider_name(secrets)
         if provider_name == "serper":
             return fetch_google_serper(
                 query=target["keyword"], location=location,
