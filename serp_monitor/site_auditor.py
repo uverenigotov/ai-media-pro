@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import sqlite3
+from contextlib import contextmanager
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +26,18 @@ LOCAL_KEYWORDS = (
     "ремонт", "диагностик", "мастер", "выезд", "led", "lcd",
     "гаранти", "заявк", "контакт",
 )
+
+
+@contextmanager
+def _connect(db_path: str | Path):
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _now() -> str:
@@ -408,7 +421,7 @@ def _recommendations(result: dict[str, Any]) -> list[str]:
 def ensure_site_audit_schema(db_path: str | Path) -> None:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as conn:
+    with _connect(path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS serp_site_audit_runs (
                 run_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -524,7 +537,7 @@ def audit_registered_sites(
 
     finished = _now()
     run_status = "success" if reports and all(item.get("status") == "ok" for item in reports) else "partial"
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         cursor = conn.execute(
             "INSERT INTO serp_site_audit_runs (started_at, finished_at, site_count, status) VALUES (?, ?, ?, ?)",
@@ -548,7 +561,7 @@ def audit_registered_sites(
 
 def list_site_audit_runs(db_path: str | Path, limit: int = 10) -> list[dict[str, Any]]:
     ensure_site_audit_schema(db_path)
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM serp_site_audit_runs ORDER BY run_id DESC LIMIT ?",
@@ -559,7 +572,7 @@ def list_site_audit_runs(db_path: str | Path, limit: int = 10) -> list[dict[str,
 
 def list_site_audit_pages(db_path: str | Path, run_id: int) -> list[dict[str, Any]]:
     ensure_site_audit_schema(db_path)
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM serp_site_audit_pages WHERE run_id = ? ORDER BY relevance_score DESC, site_id",
