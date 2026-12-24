@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 
-from publishing.store import _PostgresConnection
+from publishing.store import _ClosingSQLiteConnection, _PostgresConnection
 
 
 class _FakeCursor:
@@ -53,6 +56,18 @@ class PostgresConnectionAdapterTests(unittest.TestCase):
                 [(1, "one"), (2, "two")],
             )],
         )
+
+
+class SQLiteConnectionLifecycleTests(unittest.TestCase):
+    def test_context_manager_closes_sqlite_connection_after_commit(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database = Path(temp_dir) / "lifecycle.sqlite3"
+            conn = sqlite3.connect(str(database), factory=_ClosingSQLiteConnection)
+            with conn:
+                conn.execute("CREATE TABLE sample (value INTEGER)")
+                conn.execute("INSERT INTO sample (value) VALUES (1)")
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
 
 
 if __name__ == "__main__":
