@@ -19,7 +19,7 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 DEFAULT_MAX_REQUESTS_PER_CYCLE = 11
 DEFAULT_MAX_REQUESTS_PER_DAY = 22
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
-# Conservative ceiling: 22 Yandex Live requests/day at the public Basic rate.
+# Conservative shared ceiling: 22 Google + Yandex XMLstock requests/day.
 DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
 DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 0
 DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT = 250
