@@ -65,9 +65,10 @@ class SerpSchedulerTests(unittest.TestCase):
             1,
         )
 
-    def test_serpapi_free_plan_uses_four_pairs_per_cycle(self):
-        self.assertEqual(effective_cycle_request_limit(11, {"SERPAPI_API_KEY": "test"}), 8)
-        self.assertEqual(effective_cycle_request_limit(11, {"SERPER_API_KEY": "test"}), 11)
+    def test_legacy_provider_keys_do_not_change_shared_xmlstock_cycle_cap(self):
+        self.assertEqual(effective_cycle_request_limit(11, {"SERPAPI_API_KEY": "legacy"}), 11)
+        self.assertEqual(effective_cycle_request_limit(11, {"SERPER_API_KEY": "legacy"}), 11)
+        self.assertEqual(effective_cycle_request_limit(11, {"XMLSTOCK_API_KEY": "configured"}), 11)
         self.assertEqual(effective_cycle_request_limit(11, {}), 11)
 
     def test_xmlstock_provider_errors_stop_remaining_yandex_requests(self):
