@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -56,6 +57,47 @@ def _http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None 
         raise error
     parsed["_http_status"] = http_status
     return parsed
+
+
+
+
+def _http_xml(url: str, *, timeout: int = 60) -> tuple[ET.Element, int]:
+    """Fetch and parse an XML API response without logging credentials or full URLs."""
+    request = Request(url, headers={"Accept": "application/xml,text/xml"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+            http_status = int(getattr(response, "status", 200) or 200)
+    except Exception as exc:
+        from urllib.error import HTTPError
+        status = int(exc.code) if isinstance(exc, HTTPError) else None
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        error = SerpProviderError(f"Ошибка обращения к XMLstock Google: {detail}.")
+        error.http_status = status
+        error.error_type = type(exc).__name__
+        raise error from exc
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        error = SerpProviderError("XMLstock Google вернул ответ, который не удалось разобрать как XML.")
+        error.http_status = http_status
+        error.error_type = "InvalidXML"
+        raise error from exc
+    return root, http_status
+
+
+def _xml_local_name(element: ET.Element) -> str:
+    return str(element.tag).rsplit("}", 1)[-1].lower()
+
+
+def _xml_text(element: ET.Element, *names: str) -> str:
+    wanted = {name.lower() for name in names}
+    for child in element.iter():
+        if child is element:
+            continue
+        if _xml_local_name(child) in wanted and child.text:
+            return _clean(child.text)
+    return ""
 
 
 def _domain(url: str) -> str:
@@ -377,9 +419,9 @@ def fetch_yandex_xmlstock(
 def fetch_google_xmlstock(
     *, query: str, region_id: str, location_name: str,
     user_id: str, api_key: str, language: str = "ru",
-    page: int = 0, device: str = "desktop",
+    page: int = 0, device: str = "desktop", domain: str = "ru",
 ) -> dict[str, Any]:
-    """Fetch one live Google SERP page through XMLstock and normalize its JSON."""
+    """Fetch one Google XML Search page and normalize its documented XML structure."""
     if not user_id or not api_key:
         raise SerpProviderError(
             "Для Google через XMLstock задайте XMLSTOCK_USER_ID и XMLSTOCK_API_KEY в Secrets."
@@ -396,101 +438,136 @@ def fetch_google_xmlstock(
         "user": str(user_id),
         "key": str(api_key),
         "query": str(query),
+        "lr": effective_region,
         "page": str(max(0, int(page))),
-        "device": device if device in {"desktop", "mobile"} else "desktop",
+        "device": device if device in {"desktop", "mobile", "tablet"} else "desktop",
         "hl": str(language or "ru").split("-")[0],
+        "domain": str(domain or "ru").strip().lower(),
         "punycode": "0",
     }
-    if effective_region:
-        params["lr"] = effective_region
-    result = _http_json(
-        "https://xmlstock.com/google/json/?" + urlencode(params),
-        timeout=60,
+    request_url = "https://xmlstock.com/google/xml/?" + urlencode(params)
+    root, http_status = _http_xml(request_url, timeout=60)
+
+    error_node = next(
+        (node for node in root.iter() if _xml_local_name(node) == "error"),
+        None,
     )
-    api_error = result.get("error")
-    api_code = result.get("error_code") or result.get("errorCode")
-    if isinstance(api_error, dict):
-        api_code = api_code or api_error.get("code")
-        api_message = _clean(api_error.get("message") or api_error.get("description"))
-    else:
-        api_message = _clean(api_error)
-    if api_error not in (None, "", False, 0) or api_code not in (None, "", 0, "0"):
-        code_text = str(api_code or api_error or "").strip()
+    if error_node is not None:
+        code = str(error_node.attrib.get("code") or _xml_text(error_node, "code") or "").strip()
+        message = _clean(" ".join(error_node.itertext()))
         known = {
-            "31": "неверный USER ID",
-            "32": "достигнут дневной лимит",
+            "2": "пустой поисковый запрос",
+            "3": "неверный параметр запроса",
+            "4": "неверный параметр запроса",
+            "5": "неверный параметр запроса",
+            "6": "неверный параметр запроса",
+            "7": "неверный параметр запроса",
+            "8": "неверный параметр запроса",
+            "9": "неверный параметр запроса",
+            "10": "неверный параметр запроса",
+            "11": "неверный параметр запроса",
+            "12": "неверный параметр запроса",
+            "13": "неверный параметр запроса",
+            "14": "неверный параметр запроса",
+            "15": "по запросу нет результатов",
+            "31": "пользователь с таким ID не зарегистрирован",
+            "32": "достигнут суточный лимит запросов",
             "42": "неверный API KEY",
-            "55": "слишком много запросов в секунду",
-            "101": "сервис временно недоступен",
-            "110": "нет свободных каналов",
+            "55": "превышена допустимая частота запросов",
+            "101": "сервис Google XML временно недоступен",
+            "110": "нет свободных каналов сбора",
             "200": "недостаточно средств на балансе",
         }
-        error = SerpProviderError(f"XMLstock Google: {known.get(code_text, api_message or 'ошибка API')} (код {code_text}).")
-        error.http_status = result.get("_http_status")
+        detail = known.get(code, message or "ошибка API")
+        error = SerpProviderError(
+            f"XMLstock Google: {detail}" + (f" (код {code})." if code else ".")
+        )
+        error.http_status = http_status
         error.error_type = "XMLstockAPIError"
         raise error
 
-    raw_items = result.get("results") or result.get("organic") or []
-    if isinstance(raw_items, dict):
-        items = list(raw_items.items())
-        items.sort(key=lambda pair: int(pair[0]) if str(pair[0]).isdigit() else 10**9)
-    elif isinstance(raw_items, list):
-        items = list(enumerate(raw_items, start=1))
-    else:
-        raise SerpProviderError("XMLstock Google вернул некорректную структуру результатов.")
-
     organic: list[dict[str, Any]] = []
-    for fallback_position, raw_item in items:
-        if not isinstance(raw_item, dict):
-            continue
-        kind = _clean(raw_item.get("contenttype") or raw_item.get("type")).lower()
-        if kind and kind not in {"organic", "result", "search_result"}:
-            continue
-        url = _clean(raw_item.get("url") or raw_item.get("link"))
-        domain = _domain(url)
-        if not domain:
-            continue
+    groups = [node for node in root.iter() if _xml_local_name(node) == "group"]
+    for group in groups:
         try:
-            position = int(raw_item.get("position") or fallback_position)
+            group_position = int(group.attrib.get("id") or 0)
         except (TypeError, ValueError):
-            position = len(organic) + 1
-        organic.append({
-            "domain": domain,
-            "url": url,
-            "title": _clean(raw_item.get("title") or raw_item.get("name")),
-            "snippet": _clean(raw_item.get("snippet") or raw_item.get("passage") or raw_item.get("description") or raw_item.get("text")),
-            "position": position,
-            "ad_text": "",
-            "advertiser": "",
-            "display_url": _clean(raw_item.get("display_url") or domain),
-        })
+            group_position = 0
+        docs = [node for node in group if _xml_local_name(node) == "doc"]
+        for doc in docs:
+            url = _xml_text(doc, "url")
+            domain_name = _domain(url)
+            if not domain_name:
+                continue
+            kind = _xml_text(doc, "contenttype").lower()
+            if kind and kind != "organic":
+                continue
+            title = _xml_text(doc, "title")
+            passages = [
+                _clean(node.text)
+                for node in doc.iter()
+                if _xml_local_name(node) == "passage" and node.text
+            ]
+            organic.append({
+                "domain": domain_name,
+                "url": url,
+                "title": title,
+                "snippet": " ".join(passages),
+                "position": group_position or len(organic) + 1,
+                "ad_text": "",
+                "advertiser": "",
+                "display_url": domain_name,
+                "contenttype": kind or "organic",
+                "breadcrumbs": _xml_text(doc, "breadcrumbs"),
+            })
+
+    # Some XML responses may omit <group> wrappers; still accept documented <doc> nodes.
+    if not organic and not groups:
+        for doc in (node for node in root.iter() if _xml_local_name(node) == "doc"):
+            url = _xml_text(doc, "url")
+            domain_name = _domain(url)
+            if not domain_name:
+                continue
+            organic.append({
+                "domain": domain_name,
+                "url": url,
+                "title": _xml_text(doc, "title"),
+                "snippet": " ".join(
+                    _clean(node.text) for node in doc.iter()
+                    if _xml_local_name(node) == "passage" and node.text
+                ),
+                "position": len(organic) + 1,
+                "ad_text": "",
+                "advertiser": "",
+                "display_url": domain_name,
+                "contenttype": _xml_text(doc, "contenttype") or "organic",
+                "breadcrumbs": _xml_text(doc, "breadcrumbs"),
+            })
 
     if not organic:
         raise SerpProviderError(
-            "XMLstock Google вернул пустую органическую выдачу или неизвестную структуру JSON."
+            "XMLstock Google вернул корректный XML, но в нём нет органических документов."
         )
-    raw_date = _clean(result.get("date"))
-    checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    if re.fullmatch(r"\\d{8}T\\d{6}", raw_date):
-        checked_at = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}T{raw_date[9:11]}:{raw_date[11:13]}:{raw_date[13:15]}Z"
     return {
         "provider": "xmlstock_google",
-        "http_status": result.get("_http_status"),
+        "http_status": http_status,
         "organic": organic[:100],
         "ads": [],
         "raw_result_count": len(organic),
-        "checked_at": checked_at,
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "region_id": effective_region,
-        "warnings": ["Google XML Search возвращает органическую выдачу; рекламные блоки в РФ не поддерживаются XMLstock."],
+        "warnings": [
+            "Google XML Search предоставляет органическую выдачу; рекламные блоки в этот снимок не включаются."
+        ],
         "provider_metadata": {
-            "query": _clean(result.get("query") or query),
-            "provider_date": raw_date,
-            "page": result.get("page", page),
+            "query": _xml_text(root, "query") or str(query),
+            "page": max(0, int(page)),
             "device": params["device"],
             "language": params["hl"],
+            "google_domain": params["domain"],
+            "response_format": "xml",
         },
     }
-
 
 def fetch_google_serpapi(*, query: str, location: str, country_code: str,
                          language: str, api_key: str) -> dict[str, Any]:
