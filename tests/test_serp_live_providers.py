@@ -98,29 +98,32 @@ class LiveSerpProviderTests(unittest.TestCase):
         self.assertEqual(call.kwargs["payload"]["location"], "Armavir, Russia")
         self.assertEqual(call.kwargs["headers"]["X-API-KEY"], "test-key")
 
-    def test_google_provider_selection_prefers_serper_key_and_can_be_switched(self):
-        self.assertEqual(get_google_provider_name({"SERPER_API_KEY": "serper-test"}), "serper")
+    def test_google_provider_selection_ignores_legacy_paid_provider_keys(self):
+        self.assertEqual(get_google_provider_name({"SERPER_API_KEY": "legacy-serper"}), "xmlstock")
         self.assertEqual(
             get_google_provider_name({
-                "SERPER_API_KEY": "serper-test",
-                "SERPAPI_API_KEY": "serpapi-test",
+                "SERPER_API_KEY": "legacy-serper",
+                "SERPAPI_API_KEY": "legacy-serpapi",
                 "GOOGLE_SERP_PROVIDER": "serpapi",
             }),
-            "serpapi",
+            "xmlstock",
         )
-        self.assertEqual(
-            get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serper"}),
-            "serper",
-        )
+        self.assertEqual(get_google_provider_name({"GOOGLE_SERP_PROVIDER": "serper"}), "xmlstock")
+        self.assertEqual(get_google_provider_name({"GOOGLE_SERP_PROVIDER": "xmlstock"}), "xmlstock")
 
-    @patch("serp_monitor.serp_providers.fetch_google_serper")
-    def test_google_target_uses_serper_when_serper_key_is_configured(self, mocked):
-        mocked.return_value = {"provider": "serper_google", "organic": [], "ads": []}
+    @patch("serp_monitor.serp_providers.fetch_google_xmlstock")
+    def test_google_target_uses_xmlstock_and_its_credentials(self, mocked):
+        mocked.return_value = {"provider": "xmlstock_google", "organic": [], "ads": []}
         target = dict(self.target, search_engine="google", keyword="ремонт телевизоров Армавир",
                       location_name="Армавир", country_code="ru", language="ru")
-        result = fetch_target_serp(target, {"SERPER_API_KEY": "serper-test"})
-        self.assertEqual(result["provider"], "serper_google")
-        self.assertEqual(mocked.call_args.kwargs["api_key"], "serper-test")
+        result = fetch_target_serp(target, {
+            "XMLSTOCK_USER_ID": "xmlstock-user",
+            "XMLSTOCK_API_KEY": "xmlstock-key",
+            "SERPER_API_KEY": "legacy-serper",
+        })
+        self.assertEqual(result["provider"], "xmlstock_google")
+        self.assertEqual(mocked.call_args.kwargs["user_id"], "xmlstock-user")
+        self.assertEqual(mocked.call_args.kwargs["api_key"], "xmlstock-key")
 
     def test_yandex_requires_credentials_and_region(self):
         with self.assertRaises(SerpProviderError):
