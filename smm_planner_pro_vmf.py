@@ -1719,17 +1719,43 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
     registry_db = os.path.join(APP_DIR, "data", "serp_monitor.sqlite3")
 
     # Restore/sync the registry before rendering project, site and query controls.
+    # Keep manual monitoring available, but make the worker-sync state visible.
     try:
         from serp_monitor.scheduler_registry import sync_scheduler_registry
         registry_sync = sync_scheduler_registry(registry_db)
-        if registry_sync.get("status") == "conflict":
+        registry_status = registry_sync.get("status", "unknown")
+        registry_counts = (
+            f"Бизнесов: {registry_sync.get('businesses', 0)}, "
+            f"сайтов: {registry_sync.get('sites', 0)}, "
+            f"поисковых целей: {registry_sync.get('targets', 0)}."
+        )
+        if registry_status == "not_configured":
+            st.warning(
+                "Реестр Змеелова пока хранится только локально: DATABASE_URL для Neon "
+                "не настроен в приложении. Фоновый worker не получит список сайтов и запросов."
+            )
+        elif registry_status == "conflict":
             st.warning(
                 "Реестр Змеелова изменился одновременно в двух сеансах. "
                 "Фоновый планировщик не перезаписывал данные; обновите страницу и проверьте настройки."
             )
-    except Exception:
-        # Registry sync must never interrupt the existing manual monitoring UI.
-        st.caption("Фоновый планировщик пока не получил актуальный снимок реестра.")
+        elif registry_status in {"saved", "unchanged", "restored_from_neon"}:
+            status_label = {
+                "saved": "снимок отправлен в Neon",
+                "unchanged": "снимок Neon актуален",
+                "restored_from_neon": "настройки восстановлены из Neon",
+            }[registry_status]
+            st.success(f"Фоновый планировщик: {status_label}. {registry_counts}")
+        else:
+            st.warning(
+                f"Синхронизация реестра Змеелова вернула неожиданный статус: {registry_status}."
+            )
+    except Exception as registry_exc:
+        # Never let a background-worker sync problem interrupt manual monitoring.
+        st.warning(
+            "Не удалось синхронизировать реестр Змеелова с Neon "
+            f"({type(registry_exc).__name__}). Ручной мониторинг продолжает работать."
+        )
 
     st.markdown("#### Хранилище истории отчётов")
     try:
