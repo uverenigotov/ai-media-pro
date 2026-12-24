@@ -92,6 +92,16 @@ def get_database_provider() -> str:
     return "neon_postgresql" if get_database_url() else "sqlite"
 
 
+class _ClosingSQLiteConnection(sqlite3.Connection):
+    """SQLite connection that commits/rolls back and then releases its file handle."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 class _PostgresConnection:
     """Small compatibility layer for the existing qmark-based SQLite store API."""
 
@@ -150,7 +160,7 @@ def connect(db_path: str | Path):
 
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=15)
+    conn = sqlite3.connect(str(path), timeout=15, factory=_ClosingSQLiteConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
