@@ -740,6 +740,7 @@ def fetch_target_serp(target: dict[str, Any], secrets: Any) -> dict[str, Any]:
                 api_key=_secret_value(secrets, "XMLSTOCK_API_KEY"),
                 language=target.get("language") or "ru",
                 device=target.get("device") or "desktop",
+                domain=target.get("google_domain") or target.get("country_code") or "ru",
             )
         location_name = str(target.get("location_name") or "")
         location = SERPAPI_LOCATION_FALLBACKS.get(location_name.strip().lower(), location_name)
