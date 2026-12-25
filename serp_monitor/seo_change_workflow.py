@@ -631,6 +631,11 @@ def render_seo_change_workflow(st: Any, db_path: str, *, business: Mapping[str, 
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Не удалось отклонить предложение: {type(exc).__name__}: {exc}")
+        elif proposal.get("state") == "failed":
+            st.error(
+                "GitHub не подтвердил запись. Повторно проверьте репозиторий и создайте новое предложение; "
+                f"код причины: {proposal.get('error_text') or 'не указан'}."
+            )
         elif proposal.get("state") in {"applied", "verified", "verification_pending"}:
             try:
                 st.json(json.loads(proposal.get("result_json") or "{}"))
