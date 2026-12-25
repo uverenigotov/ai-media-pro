@@ -63,20 +63,24 @@ def _ensure_project_query_pairs(db_path: str | Path) -> int:
             None,
         )
         if counterpart:
-            if not counterpart["is_active"] or int(counterpart["target_id"]) not in common_ids:
-                save_query_target(
-                    db_path,
-                    business_id=int(target["business_id"]),
-                    keyword=target["keyword"],
-                    location_name=target["location_name"],
-                    country_code=target["country_code"],
-                    provider_region_id=target["provider_region_id"],
-                    search_engine=counterpart_engine,
-                    language=target["language"],
-                    target_id=int(counterpart["target_id"]),
-                    is_active=True,
-                    project_common=True,
-                )
+            # A case-insensitive match is sufficient to pair the engines, but
+            # never rewrite the counterpart's unique-key fields. A differently
+            # cased legacy row may coexist with an exact-case row; renaming it
+            # here would collide with the UNIQUE constraint on serp_query_targets.
+            counterpart_id = int(counterpart["target_id"])
+            counterpart_needs_common = counterpart_id not in common_ids
+            counterpart_needs_activation = not bool(counterpart["is_active"])
+            if counterpart_needs_activation:
+                set_query_target_active(db_path, counterpart_id, True)
+            if counterpart_needs_common:
+                with _connect(db_path) as conn:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) "
+                        "VALUES (?, CURRENT_TIMESTAMP)",
+                        (counterpart_id,),
+                    )
+                common_ids.add(counterpart_id)
+            if counterpart_needs_activation or counterpart_needs_common:
                 changed += 1
         else:
             save_query_target(
