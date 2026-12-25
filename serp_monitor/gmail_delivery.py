@@ -194,10 +194,10 @@ def send_gmail_test_email() -> dict[str, Any]:
     """Send the explicit Zmeelov Gmail delivery test; does not run SERP."""
     sent_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     body = (
-        "Тестовое письмо от AI MEDIA PRO — Змеелов.\\n\\n"
-        "Gmail SMTP авторизация и отправка письма проверены.\\n"
-        "Это тестовое сообщение. SERP-опросчик не запускался.\\n"
-        f"Время отправки: {sent_at}\\n"
+        "Тестовое письмо от AI MEDIA PRO — Змеелов.\n\n"
+        "Gmail SMTP авторизация и отправка письма проверены.\n"
+        "Это тестовое сообщение. SERP-опросчик не запускался.\n"
+        f"Время отправки: {sent_at}\n"
     )
     return _send_gmail_test_message("Змеелов — тест доставки Gmail", body)
 
@@ -206,5 +206,5 @@ def send_gmail_test() -> dict[str, Any]:
     """Backward-compatible Gmail test action used by the worker entry point."""
     return _send_gmail_test_message(
         "AI MEDIA PRO — тест Gmail",
-        "Тестовое письмо от Змеелова.\\nПроверка отправки Gmail прошла успешно.",
+        "Тестовое письмо от Змеелова.\nПроверка отправки Gmail прошла успешно.",
     )
