@@ -10,6 +10,7 @@ from pathlib import Path
 from serp_monitor.business_registry import ensure_business_schema, list_business_sites
 from serp_monitor.site_auditor import (
     _PageParser,
+    _page_health,
     _relevance,
     audit_registered_sites,
     list_site_audit_pages,
@@ -50,6 +51,35 @@ class ZmeelovSiteAuditTests(unittest.TestCase):
         self.assertIn("армавир", repair["matched_terms"])
         self.assertGreater(coding["score"], 0)
         self.assertTrue(any("сайт" in term or "разработ" in term for term in coding["matched_terms"]))
+
+    def test_page_health_marks_thin_page_and_noindex_as_weak_or_critical(self):
+        thin = _page_health({
+            "status": "ok", "title": "", "description": "", "h1": [],
+            "h2": [], "canonical": "", "meta_robots": "index,follow",
+            "text": "Короткий текст.",
+            "relevance": {"score": 10},
+        })
+        self.assertEqual(thin["level"], "weak")
+        self.assertLess(thin["score"], 60)
+        self.assertTrue(thin["issues"])
+        self.assertEqual(thin["word_count"], 2)
+
+        noindex = _page_health({
+            "status": "ok", "title": "Страница",
+            "description": "Описание страницы для поисковой системы",
+            "h1": ["Страница"], "h2": ["Раздел"],
+            "canonical": "https://example.test/",
+            "meta_robots": "noindex,follow",
+            "text": " ".join(["полезный текст"] * 180),
+            "relevance": {"score": 80},
+        })
+        self.assertEqual(noindex["level"], "critical")
+        self.assertIn("noindex", " ".join(noindex["issues"]))
+
+    def test_unavailable_page_is_not_scored_as_weak(self):
+        result = _page_health({"status": "robots_blocked"})
+        self.assertEqual(result["level"], "not_assessed")
+        self.assertIsNone(result["score"])
 
     def test_audit_persists_history_without_touching_other_registry_data(self):
         sites = list_business_sites(self.db_path)
