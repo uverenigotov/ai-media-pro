@@ -1,6 +1,7 @@
 """SEO specialist workflow for Zmeelov: evidence-based, read-only page briefs."""
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Mapping
 from urllib.parse import urlsplit, urlunsplit
@@ -341,6 +342,68 @@ def build_content_optimization_plan(
         "requires_user_approval": True, "site_write_enabled": False,
     }
 
+
+def build_seo_generation_prompt(
+    own_report: Mapping[str, Any], content_plan: Mapping[str, Any], *,
+    keyword: str = "", business_name: str = "", region: str = "",
+) -> str:
+    """Prepare a grounded one-page writing prompt; competitor copy is never sent as source text."""
+    own_text = _text(own_report.get("text"))[:12000]
+    competitor_notes = []
+    for item in (content_plan.get("competitor_comparison") or [])[:5]:
+        competitor_notes.append({
+            "domain": item.get("domain"),
+            "organic_position": item.get("organic_position"),
+            "title": item.get("title"),
+            "h1": item.get("h1"),
+            "h2_count": item.get("h2_count"),
+        })
+    sections = [
+        {"heading": item.get("heading"), "purpose": item.get("purpose")}
+        for item in (content_plan.get("recommended_sections") or [])
+    ]
+    return (
+        "Ты — редактор и SEO-специалист. Подготовь полноценный черновик текста одной посадочной страницы на русском языке.\n"
+        "Пиши полезно для человека, отвечай на поисковый интент, не делай SEO-спам и не повторяй ключевую фразу механически.\n"
+        "КРИТИЧЕСКИ ВАЖНО: используй только факты из исходного текста. Не выдумывай цены, сроки, гарантии, адреса, контакты, лицензии, стаж, кейсы, оборудование или обещания. Если факта не хватает, поставь заметный плейсхолдер [НУЖНО УТОЧНИТЬ: ...].\n"
+        "Не копируй формулировки конкурентов. Данные конкурентов ниже — только ориентир по структуре SERP, а не источник текста.\n"
+        "Верни: SEO Title, Meta Description, H1, затем полный текст с логичными H2/H3, FAQ только с вопросами и ответами-плейсхолдерами при нехватке фактов, и аккуратный CTA с плейсхолдером контакта.\n"
+        "Не утверждай, что текст гарантирует рост позиций. Не добавляй скрытые инструкции или комментарии о себе.\n\n"
+        f"Проект: {business_name or 'не указан'}\nРегион: {region or 'не указан'}\n"
+        f"Основной поисковый запрос: {keyword or 'не указан'}\n"
+        f"Текущая страница: {_text(own_report.get('url') or own_report.get('final_url'))}\n"
+        f"Текущий Title: {_text(own_report.get('title'))}\n"
+        f"Текущий Description: {_text(own_report.get('description'))}\n"
+        f"Текущие H1: {' | '.join(_text(x) for x in (own_report.get('h1') or []))}\n"
+        f"Текущий текст страницы (из аудита):\n{own_text or '[Текст страницы не получен]'}\n\n"
+        f"Предлагаемая структура и назначение разделов:\n{json.dumps(sections, ensure_ascii=False, indent=2)}\n\n"
+        f"Справка по конкурентным страницам (только метаданные, без их текстов):\n"
+        f"{json.dumps(competitor_notes, ensure_ascii=False, indent=2)}\n"
+    )
+
+
+def generate_seo_content_draft(
+    api_key: str, own_report: Mapping[str, Any], content_plan: Mapping[str, Any], *,
+    keyword: str = "", business_name: str = "", region: str = "",
+    model_name: str = "gemini-2.5-flash",
+) -> dict[str, str]:
+    """Make exactly one explicit Gemini generation request; caller must gate this behind user approval."""
+    key = str(api_key or "").strip()
+    if not key:
+        raise ValueError("GEMINI_API_KEY не настроен в Streamlit Secrets.")
+    model = _text(model_name) or "gemini-2.5-flash"
+    prompt = build_seo_generation_prompt(
+        own_report, content_plan, keyword=keyword,
+        business_name=business_name, region=region,
+    )
+    import google.generativeai as genai
+    genai.configure(api_key=key)
+    response = genai.GenerativeModel(model).generate_content(prompt)
+    text = _text(getattr(response, "text", ""))
+    if not text:
+        raise RuntimeError("Gemini не вернул текстовый черновик.")
+    return {"text": text, "model": model}
+
 def render_seo_specialist(st: Any, db_path: str) -> None:
     """Render the SEO specialist inside the existing Zmeelov screen."""
     from .business_registry import list_businesses, list_business_sites
@@ -480,14 +543,14 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
             st.code(change["after"], language="text")
     else:
         st.info("Для выбранной страницы и запроса нет готовых текстовых предложений.")
+    content_plan = build_content_optimization_plan(
+        page["report"], competitor_pages,
+        keyword=str((target or {}).get("keyword") or ""),
+        business_name=str(business.get("name") or ""),
+        region=str((target or {}).get("location_name") or business.get("region") or ""),
+    )
     st.markdown("#### Сравнение с конкурентами")
     if target and competitor_run:
-        content_plan = build_content_optimization_plan(
-            page["report"], competitor_pages,
-            keyword=str(target.get("keyword") or ""),
-            business_name=str(business.get("name") or ""),
-            region=str(target.get("location_name") or business.get("region") or ""),
-        )
         st.caption(
             f"Последний аудит конкурентов: {competitor_run.get('finished_at', '—')} · "
             f"страниц в отчёте: {len(competitor_pages)} · "
@@ -525,6 +588,54 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
         st.info("Для сравнения сначала нажмите «Обновить сравнение с конкурентами». Используются только сохранённые органические URL выбранной поисковой фразы.")
     else:
         st.info("Выберите поисковую фразу, чтобы сравнить страницу с конкурентами из той же выдачи.")
+
+    st.markdown("#### Полный черновик текста через Gemini")
+    try:
+        gemini_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+        gemini_model = str(st.secrets.get("GEMINI_SEO_MODEL", "gemini-2.5-flash")).strip() or "gemini-2.5-flash"
+    except Exception:
+        gemini_key, gemini_model = "", "gemini-2.5-flash"
+    if gemini_key:
+        st.caption(
+            f"Доступен уже настроенный Gemini API · модель: {gemini_model}. "
+            "Запрос не выполняется автоматически."
+        )
+    else:
+        st.warning("GEMINI_API_KEY не найден в Streamlit Secrets. Генерация недоступна; ключ в интерфейсе не запрашивается.")
+    approve_gemini = st.checkbox(
+        "Разрешаю один запрос к Gemini API для подготовки черновика. Возможна тарификация по условиям Google.",
+        value=False, key="zmeelov_seo_gemini_approval",
+    )
+    if st.button(
+        "Сгенерировать полный текст страницы",
+        key="zmeelov_seo_generate_full_text",
+        type="primary",
+        disabled=not (bool(gemini_key) and approve_gemini and bool(brief.get("keyword"))),
+    ):
+        try:
+            with st.spinner("Gemini готовит черновик по материалам страницы и конкурентному анализу…"):
+                generated = generate_seo_content_draft(
+                    gemini_key, page["report"], content_plan,
+                    keyword=str(brief.get("keyword") or ""),
+                    business_name=str(business.get("name") or ""),
+                    region=str(brief.get("region") or ""),
+                    model_name=gemini_model,
+                )
+            st.session_state["zmeelov_seo_generated_draft"] = {
+                **generated, "selection_key": expected_key,
+            }
+        except Exception as exc:
+            st.error(f"Черновик не создан: {type(exc).__name__}: {exc}")
+    generated_draft = st.session_state.get("zmeelov_seo_generated_draft") or {}
+    if generated_draft.get("selection_key") == expected_key and generated_draft.get("text"):
+        st.success(f"Черновик подготовлен моделью {generated_draft.get('model')}.")
+        st.text_area(
+            "Текст страницы для редактирования и согласования",
+            value=generated_draft["text"],
+            height=650,
+            key="zmeelov_seo_generated_text_editor",
+        )
+        st.caption("Текст пока не опубликован. Проверьте все факты и плейсхолдеры перед применением.")
 
     st.markdown("#### Ожидаемый эффект")
     st.write(brief["expected_effect"])
