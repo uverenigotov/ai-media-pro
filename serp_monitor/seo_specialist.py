@@ -399,7 +399,7 @@ def generate_seo_content_draft(
     import google.generativeai as genai
     genai.configure(api_key=key)
     response = genai.GenerativeModel(model).generate_content(prompt)
-    text = _text(getattr(response, "text", ""))
+    text = str(getattr(response, "text", "") or "").strip()
     if not text:
         raise RuntimeError("Gemini не вернул текстовый черновик.")
     return {"text": text, "model": model}
