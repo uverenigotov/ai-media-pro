@@ -11,7 +11,9 @@ from serp_monitor.competitor_monitor import (
 )
 from serp_monitor.query_registry import list_query_targets, list_position_history
 from serp_monitor.business_registry import add_business_site
-from serp_monitor.site_management import (\n    ensure_site_management_schema, register_owned_domain, list_site_query_assignments,\n)
+from serp_monitor.site_management import (
+    ensure_site_management_schema, register_owned_domain, list_site_query_assignments,
+)
 from serp_monitor.snapshot_store import (
     list_all_owned_sites, list_owned_site_observations, list_serp_run_journal,
     list_serp_snapshots,
