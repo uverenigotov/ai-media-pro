@@ -111,7 +111,8 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
     snapshot_id=uuid.uuid4().hex; captured=str(snapshot.get("checked_at") or _now())
     organic=list(snapshot.get("organic") or []); ads=list(snapshot.get("ads") or [])
     with _connect(db_path) as conn:
-        sites=_owned_sites(conn,int(target["business_id"]),int(target["target_id"]))
+    all_sites=list_all_owned_sites(db_path,int(target["business_id"]))
+        assigned_sites=_owned_sites(conn,int(target["business_id"]),int(target["target_id"]))
         conn.execute("""INSERT INTO serp_snapshot_headers
         (snapshot_id,target_id,captured_at,provider,status,query_text,location_name,country_code,
          search_engine,language,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json)
@@ -128,7 +129,8 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
                 if not url or not domain: continue
                 try: pos=int(item.get("position") or idx)
                 except (TypeError,ValueError): pos=idx
-                owned=_owned_match(domain,sites) if kind=="organic" else None
+                owned=_owned_match(domain,all_sites) if kind=="organic" else None
+                assigned_owned=_owned_match(domain,assigned_sites) if kind=="organic" else None
                 conn.execute("""INSERT INTO serp_snapshot_results
                 (snapshot_id,result_type,position,domain,result_url,result_title,snippet,ad_text,
                  advertiser,display_url,is_owned,site_id,raw_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -136,11 +138,11 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
                  str(item.get("ad_text") or ""),str(item.get("advertiser") or ""),
                  str(item.get("display_url") or ""),int(bool(owned)),owned["site_id"] if owned else None,
                  json.dumps(item,ensure_ascii=False,default=str)))
-                if owned:
+                if assigned_owned:
                     conn.execute("""INSERT INTO serp_owned_site_observations
                     (snapshot_id,target_id,business_id,site_id,position,page_url,result_title,checked_at,provider,metadata_json)
                     VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                    (snapshot_id,int(target["target_id"]),int(target["business_id"]),owned["site_id"],pos,url,
+                    (snapshot_id,int(target["target_id"]),int(target["business_id"]),assigned_owned["site_id"],pos,url,
                      str(item.get("title") or ""),captured,provider,json.dumps({"reliability":"provider_measured",
                      "query":target.get("keyword"),"region":target.get("location_name"),
                      "search_engine":target.get("search_engine")},ensure_ascii=False)))
@@ -154,15 +156,15 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
         save_position_snapshot(db_path,target_id=int(target["target_id"]),position=pos,source=provider,
           result_url=url,result_title=str(item.get("title") or ""),checked_at=captured,
           metadata={"snapshot_id":snapshot_id,"reliability":"provider_measured","domain":_domain(url),
-                    "is_owned":bool(_owned_match(_domain(url),sites)),
-                    "site_id":(_owned_match(_domain(url),sites) or {}).get("site_id")})
+                    "is_owned":bool(_owned_match(_domain(url),all_sites)),
+                    "site_id":(_owned_match(_domain(url),all_sites) or {}).get("site_id")})
     # Do not mix company-owned organic results into the competitor table.
     from .competitor_monitor import record_competitor_observation
     for kind,items in (("organic",organic),("ad",ads)):
         for idx,item in enumerate(items,1):
             url=str(item.get("url") or "").strip(); domain=_domain(url)
             if not url or not domain: continue
-            if kind=="organic" and _owned_match(domain,sites): continue
+            if kind=="organic" and _owned_match(domain,all_sites): continue
             try: pos=int(item.get("position") or idx)
             except (TypeError,ValueError): pos=idx
             record_competitor_observation(db_path,target_id=int(target["target_id"]),result_type=kind,
@@ -176,9 +178,8 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
       metadata={"snapshot_id":snapshot_id,"raw_result_count":snapshot.get("raw_result_count",len(organic)+len(ads)),
       "warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {},"region_id":snapshot.get("region_id","")})
     from .neon_history import mirror_snapshot, mirror_run
-    sites=_owned_sites_for_target(db_path,int(target["business_id"]),int(target["target_id"]))
     neon_snapshot=mirror_snapshot(db_path,snapshot_id=snapshot_id,target=target,snapshot=snapshot,
-      provider=provider,status=status,owned_sites=sites,metadata={"warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {}})
+      provider=provider,status=status,owned_sites=all_sites,metadata={"warnings":snapshot.get("warnings") or [],"provider_metadata":snapshot.get("provider_metadata") or {}})
     neon_run=mirror_run(db_path,run_key=run_key,target=target,provider=provider,status=status,
       started_at=started_at,finished_at=_now(),duration_ms=duration_ms,
       http_status=snapshot.get("http_status"),organic_count=len(organic),ad_count=len(ads),
@@ -197,7 +198,7 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
     snapshot_id=uuid.uuid4().hex; captured=str(snapshot.get("checked_at") or _now())
     organic=list(snapshot.get("organic") or []); ads=list(snapshot.get("ads") or [])
     with _connect(db_path) as conn:
-        sites=_owned_sites(conn,int(target["business_id"]),int(target["target_id"]))
+    sites=list_all_owned_sites(db_path,int(target["business_id"]))
         conn.execute("""INSERT INTO serp_snapshot_headers
           (snapshot_id,target_id,captured_at,provider,status,query_text,location_name,country_code,
            search_engine,language,http_status,organic_count,ad_count,raw_result_count,reliability,metadata_json)
