@@ -262,6 +262,15 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
 def _owned_sites_for_target(db_path,business_id,target_id=None):
     with _connect(db_path) as conn: return _owned_sites(conn,business_id,target_id)
 
+def list_all_owned_sites(db_path,business_id):
+    """Return every registered business domain, including inactive/paused sites."""
+    with _connect(db_path) as conn:
+        rows=conn.execute(
+            "SELECT site_id,url FROM serp_business_sites WHERE business_id=? ORDER BY site_id",
+            (int(business_id),),
+        ).fetchall()
+    return [{"site_id":int(row["site_id"]),"url":row["url"],"domain":_domain(row["url"])} for row in rows]
+
 def is_owned_site_url(db_path,business_id,url,target_id=None):
     """Check ownership globally for legacy callers or within one target's assignments."""
     domain=_domain(url)
