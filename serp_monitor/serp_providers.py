@@ -477,7 +477,7 @@ def fetch_google_xmlstock(
 
     raw_date = _clean(result.get("date"))
     checked_at = ""
-    if re.fullmatch(r"\\d{8}T\\d{6}", raw_date):
+    if re.fullmatch(r"\d{8}T\d{6}", raw_date):
         checked_at = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}T{raw_date[9:11]}:{raw_date[11:13]}:{raw_date[13:15]}"
     if not checked_at:
         checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
