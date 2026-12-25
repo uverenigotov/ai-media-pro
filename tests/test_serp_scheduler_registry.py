@@ -158,6 +158,62 @@ class SchedulerRegistryTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(assignments, 12)
 
+    def test_restore_maps_remote_target_ids_to_local_natural_keys(self):
+        payload = build_scheduler_registry(self.source_db)
+        restore_scheduler_registry(payload, self.worker_db)
+
+        original_ids = [int(row["target_id"]) for row in payload["targets"]]
+        self.assertGreaterEqual(len(original_ids), 2)
+        # Simulate the same target rows carrying different IDs in Neon and
+        # local SQLite. The swapped IDs collide with existing local primary keys.
+        swapped = original_ids[1:] + original_ids[:1]
+        remote_payload = {
+            **payload,
+            "targets": [
+                {**row, "target_id": swapped[index]}
+                for index, row in enumerate(payload["targets"])
+            ],
+            "common_queries": [
+                {**row, "target_id": swapped[original_ids.index(int(row["target_id"]))]}
+                for row in payload["common_queries"]
+            ],
+            "assignments": [
+                {**row, "target_id": swapped[original_ids.index(int(row["target_id"]))]}
+                for row in payload["assignments"]
+            ],
+        }
+
+        restore_scheduler_registry(remote_payload, self.worker_db)
+
+        local_targets = list_query_targets(self.worker_db, include_inactive=True)
+        self.assertEqual(len(local_targets), len(payload["targets"]))
+        source_keys = {
+            (
+                int(row["business_id"]), row["keyword"], row["location_name"],
+                row["country_code"], row["provider_region_id"],
+                row["search_engine"], row["language"],
+            )
+            for row in payload["targets"]
+        }
+        restored_keys = {
+            (
+                int(row["business_id"]), row["keyword"], row["location_name"],
+                row["country_code"], row["provider_region_id"],
+                row["search_engine"], row["language"],
+            )
+            for row in local_targets
+        }
+        self.assertEqual(restored_keys, source_keys)
+        with sqlite3.connect(self.worker_db) as conn:
+            assignment_count = conn.execute(
+                "SELECT COUNT(*) FROM serp_site_query_assignments"
+            ).fetchone()[0]
+            common_count = conn.execute(
+                "SELECT COUNT(*) FROM serp_project_common_queries"
+            ).fetchone()[0]
+        self.assertEqual(assignment_count, len(payload["assignments"]))
+        self.assertEqual(common_count, len(payload["common_queries"]))
+
     def test_sync_direction_restores_remote_when_local_state_is_missing(self):
         self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")
 
