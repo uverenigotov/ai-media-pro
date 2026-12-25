@@ -6,6 +6,7 @@ ArmavirteleRemont GitHub Pages site. Other registered sites remain advisory-only
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import difflib
 import hashlib
 import html
@@ -35,13 +36,18 @@ def _clean(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
+@contextmanager
 def _connect(db_path: str | Path):
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def ensure_seo_change_schema(db_path: str | Path) -> None:
