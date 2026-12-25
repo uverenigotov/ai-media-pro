@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from .snapshot_store import list_all_owned_sites, list_serp_snapshots
+from .snapshot_store import list_all_owned_sites, list_serp_run_journal, list_serp_snapshots
 
 
 def _normalize_domain(value: Any) -> str:
@@ -131,6 +131,22 @@ def _compare_pair(
 
     old_meta = older.get("metadata") or {}
     new_meta = newer.get("metadata") or {}
+    newer_organic_recorded = len(new_all)
+    for row in owned_changes:
+        old_pos, new_pos = row["old_position"], row["new_position"]
+        if old_pos is not None and old_pos <= 10:
+            if new_pos is not None and new_pos <= 10:
+                row["top10_status"] = "retained"
+            elif new_pos is not None and new_pos > 10:
+                row["top10_status"] = "left_top10"
+            elif newer_organic_recorded >= 10:
+                row["top10_status"] = "left_top10"
+            else:
+                row["top10_status"] = "unknown_incomplete_coverage"
+        elif new_pos is not None and new_pos <= 10:
+            row["top10_status"] = "entered_top10"
+        else:
+            row["top10_status"] = "not_in_top10"
     return {
         "older_snapshot_id": older.get("snapshot_id"),
         "newer_snapshot_id": newer.get("snapshot_id"),
@@ -150,6 +166,9 @@ def _compare_pair(
             "older_warnings": old_meta.get("warnings") or [],
             "newer_warnings": new_meta.get("warnings") or [],
             "ads_completeness": "unknown",
+            "older_snapshot_status": older.get("status"),
+            "newer_snapshot_status": newer.get("status"),
+            "comparison_uses_complete_snapshots": True,
         },
         "owned_sites": owned_changes,
         "competitors": competitor_changes,
@@ -159,6 +178,9 @@ def _compare_pair(
         "lost_competitor_domains": [
             row for row in competitor_changes if row["movement"] == "lost"
         ],
+        "rising_competitors": [row for row in competitor_changes if row["movement"] == "up"],
+        "falling_competitors": [row for row in competitor_changes if row["movement"] == "down"],
+        "owned_sites_left_top10": [row for row in owned_changes if row["top10_status"] == "left_top10"],
     }
 
 
@@ -181,10 +203,11 @@ def analyze_target_snapshots(
         row for row in stored_snapshots
         if row.get("reliability") == "provider_measured"
     ]
-    snapshots = [
-        row for row in measured_snapshots
-        if row.get("status") in {"success", "partial"}
-    ]
+    # Only complete successful captures may establish that a domain disappeared.
+    # Partial captures are retained in storage and diagnostics, but never treated
+    # as proof that an absent competitor or owned site left the visible results.
+    snapshots = [row for row in measured_snapshots if row.get("status") == "success"]
+    partial_snapshots = [row for row in measured_snapshots if row.get("status") == "partial"]
     excluded_unusable_snapshots = len(measured_snapshots) - len(snapshots)
     snapshots.sort(key=lambda row: str(row.get("captured_at") or ""))
 
@@ -202,6 +225,30 @@ def analyze_target_snapshots(
             continue
         comparisons.append(_compare_pair(older, newer, registered_sites))
 
+    try:
+        run_journal = list_serp_run_journal(db_path, target_id, limit=limit)
+        run_diagnostics = {
+            "runs_total": len(run_journal),
+            "success": sum(1 for row in run_journal if row.get("status") == "success"),
+            "partial": sum(1 for row in run_journal if row.get("status") == "partial"),
+            "error": sum(1 for row in run_journal if row.get("status") == "error"),
+            "latest_error": next(
+                ({"checked_at": row.get("finished_at") or row.get("started_at"),
+                  "provider": row.get("provider"), "error_type": row.get("error_type"),
+                  "error_message": row.get("error_message")}
+                 for row in run_journal if row.get("status") == "error"),
+                None,
+            ),
+            "source": "serp_run_journal",
+        }
+    except Exception as exc:
+        run_diagnostics = {
+            "runs_total": 0, "success": 0, "partial": 0, "error": 0,
+            "latest_error": None,
+            "journal_read_error": type(exc).__name__,
+            "source": "unavailable",
+        }
+
     return {
         "target_id": target_id,
         "business_id": business_id,
@@ -217,6 +264,14 @@ def analyze_target_snapshots(
         ],
         "provider_measured_snapshots": len(snapshots),
         "excluded_unusable_snapshots": excluded_unusable_snapshots,
+        "excluded_partial_snapshots": len(partial_snapshots),
+        "collection_diagnostics": run_diagnostics,
+        "data_quality": {
+            "comparison_basis": "provider_measured_success_only",
+            "partial_snapshots_used_for_rank_comparison": 0,
+            "failed_snapshots_used_for_rank_comparison": 0,
+            "absence_is_treated_as_loss_only_on_complete_successful_snapshots": True,
+        },
         "comparisons": comparisons,
         "skipped_comparisons": skipped_provider_changes,
         "read_only": True,
