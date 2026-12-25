@@ -622,6 +622,7 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
             st.session_state["zmeelov_seo_generated_draft"] = {
                 **generated, "selection_key": expected_key,
             }
+            st.session_state["zmeelov_seo_generated_text_editor"] = generated["text"]
         except Exception as exc:
             st.error(f"Черновик не создан: {type(exc).__name__}: {exc}")
     generated_draft = st.session_state.get("zmeelov_seo_generated_draft") or {}
