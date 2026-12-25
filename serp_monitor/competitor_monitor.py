@@ -888,6 +888,8 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
     selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
     from .competitor_page_auditor import render_competitor_page_audit
     render_competitor_page_audit(st, db_path, selected_target)
+    from .query_discovery import render_query_discovery
+    render_query_discovery(st, db_path, selected_target)
 
     with st.expander("Аналитика сохранённых снимков — без новых SERP-запросов", expanded=False):
         st.caption(
