@@ -197,10 +197,12 @@ class SerpSnapshotStoreTests(unittest.TestCase):
             ],
             "raw_result_count": 4, "warnings": [],
         }
-        with patch("serp_monitor.neon_history.mirror_snapshot",
-                   return_value={"status": "not_configured"}), \\
-             patch("serp_monitor.neon_history.mirror_run",
-                   return_value={"status": "not_configured"}):
+        with (
+            patch("serp_monitor.neon_history.mirror_snapshot",
+                  return_value={"status": "not_configured"}),
+            patch("serp_monitor.neon_history.mirror_run",
+                  return_value={"status": "not_configured"}),
+        ):
             result = scan_competitor_target(self.db, self.target, {})
         self.assertEqual(result["status"], "success")
         self.assertEqual(mocked.call_count, 1)
