@@ -457,6 +457,10 @@ def run_scheduled_cycle(
         and not str(source.get("GOOGLE_SERP_PROVIDER") or "").strip()
         and str(source.get("SERPER_API_KEY") or "").strip()
         and str(source.get("SERPAPI_API_KEY") or "").strip()
+        and not (
+            str(source.get("XMLSTOCK_USER_ID") or "").strip()
+            and str(source.get("XMLSTOCK_API_KEY") or "").strip()
+        )
     ):
         # Prefer the free SerpApi tier when both keys are present.
         source["GOOGLE_SERP_PROVIDER"] = "serpapi"
