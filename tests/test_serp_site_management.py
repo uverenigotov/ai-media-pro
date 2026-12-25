@@ -116,6 +116,61 @@ class ZmeelovSiteManagementTests(unittest.TestCase):
         }
         self.assertIn(legacy_site_id, site_ids)
 
+    def test_pairing_case_variants_does_not_rewrite_unique_target_keys(self):
+        from serp_monitor.query_registry import save_query_target
+        from serp_monitor.site_management import sync_project_common_targets
+
+        # The Yandex target is inserted first. The first case-insensitive Google
+        # counterpart is a differently cased legacy row; an exact-case Google
+        # row also exists later. Pairing must not rename the legacy row into a
+        # duplicate of the exact-case row.
+        save_query_target(
+            self.db,
+            business_id=self.business_id,
+            keyword="Регистр Тест",
+            location_name="Армавир",
+            country_code="RU",
+            search_engine="yandex",
+            project_common=True,
+        )
+        save_query_target(
+            self.db,
+            business_id=self.business_id,
+            keyword="регистр тест",
+            location_name="Армавир",
+            country_code="RU",
+            search_engine="google",
+            project_common=True,
+        )
+        save_query_target(
+            self.db,
+            business_id=self.business_id,
+            keyword="Регистр Тест",
+            location_name="Армавир",
+            country_code="RU",
+            search_engine="google",
+            project_common=True,
+        )
+
+        sync_project_common_targets(self.db, self.business_id)
+
+        variants = [
+            row for row in list_query_targets(
+                self.db, business_id=self.business_id, include_inactive=True
+            )
+            if row["keyword"].casefold() == "регистр тест"
+            and row["location_name"] == "Армавир"
+        ]
+        self.assertEqual(len(variants), 3)
+        self.assertEqual(
+            {(row["keyword"], row["search_engine"]) for row in variants},
+            {
+                ("Регистр Тест", "yandex"),
+                ("регистр тест", "google"),
+                ("Регистр Тест", "google"),
+            },
+        )
+
     def test_unpaired_legacy_project_query_gets_missing_search_engine_target(self):
         targets = [
             row for row in list_query_targets(self.db, business_id=self.business_id)
