@@ -72,6 +72,12 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         ]
         self.assertEqual({row["search_engine"] for row in legacy_targets}, {"yandex", "google"})
         original_ids = {row["search_engine"]: row["target_id"] for row in legacy_targets}
+        snapshot_id = save_position_snapshot(
+            self.db_path,
+            target_id=original_ids["yandex"],
+            position=5,
+            source="migration-test",
+        )
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
                 "UPDATE serp_query_targets SET keyword=? WHERE target_id IN (?, ?)",
@@ -81,12 +87,6 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
                 "DELETE FROM serp_query_registry_migrations WHERE migration_key=?",
                 ("rename_armavir_home_repair_target_v1",),
             )
-        snapshot_id = save_position_snapshot(
-            self.db_path,
-            target_id=original_ids["yandex"],
-            position=5,
-            source="migration-test",
-        )
 
         ensure_query_schema(self.db_path)
         refreshed = [
