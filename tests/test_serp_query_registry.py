@@ -38,7 +38,7 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         self.assertEqual(len(armavir_google), 6)
         self.assertTrue(armavir_yandex.issubset(armavir_google))
         self.assertIn("ремонт телевизора в Армавире", armavir_google)
-        replacement_phrase = "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров"
+        replacement_phrase = "ремонт подсветки телевизора в Армавире"
         self.assertIn(replacement_phrase, armavir_yandex)
         self.assertIn(replacement_phrase, armavir_google)
         self.assertNotIn("ремонт телевизоров на дому Армавир", armavir_yandex)
@@ -62,48 +62,78 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         ensure_query_schema(self.db_path)
         self.assertEqual(len(list_query_targets(self.db_path)), 24)
 
-    def test_armavir_phrase_migration_renames_existing_targets_in_place(self):
-        old_phrase = "ремонт телевизоров на дому Армавир"
-        new_phrase = "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров"
-        legacy_targets = [
-            row for row in list_query_targets(self.db_path)
-            if row["business_slug"] == "armavirtele-remont"
-            and row["keyword"] == new_phrase
-        ]
-        self.assertEqual({row["search_engine"] for row in legacy_targets}, {"yandex", "google"})
-        original_ids = {row["search_engine"]: row["target_id"] for row in legacy_targets}
-        snapshot_id = save_position_snapshot(
-            self.db_path,
-            target_id=original_ids["yandex"],
-            position=5,
-            source="migration-test",
+    def test_armavir_phrase_replacement_deactivates_legacy_and_keeps_history(self):
+        new_phrase = "ремонт подсветки телевизора в Армавире"
+        legacy_phrases = (
+            "ремонт телевизоров на дому Армавир",
+            "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров",
         )
+        business_id = self.business_id("armavirtele-remont")
+        legacy_ids = {}
+        history_ids = []
+        for phrase in legacy_phrases:
+            for engine in ("yandex", "google"):
+                target_id = save_query_target(
+                    self.db_path,
+                    business_id=business_id,
+                    keyword=phrase,
+                    location_name="Армавир",
+                    country_code="RU",
+                    search_engine=engine,
+                    is_active=True,
+                    project_common=True,
+                )
+                legacy_ids[(phrase, engine)] = target_id
+                if (phrase, engine) in {
+                    (legacy_phrases[0], "yandex"),
+                    (legacy_phrases[1], "google"),
+                }:
+                    history_ids.append(save_position_snapshot(
+                        self.db_path,
+                        target_id=target_id,
+                        position=5,
+                        source="migration-test",
+                    ))
+
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
-                "UPDATE serp_query_targets SET keyword=? WHERE target_id IN (?, ?)",
-                (old_phrase, original_ids["yandex"], original_ids["google"]),
-            )
-            conn.execute(
                 "DELETE FROM serp_query_registry_migrations WHERE migration_key=?",
-                ("rename_armavir_home_repair_target_v1",),
+                ("replace_armavir_backlight_target_v2",),
             )
 
         ensure_query_schema(self.db_path)
-        refreshed = [
-            row for row in list_query_targets(self.db_path)
+        refreshed = list_query_targets(self.db_path, include_inactive=True)
+        new_targets = [
+            row for row in refreshed
             if row["business_slug"] == "armavirtele-remont"
             and row["keyword"] == new_phrase
         ]
-        self.assertEqual({row["search_engine"] for row in refreshed}, {"yandex", "google"})
-        self.assertEqual(
-            {row["search_engine"]: row["target_id"] for row in refreshed},
-            original_ids,
-        )
-        self.assertFalse(any(
-            row["business_slug"] == "armavirtele-remont" and row["keyword"] == old_phrase
-            for row in list_query_targets(self.db_path)
+        self.assertEqual({row["search_engine"] for row in new_targets}, {"yandex", "google"})
+        self.assertTrue(all(row["is_active"] == 1 for row in new_targets))
+        self.assertTrue(all(
+            row["target_id"] not in set(legacy_ids.values())
+            for row in new_targets
         ))
-        self.assertEqual(list_position_history(self.db_path, original_ids["yandex"])[0]["snapshot_id"], snapshot_id)
+        for row in refreshed:
+            if row["target_id"] in set(legacy_ids.values()):
+                self.assertEqual(row["is_active"], 0)
+
+        self.assertEqual(
+            list_position_history(self.db_path, legacy_ids[(legacy_phrases[0], "yandex")])[0]["snapshot_id"],
+            history_ids[0],
+        )
+        self.assertEqual(
+            list_position_history(self.db_path, legacy_ids[(legacy_phrases[1], "google")])[0]["snapshot_id"],
+            history_ids[1],
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            common_ids = {
+                row[0] for row in conn.execute(
+                    "SELECT target_id FROM serp_project_common_queries"
+                ).fetchall()
+            }
+        self.assertTrue(all(target_id not in common_ids for target_id in legacy_ids.values()))
+        self.assertTrue(all(int(row["target_id"]) in common_ids for row in new_targets))
 
     def test_vibe_activation_migration_runs_once_and_preserves_later_manual_disable(self):
         vibe_targets = [
