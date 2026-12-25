@@ -654,8 +654,8 @@ def import_chatgpt_snapshot(
 
     from .snapshot_store import is_owned_site_url
     for item in prepared:
-        # Keep company-owned organic URLs in the snapshot, not in competitor observations.
-        if item["result_type"] == "organic" and is_owned_site_url(
+        # Keep every company-owned domain out of competitor observations, for organic and ads.
+        if is_owned_site_url(
             db_path, int(target["business_id"]), item["url"],
             target_id=int(target["target_id"]),
         ):
