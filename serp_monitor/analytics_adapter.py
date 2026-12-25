@@ -671,8 +671,16 @@ def _build_saved_serp_event_sources(sources: dict[str, Any], options: dict[str, 
         try:
             run_target_id = int(run.get("target_id"))
         except (TypeError, ValueError):
+            run_business_id = run.get("business_id")
+            if run_business_id is None and run.get("business_slug"):
+                run_business_id = business_by_slug.get(str(run.get("business_slug")))
+            run_target_id = targets_by_key.get((
+                str(run.get("query_text") or ""), str(run.get("location_name") or ""),
+                str(run.get("search_engine") or ""), int(run_business_id or 0),
+            ))
+        if run_target_id is None:
             continue
-        runs_by_target.setdefault(run_target_id, []).append(run)
+        runs_by_target.setdefault(int(run_target_id), []).append(run)
     for run_target_id in runs_by_target:
         snapshots_by_target.setdefault(run_target_id, [])
 
