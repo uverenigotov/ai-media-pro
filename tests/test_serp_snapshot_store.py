@@ -11,7 +11,7 @@ from serp_monitor.competitor_monitor import (
 )
 from serp_monitor.query_registry import list_query_targets, list_position_history
 from serp_monitor.business_registry import add_business_site
-from serp_monitor.site_management import ensure_site_management_schema
+from serp_monitor.site_management import (\n    ensure_site_management_schema, register_owned_domain, list_site_query_assignments,\n)
 from serp_monitor.snapshot_store import (
     list_all_owned_sites, list_owned_site_observations, list_serp_run_journal,
     list_serp_snapshots,
@@ -148,6 +148,80 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         )
         self.assertTrue(unassigned["is_owned"])
         self.assertIsNotNone(unassigned["site_id"])
+
+    def test_manual_owned_domain_is_registered_without_monitoring_or_provider_calls(self):
+        ensure_site_management_schema(self.db)
+        targets_before = list_query_targets(self.db, include_inactive=True)
+        with patch("serp_monitor.serp_providers.fetch_target_serp") as provider:
+            site_id = register_owned_domain(
+                self.db,
+                business_id=int(self.target["business_id"]),
+                url="https://paused-owned-domain.example/",
+                label="Старый собственный сайт",
+            )
+        provider.assert_not_called()
+        targets_after = list_query_targets(self.db, include_inactive=True)
+        self.assertEqual(len(targets_after), len(targets_before))
+        self.assertEqual(list_site_query_assignments(self.db, site_id), [])
+        registered = next(
+            site for site in list_all_owned_sites(self.db, int(self.target["business_id"]))
+            if site["site_id"] == site_id
+        )
+        self.assertEqual(registered["domain"], "paused-owned-domain.example")
+        self.assertEqual(registered["label"], "Старый собственный сайт")
+        with __import__("sqlite3").connect(self.db) as conn:
+            active = conn.execute(
+                "SELECT is_active FROM serp_business_sites WHERE site_id=?", (site_id,)
+            ).fetchone()[0]
+        self.assertEqual(active, 0)
+
+    @patch("serp_monitor.serp_providers.fetch_target_serp")
+    def test_manually_registered_paused_domain_is_not_counted_as_competitor(self, mocked):
+        ensure_site_management_schema(self.db)
+        site_id = register_owned_domain(
+            self.db,
+            business_id=int(self.target["business_id"]),
+            url="https://manual-owned-domain.example/",
+            label="Собственный домен без мониторинга",
+        )
+        mocked.return_value = {
+            "provider": "serpapi_google", "http_status": 200,
+            "checked_at": "2026-12-25T18:00:00Z",
+            "organic": [
+                {"position": 1, "url": "https://manual-owned-domain.example/"},
+                {"position": 2, "url": "https://organic-competitor.example/"},
+            ],
+            "ads": [
+                {"position": 1, "url": "https://manual-owned-domain.example/"},
+                {"position": 2, "url": "https://advertising-competitor.example/"},
+            ],
+            "raw_result_count": 4, "warnings": [],
+        }
+        with patch("serp_monitor.neon_history.mirror_snapshot",
+                   return_value={"status": "not_configured"}), \\
+             patch("serp_monitor.neon_history.mirror_run",
+                   return_value={"status": "not_configured"}):
+            result = scan_competitor_target(self.db, self.target, {})
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(mocked.call_count, 1)
+        snapshots = list_serp_snapshots(self.db, self.target["target_id"])
+        own_rows = [
+            row for row in snapshots[0]["results"]
+            if row["domain"] == "manual-owned-domain.example"
+        ]
+        self.assertEqual(len(own_rows), 2)
+        self.assertTrue(all(row["is_owned"] for row in own_rows))
+        self.assertTrue(all(row["site_id"] == site_id for row in own_rows))
+        competitors = list_competitor_observations(self.db, target_id=self.target["target_id"])
+        self.assertEqual(
+            {row["canonical_domain"] for row in competitors},
+            {"organic-competitor.example", "advertising-competitor.example"},
+        )
+        # The ownership declaration alone must not create measured owned positions.
+        self.assertEqual(
+            [row for row in list_owned_site_observations(self.db) if row["site_id"] == site_id],
+            [],
+        )
 
     def test_chatgpt_snapshot_is_stored_as_unverified_and_not_measured_position(self):
         payload = {
