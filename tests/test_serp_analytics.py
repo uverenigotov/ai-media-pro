@@ -77,7 +77,7 @@ class SerpAnalyticsTests(unittest.TestCase):
             "snapshot_id": "new",
             "captured_at": "2026-12-25T10:00:00+00:00",
             "provider": "xmlstock",
-            "status": "partial",
+            "status": "success",
             "reliability": "provider_measured",
             "search_engine": "yandex",
             "organic_count": 3,
@@ -85,7 +85,7 @@ class SerpAnalyticsTests(unittest.TestCase):
             "metadata": {"warnings": ["ads coverage unknown"]},
             "results": [
                 {"result_type": "organic", "domain": "www.armavirteleremont.ru",
-                 "position": 3, "result_url": "https://www.armavirteleremont.ru/"},
+                 "position": 11, "result_url": "https://www.armavirteleremont.ru/"},
                 {"result_type": "organic", "domain": "alpha.example",
                  "position": 4, "result_url": "https://alpha.example/"},
                 {"result_type": "organic", "domain": "gamma.example",
@@ -112,7 +112,9 @@ class SerpAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["excluded_unusable_snapshots"], 1)
         self.assertEqual(len(result["comparisons"]), 1)
         comparison = result["comparisons"][0]
-        self.assertEqual(comparison["owned_sites"][0]["movement"], "up")
+        self.assertEqual(comparison["owned_sites"][0]["movement"], "down")
+        self.assertEqual(comparison["owned_sites"][0]["top10_status"], "left_top10")
+        self.assertEqual(len(comparison["owned_sites_left_top10"]), 1)
         changes = {row["domain"]: row for row in comparison["competitors"]}
         self.assertNotIn("armavirteleremont.ru", changes)
         self.assertEqual(changes["alpha.example"]["movement"], "down")
@@ -120,6 +122,56 @@ class SerpAnalyticsTests(unittest.TestCase):
         self.assertEqual(changes["gamma.example"]["movement"], "new")
         self.assertEqual(comparison["coverage"]["ads_completeness"], "unknown")
         self.assertEqual(result["serp_requests_made"], 0)
+
+
+    def test_partial_capture_is_not_used_to_infer_competitor_loss(self):
+        older = {
+            "snapshot_id": "complete-old", "captured_at": "2026-12-24T10:00:00+00:00",
+            "provider": "xmlstock", "status": "success", "reliability": "provider_measured",
+            "search_engine": "yandex", "organic_count": 10, "ad_count": 0,
+            "metadata": {"warnings": []},
+            "results": [
+                {"result_type": "organic", "domain": "owned.example", "position": 2,
+                 "result_url": "https://owned.example/"},
+                {"result_type": "organic", "domain": "competitor.example", "position": 4,
+                 "result_url": "https://competitor.example/"},
+            ],
+        }
+        partial = {
+            "snapshot_id": "partial-new", "captured_at": "2026-12-25T10:00:00+00:00",
+            "provider": "xmlstock", "status": "partial", "reliability": "provider_measured",
+            "search_engine": "yandex", "organic_count": 1, "ad_count": 0,
+            "metadata": {"warnings": ["provider response truncated"]},
+            "results": [
+                {"result_type": "organic", "domain": "owned.example", "position": 3,
+                 "result_url": "https://owned.example/"},
+            ],
+        }
+        with patch.object(
+            serp_analytics, "list_all_owned_sites",
+            return_value=[{"site_id": 1, "url": "https://owned.example",
+                           "domain": "owned.example"}],
+        ), patch.object(
+            serp_analytics, "list_serp_snapshots", return_value=[partial, older],
+        ), patch.object(
+            serp_analytics, "list_serp_run_journal",
+            return_value=[
+                {"status": "partial", "provider": "xmlstock"},
+                {"status": "error", "provider": "xmlstock", "error_type": "TimeoutError",
+                 "error_message": "provider timeout", "finished_at": "2026-12-25T11:00:00Z"},
+            ],
+        ):
+            result = serp_analytics.analyze_target_snapshots(
+                "/tmp/unused.sqlite", {"target_id": 9, "business_id": 2}
+            )
+
+        self.assertEqual(result["provider_measured_snapshots"], 1)
+        self.assertEqual(result["excluded_partial_snapshots"], 1)
+        self.assertEqual(result["comparisons"], [])
+        self.assertEqual(result["collection_diagnostics"]["partial"], 1)
+        self.assertEqual(result["collection_diagnostics"]["error"], 1)
+        self.assertEqual(result["collection_diagnostics"]["latest_error"]["error_type"], "TimeoutError")
+        self.assertEqual(result["data_quality"]["partial_snapshots_used_for_rank_comparison"], 0)
 
 
 if __name__ == "__main__":
