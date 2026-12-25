@@ -159,12 +159,10 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                     if not url:
                         continue
                     domain = _normalize_domain(url)
-                    site = None
-                    if result_type == "organic":
-                        site = next((
-                            entry for own_domain, entry in site_by_domain.items()
-                            if domain == own_domain or domain.endswith("." + own_domain)
-                        ), None)
+                    site = next((
+                        entry for own_domain, entry in site_by_domain.items()
+                        if domain == own_domain or domain.endswith("." + own_domain)
+                    ), None)
                     conn.execute("""INSERT INTO zmeelov_serp_snapshot_results
                       (snapshot_id,result_type,position,domain,result_url,result_title,snippet,
                        ad_text,advertiser,display_url,is_owned,site_url,raw_json)
@@ -174,7 +172,7 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                        str(item.get("ad_text") or ""),str(item.get("advertiser") or ""),
                        str(item.get("display_url") or ""),bool(site),str(site.get("url") or "") if site else "",
                        json.dumps(item,ensure_ascii=False,default=str)))
-                    if site and reliability == "provider_measured":
+                    if site and result_type == "organic" and reliability == "provider_measured":
                         conn.execute("""INSERT INTO zmeelov_serp_owned_site_positions
                           (snapshot_id,target_key,business_slug,site_url,site_label,position,page_url,
                            result_title,checked_at,provider,metadata_json)
