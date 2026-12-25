@@ -52,9 +52,28 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         }
         self.assertEqual(vibe_yandex, expected_vibe)
         self.assertEqual(vibe_google, expected_vibe)
-        self.assertTrue(all(row["location_name"] == "Россия" and row["country_code"] == "RU" and row["is_active"] == 0 for row in vibe))
+        self.assertTrue(all(row["location_name"] == "Россия" and row["country_code"] == "RU" and row["is_active"] == 1 for row in vibe))
         ensure_query_schema(self.db_path)
         self.assertEqual(len(list_query_targets(self.db_path)), 24)
+
+    def test_vibe_activation_migration_runs_once_and_preserves_later_manual_disable(self):
+        vibe_targets = [
+            row for row in list_query_targets(self.db_path)
+            if row["business_slug"] == "vibe-coding"
+        ]
+        self.assertEqual(len(vibe_targets), 12)
+        self.assertTrue(all(row["is_active"] == 1 for row in vibe_targets))
+
+        set_query_target_active(self.db_path, vibe_targets[0]["target_id"], False)
+        ensure_query_schema(self.db_path)
+        refreshed = {
+            row["target_id"]: row["is_active"]
+            for row in list_query_targets(self.db_path)
+        }
+        self.assertEqual(refreshed[vibe_targets[0]["target_id"]], 0)
+        self.assertTrue(all(
+            refreshed[row["target_id"]] == 1 for row in vibe_targets[1:]
+        ))
 
     def test_supports_same_keyword_in_different_countries_and_engines(self):
         business_id = self.business_id("vibe-coding")
