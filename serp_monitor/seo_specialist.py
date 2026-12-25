@@ -283,7 +283,7 @@ def build_content_optimization_plan(
         })
     for item in topic_candidates:
         sections.append({
-            "heading": "Раскрыть тему: " + item["topic"],
+            "heading": item["topic"],
             "purpose": "Дать самостоятельный полезный ответ, основанный на реальных услугах и фактах проекта; не копировать конкурента.",
             "evidence": item["reason"] + " Конкурентов: " + str(item["competitor_count"]) + ".",
         })
@@ -415,7 +415,7 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
 
     st.divider()
     st.markdown("### 🧭 SEO-специалист")
-    st.caption("Связывает запрос с конкретной страницей, разбирает аудит и готовит предложения по Title, Description и H1. В этой версии сайт не изменяется.")
+    st.caption("Связывает запрос с конкретной страницей, анализирует конкурентов, готовит SEO-предложения и показывает безопасный цикл предварительного просмотра, подтверждения, внесения и проверки изменений.")
     businesses = list_businesses(db_path, include_inactive=False)
     if not businesses:
         st.info("Сначала добавьте проект в реестр Змеелова.")
@@ -638,4 +638,5 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
 
     st.markdown("#### Ожидаемый эффект")
     st.write(brief["expected_effect"])
-    st.warning("Это аналитика и проект оптимизации, а не опубликованные изменения. Запись на сайт отключена; перед внедрением нужно подтвердить факты, согласовать текст и подключить безопасный способ публикации для конкретной CMS/хостинга.")
+    from .seo_change_workflow import render_seo_change_workflow
+    render_seo_change_workflow(st, db_path, business=business, site=site, brief=brief)
