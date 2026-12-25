@@ -405,6 +405,68 @@ def _recommendations(result: dict[str, Any]) -> list[str]:
     return notes
 
 
+
+def _page_health(result: dict[str, Any]) -> dict[str, Any]:
+    """Score observable on-page basics; unavailable pages are never scored as weak."""
+    if result.get("status") != "ok":
+        return {"level": "not_assessed", "score": None, "issues": [], "word_count": 0}
+
+    score = 100
+    issues: list[str] = []
+    title = str(result.get("title") or "").strip()
+    description = str(result.get("description") or "").strip()
+    headings = result.get("h1") or []
+    h2 = result.get("h2") or []
+    text = str(result.get("text") or "")
+    word_count = len(re.findall(r"\w+", text, flags=re.UNICODE))
+
+    if not title:
+        score -= 20
+        issues.append("Не найден title.")
+    elif len(title) > 65:
+        score -= 6
+        issues.append(f"Title длиннее 65 символов ({len(title)}).")
+    if not description:
+        score -= 15
+        issues.append("Не найден meta description.")
+    elif len(description) < 70:
+        score -= 5
+        issues.append(f"Meta description короткий ({len(description)} символов).")
+    elif len(description) > 170:
+        score -= 5
+        issues.append(f"Meta description длинный ({len(description)} символов).")
+    if not headings:
+        score -= 15
+        issues.append("Не найден H1.")
+    elif len(headings) > 1:
+        score -= 5
+        issues.append(f"Найдено несколько H1 ({len(headings)}).")
+    if word_count < 100:
+        score -= 20
+        issues.append(f"Мало индексируемого текстового содержания ({word_count} слов).")
+    elif word_count < 250:
+        score -= 10
+        issues.append(f"Небольшой объём текстового содержания ({word_count} слов).")
+    if not h2:
+        score -= 5
+        issues.append("Нет подзаголовков H2.")
+    if not result.get("canonical"):
+        score -= 5
+        issues.append("Не найден canonical.")
+    blocked = "noindex" in str(result.get("meta_robots") or "").lower()
+    if blocked:
+        issues.append("Обнаружен noindex: проверьте, должна ли страница индексироваться.")
+    relevance_score = (result.get("relevance") or {}).get("score")
+    if relevance_score is not None and int(relevance_score) < 30:
+        score -= 10
+        issues.append("Слабое совпадение содержания с тематикой проекта (эвристика).")
+
+    score = max(0, min(100, score))
+    level = "critical" if blocked else ("weak" if score < 60 else "attention" if score < 80 else "healthy")
+    return {"level": level, "score": score, "issues": issues, "word_count": word_count}
+
+
+
 def ensure_site_audit_schema(db_path: str | Path) -> None:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -471,6 +533,7 @@ def audit_registered_sites(
                     internal_page["_business_region"],
                 )
                 internal_page["recommendations"] = _recommendations(internal_page)
+                internal_page["page_health"] = _page_health(internal_page)
             result["_business_name"] = site.get("business_name", "")
             result["_business_category"] = site.get("business_category", "")
             result["_business_region"] = site.get("business_region", "")
@@ -481,6 +544,7 @@ def audit_registered_sites(
                 result["_business_name"], result["_business_category"], result["_business_region"],
             )
             result["recommendations"] = _recommendations(result)
+            result["page_health"] = _page_health(result)
         except Exception as exc:
             result = {
                 "status": "error", "http_status": None, "final_url": site["url"],
@@ -488,6 +552,7 @@ def audit_registered_sites(
                 "description": "", "h1": [], "h2": [], "h3": [], "text": "",
                 "relevance": {"score": 0, "matched_terms": []},
                 "recommendations": ["Не удалось получить страницу; проверить DNS, SSL и доступность из сервера приложения."],
+                "page_health": {"level": "not_assessed", "score": None, "issues": [], "word_count": 0},
             }
         reports.append({
             "site_id": int(site["site_id"]),
@@ -653,6 +718,43 @@ def render_site_audit(st, db_path: str | Path) -> None:
         } for row in pages],
         use_container_width=True, hide_index=True,
     )
+
+    weak_page_rows = []
+    for row in pages:
+        report = row["report"]
+        candidates = [{
+            "Тип": "Главная",
+            "URL": report.get("url", row["url"]),
+            "Title": report.get("title", ""),
+            "health": report.get("page_health") or {},
+        }]
+        for inner in report.get("internal_pages", []):
+            candidates.append({
+                "Тип": "Внутренняя",
+                "URL": inner.get("url", ""),
+                "Title": inner.get("title", ""),
+                "health": inner.get("page_health") or {},
+            })
+        for candidate in candidates:
+            health = candidate["health"]
+            if health.get("level") in {"critical", "weak", "attention"}:
+                weak_page_rows.append({
+                    "Проект": report.get("business_name", ""),
+                    "Сайт": row["url"],
+                    "Тип": candidate["Тип"],
+                    "URL страницы": candidate["URL"],
+                    "Оценка": health.get("score") if health.get("score") is not None else "—",
+                    "Статус": health.get("level"),
+                    "Слабые места": "; ".join(health.get("issues", [])),
+                    "Title": candidate["Title"][:100],
+                })
+    st.markdown("#### Слабые страницы собственных сайтов")
+    if weak_page_rows:
+        st.dataframe(weak_page_rows, use_container_width=True, hide_index=True)
+        st.caption("Оценка 0–100 — эвристика on-page полноты, а не прогноз позиций. Ошибки доступа и robots-blocked не получают низкую оценку.")
+    else:
+        st.success("По последнему отчёту страницы с выраженными on-page недостатками не выявлены.")
+
     options = {f"{row['url']} · {row['status']}": row for row in pages}
     selected_label = st.selectbox("Подробности проверки", list(options), key="zmeelov_audit_detail")
     selected = options[selected_label]["report"]
