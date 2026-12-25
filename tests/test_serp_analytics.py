@@ -47,6 +47,11 @@ class SerpAnalyticsTests(unittest.TestCase):
                 {site["domain"] for site in sites},
                 {"active.example", "paused.example"},
             )
+            # Legacy registries without a label column use the URL as a safe label.
+            self.assertEqual(
+                {site["label"] for site in sites},
+                {"https://active.example", "https://paused.example"},
+            )
 
     def test_owned_domain_is_excluded_and_rank_changes_are_separated(self):
         older = {
