@@ -593,41 +593,56 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
         gemini_model = str(st.secrets.get("GEMINI_SEO_MODEL", "gemini-2.5-flash")).strip() or "gemini-2.5-flash"
     except Exception:
         gemini_key, gemini_model = "", "gemini-2.5-flash"
+
+    generation_keyword = _text(brief.get("keyword") or (target or {}).get("keyword"))
+    generation_region = _text(brief.get("region") or (target or {}).get("location_name") or business.get("region"))
+    # One explicit UI action per Streamlit session. Set the guard before the network call
+    # so reruns, double-clicks and API errors cannot accidentally trigger another request.
+    gemini_attempted = bool(st.session_state.get("zmeelov_seo_gemini_request_attempted"))
+
     if gemini_key:
         st.caption(
-            f"Доступен уже настроенный Gemini API · модель: {gemini_model}. "
-            "Запрос не выполняется автоматически."
+            f"Настроенный Gemini API · модель: {gemini_model}. "
+            "Запрос выполняется только после нажатия кнопки ниже."
         )
     else:
-        st.warning("GEMINI_API_KEY не найден в Streamlit Secrets. Генерация недоступна; ключ в интерфейсе не запрашивается.")
-    approve_gemini = st.checkbox(
-        "Разрешаю один запрос к Gemini API для подготовки черновика. Возможна тарификация по условиям Google.",
-        value=False, key="zmeelov_seo_gemini_approval",
-    )
+        st.warning(
+            "GEMINI_API_KEY не найден в Streamlit Secrets. "
+            "Добавьте ключ в Secrets; поле для ввода ключа здесь не используется."
+        )
+    if not generation_keyword:
+        st.warning("Нельзя запустить генерацию: у выбранного SEO-задания не определена поисковая фраза.")
+    if gemini_attempted:
+        st.info("Один запрос Gemini в этой сессии уже был запущен. Повторный запрос заблокирован.")
+
     if st.button(
-        "Сгенерировать полный текст страницы",
+        "Сгенерировать полный текст страницы · один запрос",
         key="zmeelov_seo_generate_full_text",
         type="primary",
-        disabled=not (bool(gemini_key) and approve_gemini and bool(brief.get("keyword"))),
+        disabled=not (bool(gemini_key) and bool(generation_keyword) and not gemini_attempted),
     ):
+        st.session_state["zmeelov_seo_gemini_request_attempted"] = True
         try:
             with st.spinner("Gemini готовит черновик по материалам страницы и конкурентному анализу…"):
                 generated = generate_seo_content_draft(
                     gemini_key, page["report"], content_plan,
-                    keyword=str(brief.get("keyword") or ""),
+                    keyword=generation_keyword,
                     business_name=str(business.get("name") or ""),
-                    region=str(brief.get("region") or ""),
+                    region=generation_region,
                     model_name=gemini_model,
                 )
             st.session_state["zmeelov_seo_generated_draft"] = {
                 **generated, "selection_key": expected_key,
             }
             st.session_state["zmeelov_seo_generated_text_editor"] = generated["text"]
+            st.success(f"Черновик подготовлен моделью {generated.get('model', gemini_model)}.")
         except Exception as exc:
-            st.error(f"Черновик не создан: {type(exc).__name__}: {exc}")
+            st.error(
+                f"Попытка запроса Gemini завершилась ошибкой: {type(exc).__name__}: {exc}. "
+                "Повторный запрос в этой сессии заблокирован, чтобы не превысить согласованный лимит."
+            )
     generated_draft = st.session_state.get("zmeelov_seo_generated_draft") or {}
     if generated_draft.get("selection_key") == expected_key and generated_draft.get("text"):
-        st.success(f"Черновик подготовлен моделью {generated_draft.get('model')}.")
         st.text_area(
             "Текст страницы для редактирования и согласования",
             value=generated_draft["text"],
