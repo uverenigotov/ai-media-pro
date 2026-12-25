@@ -1739,11 +1739,12 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                 "Реестр Змеелова изменился одновременно в двух сеансах. "
                 "Фоновый планировщик не перезаписывал данные; обновите страницу и проверьте настройки."
             )
-        elif registry_status in {"saved", "unchanged", "restored_from_neon"}:
+        elif registry_status in {"saved", "unchanged", "restored_from_neon", "merged_and_saved"}:
             status_label = {
                 "saved": "снимок отправлен в Neon",
                 "unchanged": "снимок Neon актуален",
                 "restored_from_neon": "настройки восстановлены из Neon",
+                "merged_and_saved": "облачный реестр обновлён с сохранением новых локальных целей",
             }[registry_status]
             st.success(f"Фоновый планировщик: {status_label}. {registry_counts}")
         else:
