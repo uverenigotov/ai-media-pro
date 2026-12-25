@@ -122,6 +122,10 @@ class SerpAnalyticsTests(unittest.TestCase):
         self.assertEqual(changes["gamma.example"]["movement"], "new")
         self.assertEqual(comparison["coverage"]["ads_completeness"], "unknown")
         self.assertEqual(result["serp_requests_made"], 0)
+        classified = result["event_classification"]
+        self.assertTrue(any(x["event_type"] == "competitor_disappeared" and x["is_factual"] for x in classified["factual_changes"]))
+        self.assertTrue(any(x["event_type"] == "owned_site_left_top10" for x in classified["factual_changes"]))
+        self.assertEqual(classified["collection_issues"], [])
 
 
     def test_partial_capture_is_not_used_to_infer_competitor_loss(self):
@@ -172,6 +176,14 @@ class SerpAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["collection_diagnostics"]["error"], 1)
         self.assertEqual(result["collection_diagnostics"]["latest_error"]["error_type"], "TimeoutError")
         self.assertEqual(result["data_quality"]["partial_snapshots_used_for_rank_comparison"], 0)
+        classified = result["event_classification"]
+        self.assertEqual(classified["factual_changes"], [])
+        self.assertEqual(
+            {x["event_type"] for x in classified["collection_issues"]},
+            {"incomplete_collection", "collection_error"},
+        )
+        self.assertEqual(classified["summary"]["factual_change_count"], 0)
+        self.assertEqual(classified["summary"]["collection_issue_count"], 2)
 
 
 if __name__ == "__main__":

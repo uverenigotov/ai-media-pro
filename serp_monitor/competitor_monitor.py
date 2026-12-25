@@ -953,6 +953,35 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 )
             else:
                 st.caption("Нужно минимум два подтверждённых снимка одного провайдера по этому запросу.")
+            classification = analytics.get("event_classification") or {}
+            factual_changes = classification.get("factual_changes") or []
+            collection_issues = classification.get("collection_issues") or []
+            st.markdown("**Фактические изменения и проблемы получения данных**")
+            if factual_changes:
+                st.dataframe([{
+                    "Класс": row.get("event_type"),
+                    "Объект": row.get("subject"),
+                    "Было": row.get("old_position") if row.get("old_position") is not None else "—",
+                    "Стало": row.get("new_position") if row.get("new_position") is not None else "—",
+                    "Старый снимок": row.get("older_snapshot_id"),
+                    "Новый снимок": row.get("newer_snapshot_id"),
+                } for row in factual_changes], use_container_width=True, hide_index=True)
+            elif classification.get("comparison_note"):
+                st.caption(classification["comparison_note"])
+            else:
+                st.caption("Фактических изменений между сопоставимыми снимками не обнаружено.")
+            if collection_issues:
+                st.warning("Найдены проблемы или неполнота сбора. Они не считаются изменениями позиций.")
+                st.dataframe([{
+                    "Дата": row.get("checked_at"),
+                    "Тип": row.get("event_type"),
+                    "Источник": row.get("provider"),
+                    "HTTP": row.get("http_status") or "—",
+                    "Ошибка": row.get("error_type") or row.get("reason") or "—",
+                    "Предупреждения": "; ".join(map(str, row.get("warnings") or [])),
+                } for row in collection_issues], use_container_width=True, hide_index=True)
+            else:
+                st.caption("В журнале нет частичных или ошибочных сборов по выбранной цели.")
         else:
             st.caption("Нажмите кнопку, чтобы сравнить уже сохранённые данные. Сбор поисковой выдачи не запускается.")
 
