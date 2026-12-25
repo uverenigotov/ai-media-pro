@@ -266,8 +266,14 @@ def _owned_sites_for_target(db_path,business_id,target_id=None):
 def list_all_owned_sites(db_path,business_id):
     """Return every registered business domain, including inactive/paused sites."""
     with _connect(db_path) as conn:
+        columns = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(serp_business_sites)").fetchall()
+        }
+        label_column = "label" if "label" in columns else "url AS label"
         rows=conn.execute(
-            "SELECT site_id,url,label FROM serp_business_sites WHERE business_id=? ORDER BY site_id",
+            f"SELECT site_id,url,{label_column} FROM serp_business_sites "
+            "WHERE business_id=? ORDER BY site_id",
             (int(business_id),),
         ).fetchall()
     return [
