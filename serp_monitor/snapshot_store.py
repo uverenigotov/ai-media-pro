@@ -267,10 +267,18 @@ def list_all_owned_sites(db_path,business_id):
     """Return every registered business domain, including inactive/paused sites."""
     with _connect(db_path) as conn:
         rows=conn.execute(
-            "SELECT site_id,url FROM serp_business_sites WHERE business_id=? ORDER BY site_id",
+            "SELECT site_id,url,label FROM serp_business_sites WHERE business_id=? ORDER BY site_id",
             (int(business_id),),
         ).fetchall()
-    return [{"site_id":int(row["site_id"]),"url":row["url"],"domain":_domain(row["url"])} for row in rows]
+    return [
+        {
+            "site_id": int(row["site_id"]),
+            "url": row["url"],
+            "label": row["label"] or row["url"],
+            "domain": _domain(row["url"]),
+        }
+        for row in rows
+    ]
 
 def is_owned_site_url(db_path,business_id,url,target_id=None):
     """Check against every registered business domain; target_id is kept for compatibility."""
