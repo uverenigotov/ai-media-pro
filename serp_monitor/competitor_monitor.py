@@ -1285,7 +1285,27 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-    competitors = list_competitors(db_path, target_id=selected_target_id)
+    from .snapshot_store import list_all_owned_sites
+    owned_domains = [
+        site.get("domain", "")
+        for site in list_all_owned_sites(db_path, int(selected_target["business_id"]))
+        if site.get("domain")
+    ]
+
+    def is_registered_owned_domain(row):
+        try:
+            domain = normalize_domain(row.get("canonical_domain") or row.get("website") or "")
+        except ValueError:
+            return False
+        return any(
+            domain == own_domain or domain.endswith("." + own_domain)
+            for own_domain in owned_domains
+        )
+
+    competitors = [
+        row for row in list_competitors(db_path, target_id=selected_target_id)
+        if not is_registered_owned_domain(row)
+    ]
     st.markdown("#### Обнаруженные конкуренты")
     if competitors:
         st.dataframe(
@@ -1346,7 +1366,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
           use_container_width=True,hide_index=True)
     else: st.caption("Собственные сайты пока не обнаружены в органической выдаче по выбранному запросу.")
 
-    observations = list_competitor_observations(db_path, target_id=selected_target_id)
+    observations = [row for row in list_competitor_observations(db_path, target_id=selected_target_id) if not is_registered_owned_domain(row)]
     st.markdown("#### История выдачи и рекламных объявлений")
     if observations:
         st.dataframe(
