@@ -576,7 +576,7 @@ def run_scheduled_cycle(
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id, event_type="google_provider_credentials_missing",
                         severity="warning",
-                        message=f"Для Google не заданы {", ".join(missing_google_keys)}; запрос пропущен без обращения к провайдеру.",
+                        message="Для Google не заданы " + ", ".join(missing_google_keys) + "; запрос пропущен без обращения к провайдеру.",
                         payload={"keyword": target.get("keyword", ""), "search_engine": "google"},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "google_provider_credentials_missing"})
