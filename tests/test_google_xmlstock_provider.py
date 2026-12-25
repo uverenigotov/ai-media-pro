@@ -64,6 +64,57 @@ class GoogleXmlstockProviderTests(unittest.TestCase):
         self.assertEqual(params["ai"], ["0"])
 
     @patch("serp_monitor.serp_providers._http_json")
+    def test_google_xmlstock_parses_native_yandexsearch_response_shape(self, http_json):
+        http_json.return_value = {
+            "_http_status": 200,
+            "yandexsearch": {
+                "response": {
+                    "results": {
+                        "grouping": {
+                            "group": [{
+                                "doc": [
+                                    {
+                                        "contenttype": "organic",
+                                        "url": "https://example.ru/page",
+                                        "title": {"#text": "Заголовок страницы"},
+                                        "passages": {"passage": [{"#text": "Первый фрагмент"}, {"#text": "Второй фрагмент"}]},
+                                    }
+                                ]
+                            }]
+                        }
+                    }
+                }
+            },
+        }
+        result = fetch_google_xmlstock(
+            query="запрос", region_id="225", location_name="Россия",
+            user_id="user", api_key="key",
+        )
+        self.assertEqual(len(result["organic"]), 1)
+        self.assertEqual(result["organic"][0]["title"], "Заголовок страницы")
+        self.assertEqual(result["organic"][0]["snippet"], "Первый фрагмент Второй фрагмент")
+        self.assertEqual(result["organic"][0]["position"], 1)
+
+    @patch("serp_monitor.serp_providers._http_json")
+    def test_google_xmlstock_treats_code_15_as_billable_empty_serp(self, http_json):
+        http_json.return_value = {
+            "_http_status": 200,
+            "yandexsearch": {
+                "response": {
+                    "error": {"@_code": "15", "#text": "Nothing found"},
+                    "results": {"grouping": {"group": []}},
+                }
+            },
+        }
+        result = fetch_google_xmlstock(
+            query="нет такого", region_id="", location_name="",
+            user_id="user", api_key="key",
+        )
+        self.assertTrue(result["empty"])
+        self.assertEqual(result["organic"], [])
+        self.assertEqual(result["raw_result_count"], 0)
+
+    @patch("serp_monitor.serp_providers._http_json")
     def test_google_xmlstock_converts_provider_error_codes(self, http_json):
         http_json.return_value = {
             "_http_status": 200,
