@@ -401,14 +401,35 @@ def approve_and_apply_change(db_path: str | Path, proposal_id: str, *, token: st
     encoded = base64.b64encode(proposal["after_html"].encode("utf-8")).decode("ascii")
     path = urllib.parse.quote(proposal["github_path"], safe="/")
     url = f"{GITHUB_API}/repos/{proposal['github_owner']}/{proposal['github_repo']}/contents/{path}"
-    response = _github_request(url, token=token, method="PUT", payload={
-        "message": f"SEO: approved updates for {proposal['page_url']}",
-        "content": encoded, "sha": proposal["github_blob_sha"],
-        "branch": proposal["github_branch"],
-    })
+    try:
+        response = _github_request(url, token=token, method="PUT", payload={
+            "message": f"SEO: approved updates for {proposal['page_url']}",
+            "content": encoded, "sha": proposal["github_blob_sha"],
+            "branch": proposal["github_branch"],
+        })
+    except Exception as write_error:
+        # A lost HTTP response must not cause a blind retry of a write that may have succeeded.
+        try:
+            reconciled, reconciled_sha = read_github_page_file(target, token=token)
+        except Exception:
+            reconciled, reconciled_sha = "", ""
+        if reconciled == proposal["after_html"] and reconciled_sha:
+            response = {"content": {"sha": reconciled_sha}, "commit": {}}
+        else:
+            with _connect(db_path) as conn:
+                conn.execute(
+                    "UPDATE serp_seo_change_proposals SET state='failed', error_text=? WHERE proposal_id=?",
+                    (type(write_error).__name__, str(proposal_id)),
+                )
+            raise
     commit = response.get("commit") if isinstance(response.get("commit"), Mapping) else {}
     new_sha = str((response.get("content") or {}).get("sha") or "")
     if not new_sha:
+        with _connect(db_path) as conn:
+            conn.execute(
+                "UPDATE serp_seo_change_proposals SET state='failed', error_text='missing_content_sha' WHERE proposal_id=?",
+                (str(proposal_id),),
+            )
         raise RuntimeError("GitHub не подтвердил SHA записанного файла.")
     with _connect(db_path) as conn:
         conn.execute(
