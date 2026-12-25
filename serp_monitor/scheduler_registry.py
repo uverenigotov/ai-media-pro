@@ -249,7 +249,59 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
     ensure_site_management_schema(db_path)
     path = Path(db_path)
     with sqlite3.connect(path) as conn:
+        conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
+
+        # Keep locally seeded or newly added targets that are not present in the
+        # older cloud snapshot. Their numeric IDs may overlap remote IDs, so
+        # preserve their natural keys and reinsert them after the remote rows.
+        local_business_slugs = {
+            int(row["business_id"]): str(row["slug"])
+            for row in conn.execute("SELECT business_id, slug FROM serp_businesses")
+        }
+        remote_business_slugs = {
+            int(row["business_id"]): str(row["slug"])
+            for row in payload.get("businesses", [])
+        }
+        remote_target_keys = {
+            (
+                remote_business_slugs.get(int(row["business_id"]), ""),
+                str(row["keyword"]), str(row["location_name"]),
+                str(row.get("country_code") or ""),
+                str(row.get("provider_region_id") or ""),
+                str(row["search_engine"]), str(row.get("language") or "ru"),
+            )
+            for row in payload.get("targets", [])
+        }
+        local_only_targets = []
+        for row in conn.execute("""
+            SELECT t.*, EXISTS(
+                SELECT 1 FROM serp_project_common_queries c
+                WHERE c.target_id=t.target_id
+            ) AS is_project_common
+            FROM serp_query_targets t
+        """).fetchall():
+            key = (
+                local_business_slugs.get(int(row["business_id"]), ""),
+                str(row["keyword"]), str(row["location_name"]),
+                str(row["country_code"] or ""),
+                str(row["provider_region_id"] or ""),
+                str(row["search_engine"]), str(row["language"] or "ru"),
+            )
+            if key[0] and key not in remote_target_keys:
+                local_only_targets.append({
+                    "business_slug": key[0],
+                    "keyword": key[1],
+                    "location_name": key[2],
+                    "country_code": key[3],
+                    "provider_region_id": key[4],
+                    "search_engine": key[5],
+                    "language": key[6],
+                    "is_active": int(row["is_active"]),
+                    "is_project_common": int(row["is_project_common"]),
+                    "created_at": str(row["created_at"] or _now()),
+                    "updated_at": str(row["updated_at"] or _now()),
+                })
 
         # Keep historical snapshots and observations intact. Deactivate local
         # configuration first, then upsert the exact state from the Neon snapshot.
@@ -329,6 +381,44 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                 int(row["site_id"]), int(row.get("include_project_common", 1)),
                 str(row.get("created_at") or _now()), str(row.get("updated_at") or _now()),
             ))
+        # Re-add local-only targets by their natural key, never by a stale
+        # numeric ID that may have been reused in the cloud snapshot.
+        restored_business_ids = {
+            str(row["slug"]): int(row["business_id"])
+            for row in conn.execute("SELECT business_id, slug FROM serp_businesses")
+        }
+        for row in local_only_targets:
+            business_id = restored_business_ids.get(row["business_slug"])
+            if business_id is None:
+                continue
+            conn.execute("""
+                INSERT OR IGNORE INTO serp_query_targets
+                    (business_id, keyword, location_name, country_code,
+                     provider_region_id, search_engine, language, is_active,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                business_id, row["keyword"], row["location_name"],
+                row["country_code"], row["provider_region_id"],
+                row["search_engine"], row["language"], row["is_active"],
+                row["created_at"], row["updated_at"],
+            ))
+            target = conn.execute("""
+                SELECT target_id FROM serp_query_targets
+                WHERE business_id=? AND keyword=? AND location_name=?
+                  AND country_code=? AND provider_region_id=?
+                  AND search_engine=? AND language=?
+            """, (
+                business_id, row["keyword"], row["location_name"],
+                row["country_code"], row["provider_region_id"],
+                row["search_engine"], row["language"],
+            )).fetchone()
+            if target and row["is_project_common"]:
+                conn.execute(
+                    "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
+                    (int(target["target_id"]), _now()),
+                )
+
         for row in payload.get("assignments", []):
             conn.execute("""
                 INSERT INTO serp_site_query_assignments
@@ -338,3 +428,8 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                 int(row["site_id"]), int(row["target_id"]),
                 str(row["assignment_scope"]), str(row.get("created_at") or _now()),
             ))
+
+    # Rebuild assignments for preserved project-common targets. This remains
+    # local-only and performs no SERP provider requests.
+    from .site_management import sync_project_common_targets
+    sync_project_common_targets(db_path)
