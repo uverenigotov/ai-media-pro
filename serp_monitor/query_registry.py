@@ -17,6 +17,7 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
+    ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "yandex", "ru", 1),
     # Google targets are separate from Yandex and cover the same local keyword set.
     ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "ремонт телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
