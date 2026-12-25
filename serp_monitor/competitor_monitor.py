@@ -1129,10 +1129,16 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             google_label = "Google SERP"
             google_ready = False
             st.error(str(exc))
-        st.info(
-            f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
-            "Автоматического перехода на платный сервис или другой ключ нет."
-        )
+        if google_provider == "xmlstock":
+            st.info(
+                "Источник: XMLstock Google XML. Запросы тарифицируются по условиям XMLstock; "
+                "автоматический сбор ограничен общим дневным бюджетом XMLstock."
+            )
+        else:
+            st.info(
+                f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
+                "Автоматического перехода на другой сервис или ключ нет."
+            )
         st.caption(f"Данные доступа {google_label} ({google_key_display}): " + ("настроены" if google_ready else "не настроены"))
         can_scan = google_ready
         if st.button(
