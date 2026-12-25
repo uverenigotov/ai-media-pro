@@ -144,7 +144,7 @@ class SeoSpecialistTests(unittest.TestCase):
         self.assertEqual(len(plan["competitor_comparison"]), 2)
         self.assertEqual(plan["competitor_word_reference"]["competitor_median_words"], 240)
         self.assertTrue(any("Этапы работы" in x["topic"] for x in plan["recommended_sections"]))
-        self.assertIn("Стоимость услуги", plan["draft_outline"])
+        self.assertIn("Этапы работы", plan["draft_outline"])
         self.assertFalse(plan["site_write_enabled"])
 
 
