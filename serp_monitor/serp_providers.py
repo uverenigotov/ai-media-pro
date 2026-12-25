@@ -638,7 +638,7 @@ def _secret_value(secrets: Any, key: str) -> str:
 
 
 def get_google_provider_name(secrets: Any) -> str:
-    """Resolve the configured Google provider without silently switching to a paid fallback."""
+    """Resolve Google source, preferring configured XMLstock credentials before legacy providers."""
     configured = _secret_value(secrets, "GOOGLE_SERP_PROVIDER").strip().lower()
     if configured in {"xmlstock", "serper", "serpapi"}:
         return configured
