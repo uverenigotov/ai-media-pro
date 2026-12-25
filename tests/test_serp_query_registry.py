@@ -33,7 +33,7 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         vibe = [row for row in targets if row["business_slug"] == "vibe-coding"]
         armavir_yandex = {row["keyword"] for row in armavir if row["search_engine"] == "yandex"}
         armavir_google = {row["keyword"] for row in armavir if row["search_engine"] == "google"}
-        self.assertEqual(len(armavir_yandex), 5)
+        self.assertEqual(len(armavir_yandex), 6)
         self.assertEqual(len(armavir_google), 6)
         self.assertTrue(armavir_yandex.issubset(armavir_google))
         self.assertIn("ремонт телевизора в Армавире", armavir_google)
@@ -45,7 +45,7 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         self.assertEqual(vibe_google, vibe_yandex)
         self.assertTrue(all(row["location_name"] == "Россия" and row["is_active"] == 0 for row in vibe))
         ensure_query_schema(self.db_path)
-        self.assertEqual(len(list_query_targets(self.db_path)), 19)
+        self.assertEqual(len(list_query_targets(self.db_path)), 20)
 
     def test_supports_same_keyword_in_different_countries_and_engines(self):
         business_id = self.business_id("vibe-coding")
