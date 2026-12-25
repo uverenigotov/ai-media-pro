@@ -183,13 +183,13 @@ def _visible_text(fragment: str) -> str:
 
 
 def _get_attr(tag: str, name: str) -> str:
-    match = re.search(r"\\b" + re.escape(name) + r"""\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""", tag, re.I)
+    match = re.search(r"\b" + re.escape(name) + r"""\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.I)
     return html.unescape(next((part for part in match.groups() if part is not None), "")) if match else ""
 
 
 def _set_attr(tag: str, name: str, value: str) -> str:
     escaped = html.escape(value, quote=True)
-    pattern = r"\\b" + re.escape(name) + r"""\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)"""
+    pattern = r"\b" + re.escape(name) + r"""\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"""
     replacement = f'{name}="{escaped}"'
     if re.search(pattern, tag, re.I):
         return re.sub(pattern, replacement, tag, count=1, flags=re.I)
@@ -197,12 +197,12 @@ def _set_attr(tag: str, name: str, value: str) -> str:
 
 
 def _read_title(source: str) -> str:
-    match = re.search(r"<title\\b[^>]*>(.*?)</title\\s*>", source, re.I | re.S)
+    match = re.search(r"<title\b[^>]*>(.*?)</title\s*>", source, re.I | re.S)
     return _visible_text(match.group(1)) if match else ""
 
 
 def _read_description(source: str) -> str:
-    for match in re.finditer(r"<meta\\b[^>]*>", source, re.I | re.S):
+    for match in re.finditer(r"<meta\b[^>]*>", source, re.I | re.S):
         tag = match.group(0)
         if _get_attr(tag, "name").casefold() == "description":
             return _clean(_get_attr(tag, "content"))
@@ -210,11 +210,11 @@ def _read_description(source: str) -> str:
 
 
 def _read_h1(source: str) -> list[str]:
-    return [_visible_text(match.group(2)) for match in re.finditer(r"<h1\\b([^>]*)>(.*?)</h1\\s*>", source, re.I | re.S)]
+    return [_visible_text(match.group(2)) for match in re.finditer(r"<h1\b([^>]*)>(.*?)</h1\s*>", source, re.I | re.S)]
 
 
 def _replace_title(source: str, before: str, after: str) -> str:
-    matches = list(re.finditer(r"<title\\b[^>]*>(.*?)</title\\s*>", source, re.I | re.S))
+    matches = list(re.finditer(r"<title\b[^>]*>(.*?)</title\s*>", source, re.I | re.S))
     current = _visible_text(matches[0].group(1)) if matches else ""
     if len(matches) > 1 or current != ("" if before == "—" else before):
         raise ValueError("Title на сайте отличается от отчёта. Повторите аудит перед созданием нового предложения.")
@@ -222,13 +222,13 @@ def _replace_title(source: str, before: str, after: str) -> str:
     if matches:
         match = matches[0]
         return source[:match.start()] + replacement + source[match.end():]
-    if re.search(r"</head\\s*>", source, re.I):
-        return re.sub(r"</head\\s*>", replacement + "\\n</head>", source, count=1, flags=re.I)
+    if re.search(r"</head\s*>", source, re.I):
+        return re.sub(r"</head\s*>", replacement + "\n</head>", source, count=1, flags=re.I)
     raise ValueError("В HTML не найден </head>; безопасно добавить Title невозможно.")
 
 
 def _replace_description(source: str, before: str, after: str) -> str:
-    tags = list(re.finditer(r"<meta\\b[^>]*>", source, re.I | re.S))
+    tags = list(re.finditer(r"<meta\b[^>]*>", source, re.I | re.S))
     matches = [match for match in tags if _get_attr(match.group(0), "name").casefold() == "description"]
     current = _get_attr(matches[0].group(0), "content") if matches else ""
     if len(matches) > 1 or _clean(current) != ("" if before == "—" else _clean(before)):
@@ -238,13 +238,13 @@ def _replace_description(source: str, before: str, after: str) -> str:
         updated = _set_attr(match.group(0), "content", after)
         return source[:match.start()] + updated + source[match.end():]
     meta = '<meta name="description" content="' + html.escape(after, quote=True) + '">'
-    if re.search(r"</head\\s*>", source, re.I):
-        return re.sub(r"</head\\s*>", meta + "\\n</head>", source, count=1, flags=re.I)
+    if re.search(r"</head\s*>", source, re.I):
+        return re.sub(r"</head\s*>", meta + "\n</head>", source, count=1, flags=re.I)
     raise ValueError("В HTML не найден </head>; безопасно добавить Description невозможно.")
 
 
 def _replace_h1(source: str, before: str, after: str) -> str:
-    matches = list(re.finditer(r"<h1\\b([^>]*)>(.*?)</h1\\s*>", source, re.I | re.S))
+    matches = list(re.finditer(r"<h1\b([^>]*)>(.*?)</h1\s*>", source, re.I | re.S))
     if len(matches) != 1:
         raise ValueError("Автоматическое изменение H1 доступно только когда на странице ровно один H1.")
     match = matches[0]
@@ -289,7 +289,17 @@ def create_change_proposal(db_path: str | Path, *, site: Mapping[str, Any], brie
     source, blob_sha = read_github_page_file(target)
     if not blob_sha:
         raise RuntimeError("GitHub не вернул SHA текущей версии файла; запись заблокирована.")
-    after = build_html_preview(source, changes)
+    manual_changes = []
+    automated_changes = []
+    for item in changes:
+        field = _clean(item.get("field")).casefold()
+        if field == "h1" and len(_read_h1(source)) != 1:
+            manual_changes.append(item)
+        else:
+            automated_changes.append(item)
+    if not automated_changes:
+        raise ValueError("Для этой страницы нет безопасных автоматических изменений. Структурные правки H1 нужно выполнить вручную.")
+    after = build_html_preview(source, automated_changes)
     diff = "".join(difflib.unified_diff(
         source.splitlines(keepends=True), after.splitlines(keepends=True),
         fromfile="Текущая версия", tofile="Предлагаемая версия",
@@ -305,18 +315,20 @@ def create_change_proposal(db_path: str | Path, *, site: Mapping[str, Any], brie
              created_at, github_owner, github_repo, github_path, github_branch,
              github_blob_sha, source_sha256, before_html, after_html, diff_text,
              changes_json, result_json, error_text)
-            VALUES (?, ?, ?, ?, ?, ?, 'previewed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '')
+            VALUES (?, ?, ?, ?, ?, ?, 'previewed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
         """, (
             proposal_id, int(site["business_id"]), int(site["site_id"]),
             str(site["url"]), str(brief.get("page_url") or ""),
             _clean(brief.get("keyword")), created_at, target["owner"], target["repo"],
             target["path"], target["branch"], blob_sha,
             hashlib.sha256(source.encode("utf-8")).hexdigest(),
-            source, after, diff, json.dumps(changes, ensure_ascii=False),
+            source, after, diff, json.dumps(automated_changes, ensure_ascii=False),
+            json.dumps({"manual_changes": manual_changes}, ensure_ascii=False),
         ))
     return {
         "proposal_id": proposal_id, "state": "previewed", "diff": diff,
-        "changes": changes, "page_url": str(brief.get("page_url") or ""),
+        "changes": automated_changes, "manual_changes": manual_changes,
+        "page_url": str(brief.get("page_url") or ""),
         "github_file": f"{target['owner']}/{target['repo']}/{target['path']}",
     }
 
@@ -480,6 +492,13 @@ def render_seo_change_workflow(st: Any, db_path: str, *, business: Mapping[str, 
         st.markdown("**Точный diff — текущая и предлагаемая версии**")
         st.code(proposal.get("diff_text") or "Нет различий.", language="diff")
         st.caption(f"Статус: {proposal.get('state')} · страница: {proposal.get('page_url')}")
+        try:
+            manual_changes = json.loads(proposal.get("result_json") or "{}").get("manual_changes") or []
+        except Exception:
+            manual_changes = []
+        if manual_changes:
+            st.warning("Эти предложения не включены в автоматическую запись и требуют ручного выполнения из-за структуры HTML:")
+            st.dataframe(manual_changes, use_container_width=True, hide_index=True)
         if proposal.get("state") == "previewed":
             token = _secret(st, "GITHUB_TOKEN", "GH_TOKEN")
             if not token:
