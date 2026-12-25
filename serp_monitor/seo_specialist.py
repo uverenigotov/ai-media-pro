@@ -347,7 +347,10 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
     from .query_registry import list_query_targets
     from .site_auditor import list_site_audit_pages, list_site_audit_runs
     from .analytics_adapter import collect_analytics_sources
-    from .competitor_page_auditor import (\n        audit_competitor_pages, list_competitor_page_audit_runs,\n        list_competitor_page_audit_pages,\n    )
+    from .competitor_page_auditor import (
+        audit_competitor_pages, list_competitor_page_audit_runs,
+        list_competitor_page_audit_pages,
+    )
 
     st.divider()
     st.markdown("### 🧭 SEO-специалист")
