@@ -1,0 +1,90 @@
+"""Unit tests for read-only SERP snapshot analytics."""
+import unittest
+from unittest.mock import patch
+
+from serp_monitor import serp_analytics
+
+
+class SerpAnalyticsTests(unittest.TestCase):
+    def test_domain_normalization_and_subdomain_ownership(self):
+        self.assertEqual(
+            serp_analytics._normalize_domain("https://WWW.Armavirteleremont.ru/path"),
+            "armavirteleremont.ru",
+        )
+        self.assertTrue(
+            serp_analytics._matches_domain(
+                "blog.armavirteleremont.ru", "armavirteleremont.ru"
+            )
+        )
+        self.assertFalse(
+            serp_analytics._matches_domain(
+                "notarmavirteleremont.ru", "armavirteleremont.ru"
+            )
+        )
+
+    def test_owned_domain_is_excluded_and_rank_changes_are_separated(self):
+        older = {
+            "snapshot_id": "old",
+            "captured_at": "2026-12-24T10:00:00+00:00",
+            "provider": "xmlstock",
+            "status": "success",
+            "search_engine": "yandex",
+            "organic_count": 3,
+            "ad_count": 0,
+            "metadata": {"warnings": []},
+            "results": [
+                {"result_type": "organic", "domain": "armavirteleremont.ru",
+                 "position": 5, "result_url": "https://armavirteleremont.ru/"},
+                {"result_type": "organic", "domain": "alpha.example",
+                 "position": 2, "result_url": "https://alpha.example/"},
+                {"result_type": "organic", "domain": "beta.example",
+                 "position": 7, "result_url": "https://beta.example/"},
+            ],
+        }
+        newer = {
+            "snapshot_id": "new",
+            "captured_at": "2026-12-25T10:00:00+00:00",
+            "provider": "xmlstock",
+            "status": "partial",
+            "search_engine": "yandex",
+            "organic_count": 3,
+            "ad_count": 0,
+            "metadata": {"warnings": ["ads coverage unknown"]},
+            "results": [
+                {"result_type": "organic", "domain": "www.armavirteleremont.ru",
+                 "position": 3, "result_url": "https://www.armavirteleremont.ru/"},
+                {"result_type": "organic", "domain": "alpha.example",
+                 "position": 4, "result_url": "https://alpha.example/"},
+                {"result_type": "organic", "domain": "gamma.example",
+                 "position": 8, "result_url": "https://gamma.example/"},
+            ],
+        }
+        unverified = dict(newer, snapshot_id="assistant", captured_at="2026-12-26",
+                         reliability="unverified_assistant_observation")
+        with patch.object(
+            serp_analytics, "list_all_owned_sites",
+            return_value=[{"site_id": 11, "url": "https://armavirteleremont.ru",
+                           "domain": "armavirteleremont.ru"}],
+        ), patch.object(
+            serp_analytics, "list_serp_snapshots",
+            return_value=[newer, unverified, older],
+        ):
+            result = serp_analytics.analyze_target_snapshots(
+                "/tmp/unused.sqlite", {"target_id": 4, "business_id": 2}
+            )
+
+        self.assertEqual(result["provider_measured_snapshots"], 2)
+        self.assertEqual(len(result["comparisons"]), 1)
+        comparison = result["comparisons"][0]
+        self.assertEqual(comparison["owned_sites"][0]["movement"], "up")
+        changes = {row["domain"]: row for row in comparison["competitors"]}
+        self.assertNotIn("armavirteleremont.ru", changes)
+        self.assertEqual(changes["alpha.example"]["movement"], "down")
+        self.assertEqual(changes["beta.example"]["movement"], "lost")
+        self.assertEqual(changes["gamma.example"]["movement"], "new")
+        self.assertEqual(comparison["coverage"]["ads_completeness"], "unknown")
+        self.assertEqual(result["serp_requests_made"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
