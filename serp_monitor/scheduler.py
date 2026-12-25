@@ -894,17 +894,17 @@ def run_scheduled_cycle(
         for periodic in periodic_reports:
             extra_lines.extend(periodic_report_lines(periodic))
         try:
-            email_delivery = send_gmail_digest(
+            gmail_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
             )
         except Exception as delivery_exc:
-            email_delivery = {
+            gmail_delivery = {
                 "status": "error",
                 "error_type": type(delivery_exc).__name__,
             }
 
-        # Telegram remains a fallback only when Gmail is not configured.
-        if email_delivery.get("status") == "not_configured":
+        # Telegram is the fallback when Gmail is not configured or delivery fails.
+        if gmail_delivery.get("status") not in {"sent", "nothing_to_send"}:
             try:
                 telegram_delivery = send_telegram_digest(
                     db_path, env=source, extra_lines=extra_lines
@@ -916,8 +916,8 @@ def run_scheduled_cycle(
                 }
         else:
             telegram_delivery = {
-                "status": "skipped_gmail_configured",
-                "sent_events": 0,
+                "status": "skipped",
+                "reason": "gmail_primary",
             }
 
         # Refresh report payloads after email/Telegram delivery status has been updated.
@@ -936,7 +936,7 @@ def run_scheduled_cycle(
             {"report_id": item["report_id"], "report_type": item["report_type"]}
             for item in periodic_reports
         ]
-        report["email_delivery"] = email_delivery
+        report["gmail_delivery"] = gmail_delivery
         report["telegram_delivery"] = telegram_delivery
         report["periodic_report_errors"] = periodic_report_errors
         encoded = json.dumps(report, ensure_ascii=False, default=str)
