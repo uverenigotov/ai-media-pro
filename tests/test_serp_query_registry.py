@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,11 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         self.assertEqual(len(armavir_google), 6)
         self.assertTrue(armavir_yandex.issubset(armavir_google))
         self.assertIn("ремонт телевизора в Армавире", armavir_google)
+        replacement_phrase = "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров"
+        self.assertIn(replacement_phrase, armavir_yandex)
+        self.assertIn(replacement_phrase, armavir_google)
+        self.assertNotIn("ремонт телевизоров на дому Армавир", armavir_yandex)
+        self.assertNotIn("ремонт телевизоров на дому Армавир", armavir_google)
         self.assertTrue(all(row["location_name"] == "Армавир" and row["country_code"] == "RU" for row in armavir))
         self.assertTrue(all(row["is_active"] == 1 for row in armavir))
         vibe_yandex = {row["keyword"] for row in vibe if row["search_engine"] == "yandex"}
@@ -55,6 +61,49 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         self.assertTrue(all(row["location_name"] == "Россия" and row["country_code"] == "RU" and row["is_active"] == 1 for row in vibe))
         ensure_query_schema(self.db_path)
         self.assertEqual(len(list_query_targets(self.db_path)), 24)
+
+    def test_armavir_phrase_migration_renames_existing_targets_in_place(self):
+        old_phrase = "ремонт телевизоров на дому Армавир"
+        new_phrase = "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров"
+        legacy_targets = [
+            row for row in list_query_targets(self.db_path)
+            if row["business_slug"] == "armavirtele-remont"
+            and row["keyword"] == new_phrase
+        ]
+        self.assertEqual({row["search_engine"] for row in legacy_targets}, {"yandex", "google"})
+        original_ids = {row["search_engine"]: row["target_id"] for row in legacy_targets}
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE serp_query_targets SET keyword=? WHERE target_id IN (?, ?)",
+                (old_phrase, original_ids["yandex"], original_ids["google"]),
+            )
+            conn.execute(
+                "DELETE FROM serp_query_registry_migrations WHERE migration_key=?",
+                ("rename_armavir_home_repair_target_v1",),
+            )
+        snapshot_id = save_position_snapshot(
+            self.db_path,
+            target_id=original_ids["yandex"],
+            position=5,
+            source="migration-test",
+        )
+
+        ensure_query_schema(self.db_path)
+        refreshed = [
+            row for row in list_query_targets(self.db_path)
+            if row["business_slug"] == "armavirtele-remont"
+            and row["keyword"] == new_phrase
+        ]
+        self.assertEqual({row["search_engine"] for row in refreshed}, {"yandex", "google"})
+        self.assertEqual(
+            {row["search_engine"]: row["target_id"] for row in refreshed},
+            original_ids,
+        )
+        self.assertFalse(any(
+            row["business_slug"] == "armavirtele-remont" and row["keyword"] == old_phrase
+            for row in list_query_targets(self.db_path)
+        ))
+        self.assertEqual(list_position_history(self.db_path, original_ids["yandex"])[0]["snapshot_id"], snapshot_id)
 
     def test_vibe_activation_migration_runs_once_and_preserves_later_manual_disable(self):
         vibe_targets = [
