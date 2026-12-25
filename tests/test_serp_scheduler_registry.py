@@ -87,6 +87,77 @@ class SchedulerRegistryTests(unittest.TestCase):
         self.assertEqual(assignments, len(payload["assignments"]))
         self.assertEqual(history_rows, 1)
 
+    def test_restore_preserves_new_vibe_targets_missing_from_older_neon_snapshot(self):
+        payload = build_scheduler_registry(self.source_db)
+        vibe_business = next(row for row in payload["businesses"] if row["slug"] == "vibe-coding")
+        vibe_site_ids = {
+            int(row["site_id"]) for row in payload["sites"]
+            if int(row["business_id"]) == int(vibe_business["business_id"])
+        }
+        vibe_targets = [
+            row for row in payload["targets"]
+            if int(row["business_id"]) == int(vibe_business["business_id"])
+        ]
+        self.assertEqual(len(vibe_targets), 12)
+
+        # Simulate the old Neon snapshot: eight legacy Vibe targets occupy IDs
+        # that the newer local database now uses for its six approved phrases.
+        armavir_targets = [
+            row for row in payload["targets"]
+            if int(row["business_id"]) != int(vibe_business["business_id"])
+        ]
+        legacy_targets = []
+        for index, engine in enumerate(("yandex", "google") * 4):
+            legacy_targets.append({
+                **vibe_targets[index],
+                "target_id": 13 + index,
+                "keyword": f"legacy Vibe keyword {index // 2 + 1}",
+                "search_engine": engine,
+                "is_active": 0,
+            })
+        legacy_ids = {int(row["target_id"]) for row in legacy_targets}
+        armavir_ids = {int(row["target_id"]) for row in armavir_targets}
+        old_payload = {
+            **payload,
+            "targets": armavir_targets + legacy_targets,
+            "common_queries": [
+                row for row in payload["common_queries"]
+                if int(row["target_id"]) in armavir_ids
+            ] + [{"target_id": target_id, "created_at": "2026-12-24T00:00:00+00:00"}
+                 for target_id in sorted(legacy_ids)],
+            "assignments": [
+                row for row in payload["assignments"]
+                if int(row["site_id"]) not in vibe_site_ids
+            ],
+        }
+
+        restore_scheduler_registry(old_payload, self.worker_db)
+
+        restored_vibe = [
+            row for row in list_query_targets(
+                self.worker_db,
+                business_id=int(vibe_business["business_id"]),
+                include_inactive=True,
+            )
+            if row["keyword"] in {
+                "Заказать сайт под ключ.",
+                "Быстрый сайт на чистом коде.",
+                "Генерация видео нейросетью.",
+                "Генерация коротких видео.",
+                "Заказать монтаж видео.",
+                "Автоматизация бизнеса с помощью ИИ.",
+            }
+        ]
+        self.assertEqual(len(restored_vibe), 12)
+        self.assertTrue(all(int(row["is_active"]) == 1 for row in restored_vibe))
+        with sqlite3.connect(self.worker_db) as conn:
+            assignments = conn.execute(
+                "SELECT COUNT(*) FROM serp_site_query_assignments WHERE site_id IN (%s)"
+                % ",".join("?" for _ in vibe_site_ids),
+                tuple(sorted(vibe_site_ids)),
+            ).fetchone()[0]
+        self.assertEqual(assignments, 12)
+
     def test_sync_direction_restores_remote_when_local_state_is_missing(self):
         self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")
 
