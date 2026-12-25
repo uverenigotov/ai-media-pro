@@ -16,7 +16,7 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LED телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
-    ("armavirtele-remont", "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров", "Армавир", "RU", "", "yandex", "ru", 1),
+    ("armavirtele-remont", "ремонт подсветки телевизора в Армавире", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "yandex", "ru", 1),
     # Google targets are separate from Yandex and cover the same local keyword set.
     ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "google", "ru", 1),
@@ -24,7 +24,7 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LED телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
-    ("armavirtele-remont", "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "ремонт подсветки телевизора в Армавире", "Армавир", "RU", "", "google", "ru", 1),
     # Vibe Coding: six user-approved core phrases, enabled for ongoing monitoring.
     # Geography remains the existing Russia-wide setting.
     ("vibe-coding", "Заказать сайт под ключ.", "Россия", "RU", "", "yandex", "ru", 0),
@@ -161,6 +161,66 @@ def ensure_query_schema(db_path: str | Path) -> None:
             conn.execute(
                 "INSERT INTO serp_query_registry_migrations (migration_key, applied_at) VALUES (?, ?)",
                 (armavir_migration_key, now),
+            )
+
+        # Replace the obsolete Armavir phrase without re-labeling its history.
+        # Old target IDs remain in place (inactive), while the new phrase receives
+        # fresh Yandex and Google IDs and therefore a clean position history.
+        replacement_migration_key = "replace_armavir_backlight_target_v2"
+        replacement_migration_applied = conn.execute(
+            "SELECT 1 FROM serp_query_registry_migrations WHERE migration_key=?",
+            (replacement_migration_key,),
+        ).fetchone()
+        if not replacement_migration_applied:
+            legacy_armavir_phrases = (
+                "ремонт телевизоров на дому Армавир",
+                "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров",
+            )
+            for legacy_phrase in legacy_armavir_phrases:
+                conn.execute(
+                    """
+                    UPDATE serp_query_targets
+                    SET is_active=0, updated_at=?
+                    WHERE business_id=? AND location_name='Армавир'
+                      AND country_code='RU' AND language='ru'
+                      AND search_engine IN ('yandex','google')
+                      AND keyword=?
+                    """,
+                    (now, business_ids.get("armavirtele-remont"), legacy_phrase),
+                )
+                assignments_table_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='serp_site_query_assignments'"
+                ).fetchone()
+                if assignments_table_exists:
+                    conn.execute(
+                        """
+                        DELETE FROM serp_site_query_assignments
+                        WHERE target_id IN (
+                            SELECT target_id FROM serp_query_targets
+                            WHERE business_id=? AND location_name='Армавир'
+                              AND country_code='RU' AND language='ru'
+                              AND search_engine IN ('yandex','google')
+                              AND keyword=?
+                        )
+                        """,
+                        (business_ids.get("armavirtele-remont"), legacy_phrase),
+                    )
+                conn.execute(
+                    """
+                    DELETE FROM serp_project_common_queries
+                    WHERE target_id IN (
+                        SELECT target_id FROM serp_query_targets
+                        WHERE business_id=? AND location_name='Армавир'
+                          AND country_code='RU' AND language='ru'
+                          AND search_engine IN ('yandex','google')
+                          AND keyword=?
+                    )
+                    """,
+                    (business_ids.get("armavirtele-remont"), legacy_phrase),
+                )
+            conn.execute(
+                "INSERT INTO serp_query_registry_migrations (migration_key, applied_at) VALUES (?, ?)",
+                (replacement_migration_key, now),
             )
 
         for slug, keyword, location, country, region_id, engine, language, active in DEFAULT_TARGETS:
