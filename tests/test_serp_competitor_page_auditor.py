@@ -98,10 +98,14 @@ class ZmeelovCompetitorPageAuditTests(unittest.TestCase):
             "result_type": "organic", "page_url": "https://rival.example/",
             "canonical_domain": "rival.example", "position": 7,
         }]
-        report = audit_competitor_pages(
-            self.db_path, self.target, observations=observations,
-            fetcher=lambda _url: (_ for _ in ()).throw(TimeoutError("timeout")),
-        )
+        with patch(
+            "serp_monitor.competitor_page_auditor._candidate_observations",
+            return_value=observations,
+        ):
+            report = audit_competitor_pages(
+                self.db_path, self.target, observations=observations,
+                fetcher=lambda _url: (_ for _ in ()).throw(TimeoutError("timeout")),
+            )
         self.assertEqual(report["status"], "partial")
         self.assertIsNone(report["reports"][0]["analysis"]["score"])
         self.assertEqual(report["reports"][0]["analysis"]["assessment"], "not_assessed")
