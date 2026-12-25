@@ -273,11 +273,9 @@ def list_all_owned_sites(db_path,business_id):
     return [{"site_id":int(row["site_id"]),"url":row["url"],"domain":_domain(row["url"])} for row in rows]
 
 def is_owned_site_url(db_path,business_id,url,target_id=None):
-    """Check ownership globally for legacy callers or within one target's assignments."""
+    """Check against every registered business domain; target_id is kept for compatibility."""
     domain=_domain(url)
-    return bool(domain and _owned_match(
-        domain, _owned_sites_for_target(db_path,business_id,target_id)
-    ))
+    return bool(domain and _owned_match(domain, list_all_owned_sites(db_path,business_id)))
 
 def list_serp_run_journal(db_path,target_id,limit=50):
     ensure_serp_snapshot_schema(db_path)
