@@ -19,6 +19,7 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 DEFAULT_MAX_REQUESTS_PER_CYCLE = 11
 DEFAULT_MAX_REQUESTS_PER_DAY = 22
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
+DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB = 25.0
 # Conservative ceiling: 22 Yandex Live requests/day at the public Basic rate.
 DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
 DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 0
@@ -88,6 +89,13 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
             _positive_float(
                 getter("XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB"),
                 DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
+            ),
+        ),
+        "xmlstock_google_cost_per_1000_rub": max(
+            DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB,
+            _positive_float(
+                getter("XMLSTOCK_GOOGLE_COST_PER_1000_RUB"),
+                DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB,
             ),
         ),
         "xmlstock_daily_budget_rub": min(
@@ -514,8 +522,8 @@ def run_scheduled_cycle(
         for target in due:
             engine = str(target.get("search_engine") or "").lower()
             yandex_provider = get_yandex_provider_name(source) if engine == "yandex" else None
-            is_xmlstock = yandex_provider == "xmlstock"
             google_provider = get_google_provider_name(source) if engine == "google" else None
+            is_xmlstock = yandex_provider == "xmlstock" or google_provider == "xmlstock"
             allow_yandex_search_api = str(source.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or "").strip().lower() in {"1", "true", "yes"}
             if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
                 # The scheduled worker uses XMLstock unless the paid/alternative
@@ -555,12 +563,20 @@ def run_scheduled_cycle(
                 })
                 continue
             if google_provider:
-                google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
-                if not str(source.get(google_key_name) or "").strip():
+                google_key_names = (
+                    ("XMLSTOCK_USER_ID", "XMLSTOCK_API_KEY") if google_provider == "xmlstock"
+                    else ("SERPER_API_KEY",) if google_provider == "serper"
+                    else ("SERPAPI_API_KEY",)
+                )
+                missing_google_keys = [
+                    key_name for key_name in google_key_names
+                    if not str(source.get(key_name) or "").strip()
+                ]
+                if missing_google_keys:
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id, event_type="google_provider_credentials_missing",
                         severity="warning",
-                        message=f"Для Google не задан {google_key_name}; запрос пропущен без обращения к провайдеру.",
+                        message=f"Для Google не заданы {", ".join(missing_google_keys)}; запрос пропущен без обращения к провайдеру.",
                         payload={"keyword": target.get("keyword", ""), "search_engine": "google"},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "google_provider_credentials_missing"})
@@ -627,9 +643,12 @@ def run_scheduled_cycle(
                     "search_engine": engine,
                 })
                 continue
-            cost_per_request = (
-                settings["xmlstock_cost_per_1000_rub"] / 1000.0 if is_xmlstock else 0.0
+            xmlstock_cost_per_1000 = (
+                settings["xmlstock_google_cost_per_1000_rub"]
+                if google_provider == "xmlstock"
+                else settings["xmlstock_cost_per_1000_rub"]
             )
+            cost_per_request = xmlstock_cost_per_1000 / 1000.0 if is_xmlstock else 0.0
             reserved, reason = _reserve_request(
                 db_path,
                 usage_date=usage_date,
@@ -692,7 +711,7 @@ def run_scheduled_cycle(
                     event_id = record_scheduler_notification(
                         db_path, run_id=run_id, event_type="xmlstock_budget_reached",
                         severity="warning",
-                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Яндекса приостановлены.",
+                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Google и Яндекса приостановлены.",
                         payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
