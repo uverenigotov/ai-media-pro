@@ -354,8 +354,6 @@ def build_seo_generation_prompt(
         competitor_notes.append({
             "domain": item.get("domain"),
             "organic_position": item.get("organic_position"),
-            "title": item.get("title"),
-            "h1": item.get("h1"),
             "h2_count": item.get("h2_count"),
         })
     sections = [
