@@ -104,11 +104,9 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         self.assertEqual(journal[0]["http_status"], 200)
         self.assertEqual(journal[0]["status"], "success")
 
-    def test_assisted_import_respects_target_specific_site_assignments(self):
-        # A newly connected site in the same project is not automatically owned
-        # for every query: it must be assigned to this exact target.
-        # Create the assignment tables and seed existing-site assignments first.
-        # The newly added site must remain unassigned to this target.
+    def test_assisted_import_classifies_all_project_sites_as_owned(self):
+        # Every site registered to this business remains company-owned even when
+        # it has not been assigned to this particular search query.
         ensure_site_management_schema(self.db)
         business_id = int(self.target["business_id"])
         add_business_site(
@@ -133,7 +131,7 @@ class SerpSnapshotStoreTests(unittest.TestCase):
         competitors = list_competitor_observations(self.db, target_id=self.target["target_id"])
         self.assertEqual(
             {row["canonical_domain"] for row in competitors},
-            {"unassigned-project-site.example", "external-competitor.example"},
+            {"external-competitor.example"},
         )
         snapshots = list_serp_snapshots(self.db, self.target["target_id"])
         self.assertEqual(len(snapshots), 1)
@@ -141,8 +139,8 @@ class SerpSnapshotStoreTests(unittest.TestCase):
             row for row in snapshots[0]["results"]
             if row["domain"] == "unassigned-project-site.example"
         )
-        self.assertFalse(unassigned["is_owned"])
-        self.assertIsNone(unassigned["site_id"])
+        self.assertTrue(unassigned["is_owned"])
+        self.assertIsNotNone(unassigned["site_id"])
 
     def test_chatgpt_snapshot_is_stored_as_unverified_and_not_measured_position(self):
         payload = {
