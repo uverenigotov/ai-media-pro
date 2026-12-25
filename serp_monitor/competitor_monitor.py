@@ -903,8 +903,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
                 st.error(f"Не удалось выполнить локальное сравнение: {type(exc).__name__}: {exc}")
         analytics = st.session_state.get("zmeelov_serp_analytics")
         if analytics and st.session_state.get("zmeelov_serp_analytics_target_id") == selected_target_id:
-            st.markdown("**Реестр собственных доменов проекта**
-")
+            st.markdown("**Реестр собственных доменов проекта**")
             own_registry = analytics.get("own_domain_registry") or []
             if own_registry:
                 st.dataframe([
@@ -953,7 +952,6 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         else:
             st.caption("Нажмите кнопку, чтобы сравнить уже сохранённые данные. Сбор поисковой выдачи не запускается.")
 
-    engine = str(selected_target.get("search_engine") or "").lower()
     engine = str(selected_target.get("search_engine") or "").lower()
 
     paired_target_exists = any(
