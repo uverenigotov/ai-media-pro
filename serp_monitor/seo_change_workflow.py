@@ -548,7 +548,17 @@ def render_seo_change_workflow(st: Any, db_path: str, *, business: Mapping[str, 
 
     proposal_id = st.session_state.get("zmeelov_seo_change_proposal_id")
     proposal = get_change_proposal(db_path, str(proposal_id)) if proposal_id else None
-    if proposal and int(proposal.get("site_id") or 0) == int(site["site_id"]):
+    proposal_matches_context = bool(
+        proposal
+        and int(proposal.get("site_id") or 0) == int(site["site_id"])
+        and _clean(proposal.get("page_url")) == _clean(brief.get("page_url"))
+        and _clean(proposal.get("keyword")) == _clean(brief.get("keyword"))
+    )
+    if proposal and proposal_matches_context:
+        st.caption(
+            f"Целевой файл: {proposal['github_owner']}/{proposal['github_repo']}/"
+            f"{proposal['github_path']} · ветка {proposal['github_branch']}."
+        )
         st.markdown("**Точный diff — текущая и предлагаемая версии**")
         st.code(proposal.get("diff_text") or "Нет различий.", language="diff")
         st.caption(f"Статус: {proposal.get('state')} · страница: {proposal.get('page_url')}")
