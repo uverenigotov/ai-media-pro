@@ -32,7 +32,7 @@ class SchedulerRegistryTests(unittest.TestCase):
         self.assertGreaterEqual(len(payload["sites"]), 1)
         self.assertTrue(payload["targets"])
         self.assertTrue(any(int(row["is_active"]) == 1 for row in payload["targets"]))
-        self.assertTrue(any(int(row["is_active"]) == 0 for row in payload["targets"]))
+        self.assertTrue(all(int(row["is_active"]) == 1 for row in payload["targets"]))
         self.assertEqual(
             {row["search_engine"] for row in payload["targets"]},
             {"google", "yandex"},
