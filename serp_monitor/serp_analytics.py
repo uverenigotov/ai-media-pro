@@ -176,10 +176,16 @@ def analyze_target_snapshots(
     target_id = int(target["target_id"])
     business_id = int(target["business_id"])
     registered_sites = list_all_owned_sites(db_path, business_id)
-    snapshots = [
-        row for row in list_serp_snapshots(db_path, target_id, limit=limit)
+    stored_snapshots = list_serp_snapshots(db_path, target_id, limit=limit)
+    measured_snapshots = [
+        row for row in stored_snapshots
         if row.get("reliability") == "provider_measured"
     ]
+    snapshots = [
+        row for row in measured_snapshots
+        if row.get("status") in {"success", "partial"}
+    ]
+    excluded_unusable_snapshots = len(measured_snapshots) - len(snapshots)
     snapshots.sort(key=lambda row: str(row.get("captured_at") or ""))
 
     comparisons = []
@@ -210,6 +216,7 @@ def analyze_target_snapshots(
             for site in registered_sites
         ],
         "provider_measured_snapshots": len(snapshots),
+        "excluded_unusable_snapshots": excluded_unusable_snapshots,
         "comparisons": comparisons,
         "skipped_comparisons": skipped_provider_changes,
         "read_only": True,
