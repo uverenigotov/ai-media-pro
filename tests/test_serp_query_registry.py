@@ -41,11 +41,20 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
         self.assertTrue(all(row["is_active"] == 1 for row in armavir))
         vibe_yandex = {row["keyword"] for row in vibe if row["search_engine"] == "yandex"}
         vibe_google = {row["keyword"] for row in vibe if row["search_engine"] == "google"}
-        self.assertEqual(len(vibe_yandex), 4)
-        self.assertEqual(vibe_google, vibe_yandex)
-        self.assertTrue(all(row["location_name"] == "Россия" and row["is_active"] == 0 for row in vibe))
+        self.assertEqual(len(vibe_yandex), 6)
+        expected_vibe = {
+            "Заказать сайт под ключ.",
+            "Быстрый сайт на чистом коде.",
+            "Генерация видео нейросетью.",
+            "Генерация коротких видео.",
+            "Заказать монтаж видео.",
+            "Автоматизация бизнеса с помощью ИИ.",
+        }
+        self.assertEqual(vibe_yandex, expected_vibe)
+        self.assertEqual(vibe_google, expected_vibe)
+        self.assertTrue(all(row["location_name"] == "Россия" and row["country_code"] == "RU" and row["is_active"] == 0 for row in vibe))
         ensure_query_schema(self.db_path)
-        self.assertEqual(len(list_query_targets(self.db_path)), 20)
+        self.assertEqual(len(list_query_targets(self.db_path)), 24)
 
     def test_supports_same_keyword_in_different_countries_and_engines(self):
         business_id = self.business_id("vibe-coding")
@@ -58,7 +67,7 @@ class ZmeelovQueryRegistryTests(unittest.TestCase):
             location_name="Казахстан", country_code="KZ", search_engine="google",
         )
         self.assertNotEqual(first, second)
-        self.assertEqual(len(list_query_targets(self.db_path, business_id=business_id)), 10)
+        self.assertEqual(len(list_query_targets(self.db_path, business_id=business_id)), 14)
 
     def test_rejects_duplicate_invalid_engine_and_invalid_country(self):
         business_id = self.business_id("vibe-coding")
