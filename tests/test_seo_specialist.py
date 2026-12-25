@@ -164,5 +164,36 @@ class SeoSpecialistTests(unittest.TestCase):
         self.assertFalse(plan["site_write_enabled"])
 
 
+    def test_seo_generation_prompt_uses_factual_page_text_and_no_competitor_copy(self):
+        from serp_monitor.seo_specialist import build_seo_generation_prompt
+
+        prompt = build_seo_generation_prompt(
+            {
+                "url": "https://own.example/service",
+                "title": "Услуги",
+                "description": "Реальное описание услуги",
+                "h1": ["Услуги"],
+                "text": "Компания оказывает услугу в Армавире.",
+            },
+            {
+                "recommended_sections": [
+                    {"heading": "Этапы работы", "purpose": "Описать фактический процесс."}
+                ],
+                "competitor_comparison": [
+                    {"domain": "competitor.example", "organic_position": 1,
+                     "title": "Чужой заголовок", "h1": "Чужой H1", "h2_count": 4}
+                ],
+            },
+            keyword="услуги Армавир",
+            business_name="Тестовый проект",
+            region="Армавир",
+        )
+        self.assertIn("Компания оказывает услугу в Армавире.", prompt)
+        self.assertIn("[НУЖНО УТОЧНИТЬ", prompt)
+        self.assertIn("Не копируй формулировки конкурентов", prompt)
+        self.assertIn("competitor.example", prompt)
+        self.assertNotIn("Чужой заголовок", prompt)
+
+
 if __name__ == "__main__":
     unittest.main()
