@@ -619,10 +619,11 @@ def run_scheduled_cycle(
                 if google_provider == "serper":
                     google_usage_period = "lifetime"
                     google_request_limit = settings["serper_total_request_limit"]
-                else:
+                elif google_provider == "serpapi":
                     google_usage_period = usage_date[:7]
                     google_request_limit = settings["serpapi_monthly_request_limit"]
                     google_daily_request_limit = 8
+                # XMLstock is governed by the shared XMLstock daily budget below.
             if is_xmlstock and xmlstock_budget_blocked:
                 results.append({
                     "attempted": False,
@@ -767,16 +768,16 @@ def run_scheduled_cycle(
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "google_provider_error"})
                 if stop_reason:
-                    # Provider/account errors should not be repeated for every Yandex target.
+                    # Provider/account errors should not be repeated for every XMLstock target.
                     xmlstock_block_reason = stop_reason
                     messages = {
-                        "insufficient_balance": ("xmlstock_balance_low", "XMLstock сообщил о недостаточном балансе. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "provider_daily_limit": ("xmlstock_provider_limit", "XMLstock сообщил о достижении дневного лимита провайдера. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "invalid_user_id": ("xmlstock_credentials_error", "XMLstock отклонил USER ID. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "invalid_api_key": ("xmlstock_credentials_error", "XMLstock отклонил API KEY. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "provider_rate_limit": ("xmlstock_rate_limit", "XMLstock ограничил частоту запросов. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "provider_unavailable": ("xmlstock_unavailable", "XMLstock временно недоступен. Остальные запросы Яндекса в этом цикле приостановлены."),
-                        "no_free_channels": ("xmlstock_unavailable", "У XMLstock нет свободных каналов. Остальные запросы Яндекса в этом цикле приостановлены."),
+                        "insufficient_balance": ("xmlstock_balance_low", "XMLstock сообщил о недостаточном балансе. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "provider_daily_limit": ("xmlstock_provider_limit", "XMLstock сообщил о достижении дневного лимита провайдера. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "invalid_user_id": ("xmlstock_credentials_error", "XMLstock отклонил USER ID. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "invalid_api_key": ("xmlstock_credentials_error", "XMLstock отклонил API KEY. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "provider_rate_limit": ("xmlstock_rate_limit", "XMLstock ограничил частоту запросов. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "provider_unavailable": ("xmlstock_unavailable", "XMLstock временно недоступен. Остальные запросы XMLstock в этом цикле приостановлены."),
+                        "no_free_channels": ("xmlstock_unavailable", "У XMLstock нет свободных каналов. Остальные запросы XMLstock в этом цикле приостановлены."),
                     }
                     event_type, message = messages[stop_reason]
                     event_id = record_scheduler_notification(
