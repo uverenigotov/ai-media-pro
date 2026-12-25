@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from .snapshot_store import _owned_sites_for_target, list_serp_snapshots
+from .snapshot_store import list_all_owned_sites, list_serp_snapshots
 
 
 def _normalize_domain(value: Any) -> str:
@@ -175,7 +175,7 @@ def analyze_target_snapshots(
     """
     target_id = int(target["target_id"])
     business_id = int(target["business_id"])
-    registered_sites = _owned_sites_for_target(db_path, business_id)
+    registered_sites = list_all_owned_sites(db_path, business_id)
     snapshots = [
         row for row in list_serp_snapshots(db_path, target_id, limit=limit)
         if row.get("reliability") == "provider_measured"
