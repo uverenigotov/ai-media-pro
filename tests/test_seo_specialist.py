@@ -143,7 +143,7 @@ class SeoSpecialistTests(unittest.TestCase):
         self.assertEqual(plan["competitor_count"], 2)
         self.assertEqual(len(plan["competitor_comparison"]), 2)
         self.assertEqual(plan["competitor_word_reference"]["competitor_median_words"], 240)
-        self.assertTrue(any("Этапы работы" in x["topic"] for x in plan["recommended_sections"]))
+        self.assertTrue(any("Этапы работы" in x["heading"] for x in plan["recommended_sections"]))
         self.assertIn("Этапы работы", plan["draft_outline"])
         self.assertFalse(plan["site_write_enabled"])
 
@@ -211,7 +211,7 @@ class SeoSpecialistTests(unittest.TestCase):
                         "analysis": {"score": 75}}},
         ]
         plan = build_content_optimization_plan(own, competitors, keyword="основная тема")
-        topics = [item["topic"] for item in plan["recommended_sections"]]
+        topics = [item["heading"] for item in plan["recommended_sections"]]
         self.assertIn("Общие условия", topics)
         self.assertNotIn("Редкая тема", topics)
 
