@@ -130,8 +130,10 @@ def github_pages_target(site_url: str, page_url: str) -> dict[str, str]:
         raise ValueError("Автозапись поддерживается только для HTTPS GitHub Pages.")
     if not site.hostname or site.hostname != page.hostname or not site.hostname.endswith(".github.io"):
         raise ValueError("Страница должна находиться на том же домене GitHub Pages, что и зарегистрированный сайт.")
-    site_parts = [part for part in site.path.split("/") if part]
-    page_parts = [part for part in page.path.split("/") if part]
+    site_parts = [urllib.parse.unquote(part) for part in site.path.split("/") if part]
+    page_parts = [urllib.parse.unquote(part) for part in page.path.split("/") if part]
+    if any(part in {".", ".."} or "/" in part or "\\" in part for part in site_parts + page_parts):
+        raise ValueError("Путь страницы содержит недопустимый сегмент.")
     if not site_parts or not page_parts or page_parts[:len(site_parts)] != site_parts:
         raise ValueError("Не удалось однозначно определить репозиторий и путь страницы.")
     owner = site.hostname[:-len(".github.io")]
