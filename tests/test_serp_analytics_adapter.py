@@ -110,6 +110,55 @@ def test_ai_dispatcher_receives_context_and_data_quality(tmp_path):
     assert any(item["code"] == "chatgpt_competitor_snapshot" for item in result.findings)
 
 
+
+
+def test_saved_snapshot_classifier_separates_facts_from_collection_issues():
+    from serp_monitor.analytics_adapter import _build_saved_serp_event_sources
+
+    sources = {
+        "snapshot_headers": [
+            {"snapshot_id": "old", "target_id": 10, "business_id": 1,
+             "captured_at": "2026-12-24T10:00:00Z", "provider": "xmlstock",
+             "status": "success", "reliability": "provider_measured", "organic_count": 3},
+            {"snapshot_id": "new", "target_id": 10, "business_id": 1,
+             "captured_at": "2026-12-25T10:00:00Z", "provider": "xmlstock",
+             "status": "success", "reliability": "provider_measured", "organic_count": 3},
+        ],
+        "snapshot_results": [
+            {"snapshot_id": "old", "result_type": "organic", "domain": "demo.ru",
+             "position": 5, "result_url": "https://demo.ru/"},
+            {"snapshot_id": "old", "result_type": "organic", "domain": "alpha.example",
+             "position": 2, "result_url": "https://alpha.example/"},
+            {"snapshot_id": "old", "result_type": "organic", "domain": "beta.example",
+             "position": 7, "result_url": "https://beta.example/"},
+            {"snapshot_id": "new", "result_type": "organic", "domain": "demo.ru",
+             "position": 11, "result_url": "https://demo.ru/"},
+            {"snapshot_id": "new", "result_type": "organic", "domain": "alpha.example",
+             "position": 4, "result_url": "https://alpha.example/"},
+            {"snapshot_id": "new", "result_type": "organic", "domain": "gamma.example",
+             "position": 8, "result_url": "https://gamma.example/"},
+        ],
+        "owned_sites": [{"site_id": 5, "business_id": 1, "url": "https://demo.ru",
+                         "domain": "demo.ru"}],
+        "run_journal": [
+            {"target_id": 10, "status": "partial", "provider": "xmlstock",
+             "metadata_json": '{"warnings":["truncated"]}'},
+            {"target_id": 10, "status": "error", "provider": "xmlstock",
+             "error_type": "TimeoutError", "error_message": "timeout"},
+        ],
+    }
+    options = {
+        "businesses": [{"business_id": 1, "slug": "demo"}],
+        "targets": [{"target_id": 10, "business_id": 1, "keyword": "ремонт телевизоров",
+                     "location_name": "Armavir", "search_engine": "yandex"}],
+    }
+    _build_saved_serp_event_sources(sources, options)
+    assert any(row["event_type"] == "owned_site_left_top10" for row in sources["serp_event_rows"])
+    assert any(row["event_type"] == "competitor_disappeared" for row in sources["serp_event_rows"])
+    assert {row["event_type"] for row in sources["collection_issue_rows"]} == {
+        "incomplete_collection", "collection_error"
+    }
+
 def test_options_do_not_initialize_missing_database(tmp_path):
     path = tmp_path / "missing.sqlite3"
     assert load_analytics_options(path) == {

@@ -30,6 +30,8 @@ class AnalysisResult:
     metrics: dict[str, Any] = field(default_factory=dict)
     data_quality: dict[str, Any] = field(default_factory=dict)
     dispatcher: dict[str, Any] = field(default_factory=dict)
+    action_plan: list[dict[str, Any]] = field(default_factory=list)
+    explanations: list[dict[str, Any]] = field(default_factory=list)
 
 def _number(value: Any) -> float | None:
     if value is None or value == "": return None
@@ -49,10 +51,20 @@ def _mean(values: list[float]) -> float | None:
 def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str, Any]] = (),
                     direct_rows: Iterable[Mapping[str, Any]] = (),
                     audit_rows: Iterable[Mapping[str, Any]] = (),
-                    competitor_rows: Iterable[Mapping[str, Any]] = ()) -> AnalysisResult:
+                    competitor_rows: Iterable[Mapping[str, Any]] = (),
+                    serp_event_rows: Iterable[Mapping[str, Any]] = (),
+                    owned_page_rows: Iterable[Mapping[str, Any]] = (),
+                    competitor_page_rows: Iterable[Mapping[str, Any]] = (),
+                    query_suggestion_rows: Iterable[Mapping[str, Any]] = (),
+                    collection_issue_rows: Iterable[Mapping[str, Any]] = ()) -> AnalysisResult:
     """Analyze provided snapshots. ChatGPT-assisted SERP is excluded from rank averages."""
     serp, direct = [dict(x) for x in serp_rows], [dict(x) for x in direct_rows]
     audits, competitors = [dict(x) for x in audit_rows], [dict(x) for x in competitor_rows]
+    serp_events = [dict(x) for x in serp_event_rows if bool(x.get("is_factual", True))]
+    owned_pages = [dict(x) for x in owned_page_rows]
+    competitor_pages = [dict(x) for x in competitor_page_rows]
+    query_suggestions = [dict(x) for x in query_suggestion_rows if str(x.get("status") or "new") == "new"]
+    collection_issues = [dict(x) for x in collection_issue_rows]
     assisted_competitors = [
         row for row in competitors
         if "chatgpt" in str(row.get("source") or "").lower()
@@ -146,6 +158,151 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
         findings.append({"code":"competitor_landscape","severity":"info","title":"Конкурентное окружение учтено",
                          "detail":f"В наборе {len(competitor_domains)} уникальных доменов конкурентов.",
                          "action":"Сравнить их страницы и предложения с целевым сайтом по этому запросу."})
+
+    event_labels = {
+        "owned_site_left_top10": ("Критично: собственный сайт вышел из ТОП-10", "critical",
+                                  "Проверить URL страницы, индексацию и сохранённый аудит; подготовить план восстановления."),
+        "owned_site_position_declined": ("Позиция собственного сайта ухудшилась", "high",
+                                         "Сопоставить аудит страницы, изменения контента и конкурирующие результаты."),
+        "owned_site_entered_top10": ("Собственный сайт вошёл в ТОП-10", "info",
+                                     "Зафиксировать удачную страницу и проверить, какие изменения могли помочь."),
+        "competitor_position_improved": ("Конкурент усилил позиции", "medium",
+                                         "Сравнить его страницу, структуру ответа и предложение с нашей посадочной."),
+        "new_competitor": ("В выдаче появился новый конкурент", "medium",
+                           "Проверить его страницу и определить, чем он отвечает на поисковый запрос."),
+        "competitor_disappeared": ("Конкурент исчез из наблюдаемой выдачи", "info",
+                                   "Проверить следующий полный снимок; не считать это устойчивым уходом без повторного подтверждения."),
+        "competitor_position_declined": ("Позиция конкурента ухудшилась", "info",
+                                         "Проверить, освободилось ли место для нашей страницы в следующем полном снимке."),
+        "owned_site_position_improved": ("Позиция собственного сайта улучшилась", "info",
+                                         "Зафиксировать положительную динамику и сохранить текущие удачные изменения."),
+    }
+    for event in serp_events:
+        label = event_labels.get(str(event.get("event_type") or ""))
+        if not label:
+            continue
+        title, severity, action = label
+        findings.append({
+            "code": str(event.get("event_type")), "severity": severity, "title": title,
+            "detail": (
+                f"{event.get('subject') or 'Сайт'}: "
+                f"{event.get('old_position') if event.get('old_position') is not None else '—'} → "
+                f"{event.get('new_position') if event.get('new_position') is not None else '—'}. "
+                "Сравнение двух успешных снимков одного провайдера."
+            ),
+            "action": action,
+            "evidence": {"older_snapshot_id": event.get("older_snapshot_id"),
+                         "newer_snapshot_id": event.get("newer_snapshot_id")},
+        })
+
+    for page in owned_pages:
+        health = page.get("page_health") if isinstance(page.get("page_health"), Mapping) else {}
+        level = str(health.get("level") or "")
+        if level not in {"critical", "weak", "attention"}:
+            continue
+        severity = "critical" if level == "critical" else "high" if level == "weak" else "medium"
+        issues = health.get("issues") or []
+        findings.append({
+            "code": "owned_page_weak", "severity": severity,
+            "title": "Слабая страница собственного сайта",
+            "detail": (
+                f"{page.get('business_name') or context.project_name}: "
+                f"{page.get('url') or page.get('page_url') or context.site_url}. "
+                f"On-page балл: {health.get('score') if health.get('score') is not None else 'не рассчитан'}; "
+                + ("; ".join(map(str, issues[:5])) if issues else "есть замечания аудита.")
+            ),
+            "action": "Подготовить правки title, description, заголовков, содержания и индексации по конкретным замечаниям; перед публикацией проверить вручную.",
+        })
+
+    strong_competitors = []
+    for page in competitor_pages:
+        if str(page.get("status") or "") != "ok":
+            continue
+        report = page.get("report") if isinstance(page.get("report"), Mapping) else {}
+        analysis = report.get("analysis") if isinstance(report.get("analysis"), Mapping) else {}
+        score = _number(analysis.get("score", page.get("relevance_score")))
+        if score is None or score < 70:
+            continue
+        strong_competitors.append(page)
+        matched = analysis.get("matched_terms") or []
+        findings.append({
+            "code": "competitor_page_strength", "severity": "medium",
+            "title": "Сильные on-page сигналы у конкурента",
+            "detail": (
+                f"{page.get('competitor_domain') or 'Конкурент'} · {page.get('page_url') or ''}. "
+                f"Эвристический балл: {int(score)}; совпавшие части запроса: {', '.join(map(str, matched)) or 'не указаны'}."
+            ),
+            "action": "Сравнить полноту ответа, структуру заголовков и релевантность нашей страницы; использовать как ориентир, не копировать текст.",
+        })
+
+    if query_suggestions:
+        top_suggestions = sorted(
+            query_suggestions,
+            key=lambda row: (_number(row.get("evidence_score")) or 0, _number(row.get("distinct_domains")) or 0),
+            reverse=True,
+        )[:5]
+        phrases = ", ".join(str(row.get("keyword") or "") for row in top_suggestions if row.get("keyword"))
+        findings.append({
+            "code": "new_query_opportunities",
+            "severity": "medium" if any((_number(row.get("evidence_score")) or 0) >= 50 for row in top_suggestions) else "info",
+            "title": "Найдены новые поисковые фразы-кандидаты",
+            "detail": phrases + ". Балл отражает повторяемость упоминаний в сохранённых SERP, а не частотность или объём спроса.",
+            "action": "Проверить коммерческую релевантность и спрос отдельно; при согласии добавить фразу как неактивную цель мониторинга.",
+        })
+
+    if collection_issues:
+        findings.append({
+            "code": "serp_collection_quality", "severity": "medium",
+            "title": "Есть проблемы или неполнота сбора SERP",
+            "detail": (
+                f"Ошибок: {sum(1 for row in collection_issues if row.get('event_type') == 'collection_error')}; "
+                f"частичных сборов: {sum(1 for row in collection_issues if row.get('event_type') == 'incomplete_collection')}; "
+                f"предупреждений: {sum(1 for row in collection_issues if row.get('event_type') == 'collection_warning')}. "
+                "Эти события не трактуются как изменения позиций."
+            ),
+            "action": "Проверить журнал провайдера и повторить сбор только после выяснения причины; не делать выводов о потерянных конкурентах по неполному снимку.",
+        })
+
+    explanations: list[dict[str, Any]] = []
+    for event in serp_events:
+        if event.get("event_type") not in {"owned_site_left_top10", "owned_site_position_declined"}:
+            continue
+        domain = _domain(str(event.get("subject") or ""))
+        matching = next(
+            (page for page in owned_pages if domain and domain in _domain(str(page.get("url") or page.get("page_url") or ""))),
+            None,
+        )
+        health = (matching or {}).get("page_health") or {}
+        issues = list(health.get("issues") or [])
+        if issues:
+            explanation = "Возможные on-page факторы: " + "; ".join(map(str, issues[:5])) + "."
+        else:
+            explanation = "В сохранённом аудите нет достаточных сигналов, чтобы объяснить падение; нужны проверки индексации, изменений страницы, скорости и ссылочного профиля."
+        explanations.append({
+            "subject": event.get("subject") or "", "event_type": event.get("event_type"),
+            "possible_factors": explanation, "confidence": "гипотеза, не доказанная причина",
+            "note": "Совпадение падения и технического замечания не доказывает причинно-следственную связь.",
+        })
+
+    priority_map = {"critical": "P1", "high": "P1", "medium": "P2", "info": "P3"}
+    action_plan: list[dict[str, Any]] = []
+    seen_actions: set[tuple[str, str]] = set()
+    for finding in findings:
+        action = str(finding.get("action") or "").strip()
+        if not action:
+            continue
+        key = (str(finding.get("code") or ""), action)
+        if key in seen_actions:
+            continue
+        seen_actions.add(key)
+        action_plan.append({
+            "priority": priority_map.get(str(finding.get("severity") or "info"), "P3"),
+            "task": action, "reason": str(finding.get("title") or ""),
+            "evidence": str(finding.get("detail") or ""),
+            "requires_user_approval": True,
+        })
+    action_plan.sort(key=lambda row: row["priority"])
+
     metrics = {"serp_rows":len(serp),"measured_position_count":len(positions),"average_position":avg_position,
                "assisted_serp_rows":assisted,"unique_serp_domains":len(domains),
                "owned_site_position_count":len(owned_positions),
@@ -157,18 +314,33 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                "chatgpt_assisted_competitor_observations":len(assisted_competitors),
                "chatgpt_assisted_competitor_domains":len(assisted_competitor_domains),
                "chatgpt_assisted_organic":assisted_competitor_organic,
-               "chatgpt_assisted_ads":assisted_competitor_ads}
+               "chatgpt_assisted_ads":assisted_competitor_ads,
+               "factual_serp_events":len(serp_events),
+               "collection_issues":len(collection_issues),
+               "weak_owned_pages":sum(1 for row in owned_pages if str((row.get("page_health") or {}).get("level") or "") in {"critical","weak","attention"}),
+               "audited_competitor_pages":len(competitor_pages),
+               "strong_competitor_pages":len(strong_competitors),
+               "new_query_suggestions":len(query_suggestions)}
     quality = {"has_serp":bool(serp),"has_measured_serp":bool(positions),"has_direct":bool(direct),
                "has_audit":bool(audits),"has_competitors":bool(competitors),
                "limitations":["Отсутствующие данные не считаются нулевыми.",
                               "ChatGPT-assisted позиции не включаются в среднюю позицию; такие наблюдения учитываются отдельно в конкурентной аналитике.",
                               "Нулевые конверсии могут означать отсутствие целей или задержку атрибуции.",
                               "Рекомендации не изменяют рекламные настройки."]}
+    quality["factual_serp_events"] = len(serp_events)
+    quality["collection_issues"] = len(collection_issues)
+    quality["weak_owned_pages"] = metrics["weak_owned_pages"]
+    quality["audited_competitor_pages"] = len(competitor_pages)
+    quality["new_query_suggestions"] = len(query_suggestions)
     summary = (f"Проанализировано: SERP {len(serp)}, рекламных строк {len(direct)}, "
                f"страниц аудита {len(audits)}, наблюдений конкурентов {len(competitors)}. "
-               f"Рекомендаций: {len(findings)}.")
-    return AnalysisResult(context, summary, findings, metrics, quality,
-                          {"mode":"deterministic_local","model":None,"external_api_called":False,"paid_route_used":False})
+               f"Фактических изменений: {len(serp_events)}, проблем сбора: {len(collection_issues)}, "
+               f"задач в плане: {len(action_plan)}.")
+    result = AnalysisResult(context, summary, findings, metrics, quality,
+                            {"mode":"deterministic_local","model":None,"external_api_called":False,"paid_route_used":False})
+    result.action_plan = action_plan
+    result.explanations = explanations
+    return result
 
 class AIDispatcher:
     """Policy-first router. External provider calls require explicit opt-in."""
