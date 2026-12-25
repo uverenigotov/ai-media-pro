@@ -517,6 +517,35 @@ def render_site_management(st, db_path: str | Path) -> None:
                 set_site_active(db_path, site_id, not bool(site["is_active"]))
                 st.rerun()
 
+    with st.expander("＋ Добавить собственный домен без мониторинга", expanded=False):
+        st.caption(
+            "Используйте для старых, временно отключённых или неработающих сайтов. "
+            "Домен попадёт в реестр собственных сайтов, но поисковые цели создаваться не будут."
+        )
+        with st.form("zmeelov_register_owned_domain_form"):
+            owned_label = st.text_input("Название собственного сайта", value="Собственный сайт")
+            owned_url = st.text_input(
+                "Домен или адрес сайта",
+                placeholder="https://example.ru",
+                key="zmeelov_owned_domain_url",
+            )
+            owned_submitted = st.form_submit_button("Добавить в собственные сайты")
+        if owned_submitted:
+            try:
+                register_owned_domain(
+                    db_path,
+                    business_id=int(selected_business_id),
+                    url=owned_url,
+                    label=owned_label,
+                )
+                st.session_state["zmeelov_site_management_notice"] = (
+                    "Домен внесён в реестр собственных сайтов. Мониторинг и SERP-запросы "
+                    "для него не включены; при появлении в выдаче он не будет считаться конкурентом."
+                )
+                st.rerun()
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                st.error(str(exc))
+
     with st.expander("＋ Подключить дополнительный сайт", expanded=False):
         with st.form("zmeelov_additional_site_form"):
             label = st.text_input("Название сайта", value="Дополнительный сайт")
