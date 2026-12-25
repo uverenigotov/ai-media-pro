@@ -371,30 +371,62 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                 int(row.get("is_active", 1)), str(row.get("created_at") or _now()),
                 str(row.get("updated_at") or _now()),
             ))
+        # Neon and local SQLite may assign different numeric IDs to the same
+        # natural target key. Restore by the UNIQUE key, then translate every
+        # remote target reference to the local ID actually stored in SQLite.
+        restored_business_ids = {
+            str(row["slug"]): int(row["business_id"])
+            for row in conn.execute("SELECT business_id, slug FROM serp_businesses")
+        }
+        remote_target_id_map: dict[int, int] = {}
         for row in payload.get("targets", []):
-            conn.execute("""
-                INSERT INTO serp_query_targets
-                    (target_id, business_id, keyword, location_name, country_code,
-                     provider_region_id, search_engine, language, is_active, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(target_id) DO UPDATE SET
-                    business_id=excluded.business_id, keyword=excluded.keyword,
-                    location_name=excluded.location_name, country_code=excluded.country_code,
-                    provider_region_id=excluded.provider_region_id,
-                    search_engine=excluded.search_engine, language=excluded.language,
-                    is_active=excluded.is_active, created_at=excluded.created_at,
-                    updated_at=excluded.updated_at
-            """, (
-                int(row["target_id"]), int(row["business_id"]), str(row["keyword"]),
-                str(row["location_name"]), str(row.get("country_code") or ""),
-                str(row.get("provider_region_id") or ""), str(row["search_engine"]),
-                str(row.get("language") or "ru"), int(row.get("is_active", 1)),
-                str(row.get("created_at") or _now()), str(row.get("updated_at") or _now()),
-            ))
+            remote_target_id = int(row["target_id"])
+            remote_slug = remote_business_slugs.get(int(row["business_id"]), "")
+            business_id = restored_business_ids.get(remote_slug)
+            if business_id is None:
+                continue
+            natural_key = (
+                business_id, str(row["keyword"]), str(row["location_name"]),
+                str(row.get("country_code") or ""),
+                str(row.get("provider_region_id") or ""),
+                str(row["search_engine"]), str(row.get("language") or "ru"),
+            )
+            existing_target = conn.execute("""
+                SELECT target_id FROM serp_query_targets
+                WHERE business_id=? AND keyword=? AND location_name=?
+                  AND country_code=? AND provider_region_id=?
+                  AND search_engine=? AND language=?
+            """, natural_key).fetchone()
+            values = (
+                int(row.get("is_active", 1)),
+                str(row.get("created_at") or _now()),
+                str(row.get("updated_at") or _now()),
+            )
+            if existing_target:
+                local_target_id = int(existing_target["target_id"])
+                conn.execute("""
+                    UPDATE serp_query_targets
+                    SET is_active=?, created_at=?, updated_at=?
+                    WHERE target_id=?
+                """, (*values, local_target_id))
+            else:
+                cursor = conn.execute("""
+                    INSERT INTO serp_query_targets
+                        (business_id, keyword, location_name, country_code,
+                         provider_region_id, search_engine, language, is_active,
+                         created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (*natural_key, *values))
+                local_target_id = int(cursor.lastrowid)
+            remote_target_id_map[remote_target_id] = local_target_id
+
         for row in payload.get("common_queries", []):
+            local_target_id = remote_target_id_map.get(int(row["target_id"]))
+            if local_target_id is None:
+                continue
             conn.execute(
-                "INSERT INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
-                (int(row["target_id"]), str(row.get("created_at") or _now())),
+                "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
+                (local_target_id, str(row.get("created_at") or _now())),
             )
         for row in payload.get("site_settings", []):
             conn.execute("""
@@ -444,12 +476,15 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                 )
 
         for row in payload.get("assignments", []):
+            local_target_id = remote_target_id_map.get(int(row["target_id"]))
+            if local_target_id is None:
+                continue
             conn.execute("""
-                INSERT INTO serp_site_query_assignments
+                INSERT OR IGNORE INTO serp_site_query_assignments
                     (site_id, target_id, assignment_scope, created_at)
                 VALUES (?, ?, ?, ?)
             """, (
-                int(row["site_id"]), int(row["target_id"]),
+                int(row["site_id"]), local_target_id,
                 str(row["assignment_scope"]), str(row.get("created_at") or _now()),
             ))
 
