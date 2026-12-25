@@ -129,7 +129,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
                 if not url or not domain: continue
                 try: pos=int(item.get("position") or idx)
                 except (TypeError,ValueError): pos=idx
-                owned=_owned_match(domain,all_sites) if kind=="organic" else None
+                owned=_owned_match(domain,all_sites)
                 assigned_owned=_owned_match(domain,assigned_sites) if kind=="organic" else None
                 conn.execute("""INSERT INTO serp_snapshot_results
                 (snapshot_id,result_type,position,domain,result_url,result_title,snippet,ad_text,
@@ -164,7 +164,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
         for idx,item in enumerate(items,1):
             url=str(item.get("url") or "").strip(); domain=_domain(url)
             if not url or not domain: continue
-            if kind=="organic" and _owned_match(domain,all_sites): continue
+            if _owned_match(domain,all_sites): continue
             try: pos=int(item.get("position") or idx)
             except (TypeError,ValueError): pos=idx
             record_competitor_observation(db_path,target_id=int(target["target_id"]),result_type=kind,
@@ -215,7 +215,7 @@ def save_assisted_serp_snapshot(db_path, *, target, snapshot, provider="chatgpt_
                 if not url or not domain: continue
                 try: pos=int(item.get("position") or idx)
                 except (TypeError,ValueError): pos=idx
-                owned=_owned_match(domain,sites) if kind=="organic" else None
+                owned=_owned_match(domain,sites)
                 conn.execute("""INSERT INTO serp_snapshot_results
                   (snapshot_id,result_type,position,domain,result_url,result_title,snippet,ad_text,
                    advertiser,display_url,is_owned,site_id,raw_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
