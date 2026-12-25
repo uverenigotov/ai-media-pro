@@ -148,5 +148,21 @@ class SeoSpecialistTests(unittest.TestCase):
         self.assertFalse(plan["site_write_enabled"])
 
 
+    def test_content_plan_without_competitor_audit_does_not_invent_competitor_evidence(self):
+        from serp_monitor.seo_specialist import build_content_optimization_plan
+
+        plan = build_content_optimization_plan(
+            {"url": "https://own.example/", "status": "ok", "text": "Ремонт телевизоров",
+             "h1": ["Ремонт телевизоров"], "h2": []},
+            [],
+            keyword="ремонт телевизоров",
+            business_name="Армавиртелеремонт",
+        )
+        self.assertEqual(plan["competitor_count"], 0)
+        self.assertEqual(plan["competitor_comparison"], [])
+        self.assertIsNone(plan["competitor_word_reference"])
+        self.assertFalse(plan["site_write_enabled"])
+
+
 if __name__ == "__main__":
     unittest.main()
