@@ -886,6 +886,74 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         key="zmeelov_competitor_target",
     )
     selected_target = next(row for row in targets if row["target_id"] == selected_target_id)
+
+    with st.expander("Аналитика сохранённых снимков — без новых SERP-запросов", expanded=False):
+        st.caption(
+            "Сравниваются только подтверждённые снимки провайдеров. Все домены из реестра "
+            "собственных сайтов проекта исключаются из списка конкурентов, даже если "
+            "конкретный сайт не назначен выбранному поисковому запросу."
+        )
+        if st.button("Сравнить сохранённые снимки", key=f"zmeelov_compare_snapshots_{selected_target_id}"):
+            try:
+                from .serp_analytics import analyze_target_snapshots
+                analytics = analyze_target_snapshots(db_path, selected_target, limit=100)
+                st.session_state["zmeelov_serp_analytics"] = analytics
+                st.session_state["zmeelov_serp_analytics_target_id"] = selected_target_id
+            except Exception as exc:
+                st.error(f"Не удалось выполнить локальное сравнение: {type(exc).__name__}: {exc}")
+        analytics = st.session_state.get("zmeelov_serp_analytics")
+        if analytics and st.session_state.get("zmeelov_serp_analytics_target_id") == selected_target_id:
+            st.markdown("**Реестр собственных доменов проекта**
+")
+            own_registry = analytics.get("own_domain_registry") or []
+            if own_registry:
+                st.dataframe([
+                    {"Статус": "СВОЙ САЙТ", "Домен": row.get("domain"), "URL": row.get("url"), "ID": row.get("site_id")}
+                    for row in own_registry
+                ], use_container_width=True, hide_index=True)
+            else:
+                st.warning("В реестре не найдено собственных сайтов для этого проекта. Проверьте карточки сайтов.")
+            comparisons = analytics.get("comparisons") or []
+            st.caption(
+                f"Подтверждённых снимков: {analytics.get('provider_measured_snapshots', 0)} · "
+                f"Сравнений: {len(comparisons)} · Новых SERP-запросов: 0"
+            )
+            if comparisons:
+                latest = comparisons[-1]
+                st.markdown("**Изменения собственных сайтов**")
+                own_changes = latest.get("owned_sites") or []
+                if own_changes:
+                    st.dataframe([
+                        {"Сайт": row.get("domain"), "Предыдущая позиция": row.get("old_position") or "—",
+                         "Текущая позиция": row.get("new_position") or "—", "Движение": row.get("movement"),
+                         "Изменение": row.get("delta") if row.get("delta") is not None else "—"}
+                        for row in own_changes
+                    ], use_container_width=True, hide_index=True)
+                else:
+                    st.caption("В реестре нет доменов для сравнения.")
+                st.markdown("**Внешние сайты — кандидаты в конкуренты**")
+                competitor_changes = latest.get("competitors") or []
+                if competitor_changes:
+                    st.dataframe([
+                        {"Домен": row.get("domain"), "Предыдущая позиция": row.get("old_position") or "—",
+                         "Текущая позиция": row.get("new_position") or "—", "Движение": row.get("movement"),
+                         "Изменение": row.get("delta") if row.get("delta") is not None else "—"}
+                        for row in competitor_changes
+                    ], use_container_width=True, hide_index=True)
+                else:
+                    st.caption("Во внешних доменах изменений между двумя последними снимками не обнаружено.")
+                coverage = latest.get("coverage") or {}
+                st.info(
+                    f"Пара сравнения: {latest.get('older_captured_at')} → {latest.get('newer_captured_at')}. "
+                    f"Статусы: {latest.get('older_status')} → {latest.get('newer_status')}. "
+                    f"Реклама: записано {coverage.get('newer_ads_recorded', 0)} объявлений; полнота охвата неизвестна."
+                )
+            else:
+                st.caption("Нужно минимум два подтверждённых снимка одного провайдера по этому запросу.")
+        else:
+            st.caption("Нажмите кнопку, чтобы сравнить уже сохранённые данные. Сбор поисковой выдачи не запускается.")
+
+    engine = str(selected_target.get("search_engine") or "").lower()
     engine = str(selected_target.get("search_engine") or "").lower()
 
     paired_target_exists = any(
