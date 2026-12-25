@@ -159,7 +159,12 @@ def mirror_snapshot(db_path, *, snapshot_id, target, snapshot, provider, status,
                     if not url:
                         continue
                     domain = _normalize_domain(url)
-                    site=site_by_domain.get(domain) if result_type=="organic" else None
+                    site = None
+                    if result_type == "organic":
+                        site = next((
+                            entry for own_domain, entry in site_by_domain.items()
+                            if domain == own_domain or domain.endswith("." + own_domain)
+                        ), None)
                     conn.execute("""INSERT INTO zmeelov_serp_snapshot_results
                       (snapshot_id,result_type,position,domain,result_url,result_title,snippet,
                        ad_text,advertiser,display_url,is_owned,site_url,raw_json)
