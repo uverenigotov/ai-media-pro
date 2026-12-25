@@ -638,7 +638,5 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
 
     st.markdown("#### Ожидаемый эффект")
     st.write(brief["expected_effect"])
-    st.markdown("#### Ожидаемый эффект")
-    st.write(brief["expected_effect"])
     from .seo_change_workflow import render_seo_change_workflow
     render_seo_change_workflow(st, db_path, business=business, site=site, brief=brief)
