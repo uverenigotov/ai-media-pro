@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from .business_registry import (
@@ -380,6 +381,58 @@ def clone_site_settings(
 def set_site_active(db_path: str | Path, site_id: int, is_active: bool) -> None:
     ensure_site_management_schema(db_path)
     set_business_site_active(db_path, int(site_id), bool(is_active))
+
+
+def _normalized_site_domain(value: str) -> str:
+    raw = str(value or "").strip()
+    try:
+        host = (urlsplit(raw if "://" in raw else f"https://{raw}").hostname or "").rstrip(".")
+        host = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def register_owned_domain(
+    db_path: str | Path,
+    *,
+    business_id: int,
+    url: str,
+    label: str = "",
+) -> int:
+    """Register a manually confirmed owned domain without enabling SERP monitoring."""
+    ensure_site_management_schema(db_path)
+    business = next(
+        (item for item in list_businesses(db_path) if int(item["business_id"]) == int(business_id)),
+        None,
+    )
+    if not business:
+        raise ValueError("Проект не найден.")
+    clean_url = str(url or "").strip()
+    if not clean_url.startswith(("https://", "http://")):
+        raise ValueError("Адрес сайта должен начинаться с https:// или http://.")
+    domain = _normalized_site_domain(clean_url)
+    if not domain:
+        raise ValueError("Не удалось определить домен сайта.")
+
+    # Avoid resetting an existing active/monitored site when its domain is re-added.
+    for existing in list_business_sites(db_path, int(business_id), include_inactive=True):
+        if _normalized_site_domain(existing["url"]) == domain:
+            return int(existing["site_id"])
+
+    site_id = add_business_site(
+        db_path,
+        business_id=int(business_id),
+        url=clean_url,
+        label=str(label or "").strip() or domain,
+        priority=100,
+        is_primary=False,
+    )
+    # This is an ownership declaration only: no common or individual query
+    # assignments, no monitoring, and no provider calls.
+    _set_site_common_setting(db_path, site_id, False)
+    set_business_site_active(db_path, site_id, False)
+    return site_id
 
 
 def list_site_query_assignments(
