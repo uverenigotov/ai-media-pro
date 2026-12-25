@@ -1754,7 +1754,8 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
         # Never let a background-worker sync problem interrupt manual monitoring.
         st.warning(
             "Не удалось синхронизировать реестр Змеелова с Neon "
-            f"({type(registry_exc).__name__}). Ручной мониторинг продолжает работать."
+            f"({type(registry_exc).__name__}: {registry_exc}). "
+            "Ручной мониторинг продолжает работать."
         )
 
     st.markdown("#### Хранилище истории отчётов")
