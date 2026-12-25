@@ -283,7 +283,7 @@ def build_content_optimization_plan(
         })
     for item in topic_candidates:
         sections.append({
-            "heading": "Раскрыть тему: " + item["topic"],
+            "heading": item["topic"],
             "purpose": "Дать самостоятельный полезный ответ, основанный на реальных услугах и фактах проекта; не копировать конкурента.",
             "evidence": item["reason"] + " Конкурентов: " + str(item["competitor_count"]) + ".",
         })
