@@ -13,7 +13,8 @@ from serp_monitor.query_registry import list_query_targets, list_position_histor
 from serp_monitor.business_registry import add_business_site
 from serp_monitor.site_management import ensure_site_management_schema
 from serp_monitor.snapshot_store import (
-    list_owned_site_observations, list_serp_run_journal, list_serp_snapshots,
+    list_all_owned_sites, list_owned_site_observations, list_serp_run_journal,
+    list_serp_snapshots,
 )
 
 
@@ -115,6 +116,12 @@ class SerpSnapshotStoreTests(unittest.TestCase):
             url="https://unassigned-project-site.example/",
             label="Unassigned project site",
         )
+        registered_sites = list_all_owned_sites(self.db, business_id)
+        unassigned_site = next(
+            site for site in registered_sites
+            if site["domain"] == "unassigned-project-site.example"
+        )
+        self.assertEqual(unassigned_site["label"], "Unassigned project site")
         payload = {
             "query": self.target["keyword"],
             "location": self.target["location_name"],
