@@ -188,19 +188,23 @@ def ensure_query_schema(db_path: str | Path) -> None:
                     """,
                     (now, business_ids.get("armavirtele-remont"), legacy_phrase),
                 )
-                conn.execute(
-                    """
-                    DELETE FROM serp_site_query_assignments
-                    WHERE target_id IN (
-                        SELECT target_id FROM serp_query_targets
-                        WHERE business_id=? AND location_name='Армавир'
-                          AND country_code='RU' AND language='ru'
-                          AND search_engine IN ('yandex','google')
-                          AND keyword=?
+                assignments_table_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='serp_site_query_assignments'"
+                ).fetchone()
+                if assignments_table_exists:
+                    conn.execute(
+                        """
+                        DELETE FROM serp_site_query_assignments
+                        WHERE target_id IN (
+                            SELECT target_id FROM serp_query_targets
+                            WHERE business_id=? AND location_name='Армавир'
+                              AND country_code='RU' AND language='ru'
+                              AND search_engine IN ('yandex','google')
+                              AND keyword=?
+                        )
+                        """,
+                        (business_ids.get("armavirtele-remont"), legacy_phrase),
                     )
-                    """,
-                    (business_ids.get("armavirtele-remont"), legacy_phrase),
-                )
                 conn.execute(
                     """
                     DELETE FROM serp_project_common_queries
