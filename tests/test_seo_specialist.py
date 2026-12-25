@@ -195,5 +195,26 @@ class SeoSpecialistTests(unittest.TestCase):
         self.assertNotIn("Чужой заголовок", prompt)
 
 
+    def test_only_repeated_competitor_topics_become_content_gap_sections(self):
+        from serp_monitor.seo_specialist import build_content_optimization_plan
+
+        own = {"url": "https://own.example/", "status": "ok", "text": "Текст страницы",
+               "h1": ["Основная тема"], "h2": []}
+        competitors = [
+            {"status": "ok", "competitor_domain": "one.example", "page_url": "https://one.example/",
+             "report": {"status": "ok", "h2": ["Общие условия", "Редкая тема"],
+                        "h3": [], "text": "Общие условия редкая тема", "word_count": 150,
+                        "analysis": {"score": 70}}},
+            {"status": "ok", "competitor_domain": "two.example", "page_url": "https://two.example/",
+             "report": {"status": "ok", "h2": ["Общие условия"],
+                        "h3": [], "text": "Общие условия и подробности", "word_count": 180,
+                        "analysis": {"score": 75}}},
+        ]
+        plan = build_content_optimization_plan(own, competitors, keyword="основная тема")
+        topics = [item["topic"] for item in plan["recommended_sections"]]
+        self.assertIn("Общие условия", topics)
+        self.assertNotIn("Редкая тема", topics)
+
+
 if __name__ == "__main__":
     unittest.main()
