@@ -1111,12 +1111,21 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
         from .serp_providers import get_google_provider_name
         try:
             google_provider = get_google_provider_name(st.secrets)
-            google_key_name = "SERPER_API_KEY" if google_provider == "serper" else "SERPAPI_API_KEY"
-            google_label = "Serper" if google_provider == "serper" else "SerpApi"
-            google_ready = bool(_configured_secret(st, google_key_name))
+            if google_provider == "xmlstock":
+                google_key_names = ("XMLSTOCK_USER_ID", "XMLSTOCK_API_KEY")
+                google_label = "XMLstock Google XML"
+            elif google_provider == "serper":
+                google_key_names = ("SERPER_API_KEY",)
+                google_label = "Serper"
+            else:
+                google_key_names = ("SERPAPI_API_KEY",)
+                google_label = "SerpApi"
+            google_ready = all(bool(_configured_secret(st, key_name)) for key_name in google_key_names)
+            google_key_display = ", ".join(google_key_names)
         except Exception as exc:
             google_provider = "serper"
-            google_key_name = "SERPER_API_KEY"
+            google_key_names = ("SERPER_API_KEY",)
+            google_key_display = "SERPER_API_KEY"
             google_label = "Google SERP"
             google_ready = False
             st.error(str(exc))
@@ -1124,7 +1133,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             f"Источник: {google_label}. Используем только настроенную квоту выбранного провайдера. "
             "Автоматического перехода на платный сервис или другой ключ нет."
         )
-        st.caption(f"API-ключ {google_label} ({google_key_name}): " + ("настроен" if google_ready else "не настроен"))
+        st.caption(f"Данные доступа {google_label} ({google_key_display}): " + ("настроены" if google_ready else "не настроены"))
         can_scan = google_ready
         if st.button(
             "Снять реальный снимок Google сейчас",
@@ -1143,7 +1152,7 @@ def render_competitor_monitor(st, db_path: str | Path) -> None:
             except Exception as exc:
                 st.error(str(exc))
         if not can_scan:
-            st.caption("Google-сбор не активен: добавьте ключ выбранного провайдера в Streamlit Secrets. Для Serper это SERPER_API_KEY.")
+            st.caption("Google-сбор не активен: добавьте указанные данные доступа выбранного провайдера в Streamlit Secrets.")
 
 
     with st.expander("Архив старых снимков ChatGPT", expanded=False):
