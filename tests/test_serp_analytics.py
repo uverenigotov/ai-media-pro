@@ -1,5 +1,8 @@
 """Unit tests for read-only SERP snapshot analytics."""
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from serp_monitor import serp_analytics
@@ -21,6 +24,29 @@ class SerpAnalyticsTests(unittest.TestCase):
                 "notarmavirteleremont.ru", "armavirteleremont.ru"
             )
         )
+
+    def test_registry_includes_inactive_owned_sites(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "registry.sqlite"
+            with sqlite3.connect(db_path) as conn:
+                conn.execute(
+                    "CREATE TABLE serp_business_sites "
+                    "(site_id INTEGER PRIMARY KEY, business_id INTEGER, url TEXT, is_active INTEGER)"
+                )
+                conn.executemany(
+                    "INSERT INTO serp_business_sites (site_id,business_id,url,is_active) VALUES (?,?,?,?)",
+                    [
+                        (1, 7, "https://active.example", 1),
+                        (2, 7, "https://paused.example", 0),
+                        (3, 8, "https://other-project.example", 1),
+                    ],
+                )
+
+            sites = serp_analytics.list_all_owned_sites(str(db_path), 7)
+            self.assertEqual(
+                {site["domain"] for site in sites},
+                {"active.example", "paused.example"},
+            )
 
     def test_owned_domain_is_excluded_and_rank_changes_are_separated(self):
         older = {
