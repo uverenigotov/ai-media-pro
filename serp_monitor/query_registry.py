@@ -10,13 +10,13 @@ from typing import Any
 
 SEARCH_ENGINES = ("yandex", "google")
 
-# The five existing Armavir phrases remain the initial local monitoring set.
+# The six Armavir phrases remain the initial local monitoring set.
 DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт LED телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
-    ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "yandex", "ru", 1),
+    ("armavirtele-remont", "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров", "Армавир", "RU", "", "yandex", "ru", 1),
     ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "yandex", "ru", 1),
     # Google targets are separate from Yandex and cover the same local keyword set.
     ("armavirtele-remont", "ремонт телевизора в Армавире", "Армавир", "RU", "", "google", "ru", 1),
@@ -24,7 +24,7 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LED телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
-    ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "google", "ru", 1),
+    ("armavirtele-remont", "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров", "Армавир", "RU", "", "google", "ru", 1),
     # Vibe Coding: six user-approved core phrases, enabled for ongoing monitoring.
     # Geography remains the existing Russia-wide setting.
     ("vibe-coding", "Заказать сайт под ключ.", "Россия", "RU", "", "yandex", "ru", 0),
@@ -128,6 +128,41 @@ def ensure_query_schema(db_path: str | Path) -> None:
         ).fetchall()
         business_ids = {row["slug"]: row["business_id"] for row in business_rows}
         now = _now()
+
+        # One-time rename of the fifth Armavir target in existing databases.
+        # Update in place so target IDs, position history and assignments survive.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS serp_query_registry_migrations (
+                migration_key TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )
+        """)
+        armavir_migration_key = "rename_armavir_home_repair_target_v1"
+        armavir_migration_applied = conn.execute(
+            "SELECT 1 FROM serp_query_registry_migrations WHERE migration_key=?",
+            (armavir_migration_key,),
+        ).fetchone()
+        if not armavir_migration_applied:
+            conn.execute(
+                """
+                UPDATE serp_query_targets
+                SET keyword=?, updated_at=?
+                WHERE business_id=? AND location_name='Армавир'
+                  AND country_code='RU' AND language='ru'
+                  AND search_engine IN ('yandex','google')
+                  AND keyword='ремонт телевизоров на дому Армавир'
+                """,
+                (
+                    "Армавир телеремонт, всё, что нужно для ремонта LED телевизоров",
+                    now,
+                    business_ids.get("armavirtele-remont"),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO serp_query_registry_migrations (migration_key, applied_at) VALUES (?, ?)",
+                (armavir_migration_key, now),
+            )
+
         for slug, keyword, location, country, region_id, engine, language, active in DEFAULT_TARGETS:
             business_id = business_ids.get(slug)
             if business_id is None:
