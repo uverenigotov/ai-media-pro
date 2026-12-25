@@ -162,12 +162,192 @@ def build_seo_brief(
     }
 
 
+
+def _content_tokens(value: str) -> list[str]:
+    stop = {
+        "для", "или", "как", "это", "при", "над", "под", "что", "где", "когда",
+        "если", "также", "можно", "нужно", "после", "перед", "через", "более",
+        "менее", "ваш", "наши", "этот", "эта", "эти", "его", "ее", "они",
+        "the", "and", "for", "with", "from", "this", "that", "your",
+    }
+    return [
+        token for token in re.findall(r"[а-яa-z0-9]{3,}", str(value or "").lower().replace("ё", "е"))
+        if token not in stop
+    ]
+
+
+def build_content_optimization_plan(
+    own_report: Mapping[str, Any], competitor_pages: list[Mapping[str, Any]], *,
+    keyword: str = "", business_name: str = "", region: str = "",
+) -> dict[str, Any]:
+    """Compare saved, successfully fetched competitor pages and build a source-backed content brief."""
+    own_text = _text(own_report.get("text"))
+    own_tokens = set(_content_tokens(own_text))
+    own_headings = [_text(x) for x in (own_report.get("h1") or []) + (own_report.get("h2") or []) if _text(x)]
+    own_heading_tokens = set(_content_tokens(" ".join(own_headings)))
+    own_words = len(_content_tokens(own_text))
+    valid: list[dict[str, Any]] = []
+    for row in competitor_pages:
+        if _text(row.get("status")).lower() != "ok":
+            continue
+        report = row.get("report") if isinstance(row.get("report"), Mapping) else {}
+        if _text(report.get("status")).lower() != "ok":
+            continue
+        analysis = report.get("analysis") if isinstance(report.get("analysis"), Mapping) else {}
+        valid.append({"row": dict(row), "report": dict(report), "analysis": dict(analysis)})
+    competitor_word_counts = sorted(
+        int(item["report"].get("word_count") or item["analysis"].get("word_count") or 0)
+        for item in valid
+    )
+    median_words = None
+    if competitor_word_counts:
+        middle = len(competitor_word_counts) // 2
+        median_words = competitor_word_counts[middle] if len(competitor_word_counts) % 2 else round(
+            (competitor_word_counts[middle - 1] + competitor_word_counts[middle]) / 2
+        )
+
+    # Repeated competitor H2/H3 themes are candidate topics, never copy-ready text.
+    topic_sources: dict[str, dict[str, Any]] = {}
+    competitor_term_counts: dict[str, int] = {}
+    for item in valid:
+        report = item["report"]
+        domain = _text(item["row"].get("competitor_domain") or item["row"].get("canonical_domain"))
+        headings = (report.get("h2") or []) + (report.get("h3") or [])
+        page_seen: set[str] = set()
+        for heading in headings:
+            heading = _text(heading)
+            tokens = _content_tokens(heading)
+            if not tokens:
+                continue
+            key = " ".join(tokens[:7])
+            if key not in topic_sources:
+                topic_sources[key] = {"heading": heading, "domains": set(), "tokens": set(tokens)}
+            topic_sources[key]["domains"].add(domain or "конкурент")
+            page_seen.add(key)
+        page_tokens = set(_content_tokens(str(report.get("text") or "")))
+        for token in page_tokens:
+            competitor_term_counts[token] = competitor_term_counts.get(token, 0) + 1
+
+    topic_candidates = []
+    for key, item in topic_sources.items():
+        tokens = item["tokens"]
+        overlap = len(tokens & own_heading_tokens) / max(1, len(tokens))
+        if overlap >= 0.6:
+            continue
+        topic_candidates.append({
+            "topic": item["heading"],
+            "competitor_count": len(item["domains"]),
+            "domains": sorted(item["domains"])[:5],
+            "reason": "Тема встречается в заголовках нескольких проверенных страниц конкурентов; на выбранной странице аналогичный раздел не найден.",
+        })
+    topic_candidates.sort(key=lambda item: (-item["competitor_count"], item["topic"].casefold()))
+    topic_candidates = [item for item in topic_candidates if item["competitor_count"] >= 2][:8]
+
+    repeated_terms = [
+        {"term": token, "competitor_pages": count}
+        for token, count in competitor_term_counts.items()
+        if count >= max(2, (len(valid) + 1) // 2) and token not in own_tokens
+    ]
+    repeated_terms.sort(key=lambda item: (-item["competitor_pages"], item["term"]))
+    repeated_terms = repeated_terms[:15]
+
+    comparisons = []
+    for item in valid:
+        row, report, analysis = item["row"], item["report"], item["analysis"]
+        comparisons.append({
+            "domain": _text(row.get("competitor_domain") or row.get("canonical_domain")),
+            "url": _text(row.get("page_url") or report.get("url")),
+            "organic_position": row.get("result_position"),
+            "title": _text(report.get("title")),
+            "h1": " | ".join(_text(x) for x in (report.get("h1") or [])),
+            "h2_count": len(report.get("h2") or []),
+            "word_count": int(report.get("word_count") or analysis.get("word_count") or 0),
+            "on_page_score": analysis.get("score"),
+        })
+    comparisons.sort(key=lambda row: (
+        row["organic_position"] if isinstance(row["organic_position"], int) else 9999,
+        row["domain"],
+    ))
+
+    primary = _text(keyword)
+    title = _text(own_report.get("title"))
+    description = _text(own_report.get("description"))
+    h1 = " | ".join(_text(x) for x in (own_report.get("h1") or []))
+    sections = []
+    if primary:
+        sections.append({
+            "heading": "Ответ на запрос: " + primary,
+            "purpose": "В первых абзацах прямо объяснить, какую задачу решает страница и для кого.",
+            "evidence": "Основная поисковая фраза из реестра Змеелова.",
+        })
+    for item in topic_candidates:
+        sections.append({
+            "heading": "Раскрыть тему: " + item["topic"],
+            "purpose": "Дать самостоятельный полезный ответ, основанный на реальных услугах и фактах проекта; не копировать конкурента.",
+            "evidence": item["reason"] + " Конкурентов: " + str(item["competitor_count"]) + ".",
+        })
+    sections.extend([
+        {
+            "heading": "Как проходит работа / оказание услуги",
+            "purpose": "Описать реальные этапы, сроки и условия. Не указывать сроки или гарантии без подтверждения владельцем бизнеса.",
+            "evidence": "Практический блок для ответа на коммерческий запрос; факты нужно подтвердить.",
+        },
+        {
+            "heading": "Стоимость и факторы, влияющие на цену",
+            "purpose": "Показать подтверждённые цены либо честно перечислить факторы оценки. Не выдумывать тарифы.",
+            "evidence": "Коммерческая полнота страницы; цены требуют подтверждения владельцем.",
+        },
+        {
+            "heading": "Частые вопросы",
+            "purpose": "Добавить 3–5 реальных вопросов клиентов и короткие проверяемые ответы.",
+            "evidence": "Вопросы следует подтвердить обращениями клиентов или материалами бизнеса.",
+        },
+        {
+            "heading": "Как обратиться / следующий шаг",
+            "purpose": "Добавить понятный способ связи и конкретное действие для посетителя.",
+            "evidence": "Конверсионный блок; использовать только действующие контакты и каналы проекта.",
+        },
+    ])
+    if not valid:
+        sections = sections[:1] + sections[-3:]
+    target_range = None
+    if median_words:
+        target_range = {
+            "competitor_median_words": median_words,
+            "observed_min_words": min(competitor_word_counts),
+            "observed_max_words": max(competitor_word_counts),
+            "note": "Справочный диапазон выборки, не норматив и не цель для искусственного увеличения текста.",
+        }
+    outline = [f"# {primary or h1 or 'Тема страницы'}"]
+    for section in sections:
+        outline.append(f"## {section['heading']}\n{section['purpose']}")
+    return {
+        "page_url": _text(own_report.get("url") or own_report.get("final_url")),
+        "keyword": primary, "business_name": _text(business_name), "region": _text(region),
+        "own_page": {
+            "title": title, "description": description, "h1": h1,
+            "word_count": own_words, "h2": [_text(x) for x in (own_report.get("h2") or [])],
+        },
+        "competitor_count": len(valid), "competitor_comparison": comparisons,
+        "competitor_word_reference": target_range,
+        "content_gaps": repeated_terms, "recommended_sections": sections,
+        "draft_outline": "\n\n".join(outline),
+        "limitations": [
+            "Сравнение основано только на сохранённых и успешно загруженных URL из органической выдачи выбранного запроса.",
+            "On-page баллы и объём текста не являются факторами ранжирования или прогнозом позиции.",
+            "Заголовки конкурентов используются как темы для анализа, а не как текст для копирования.",
+            "Факты о ценах, гарантиях, сроках, опыте и контактах нельзя придумывать — их должен подтвердить владелец проекта.",
+        ],
+        "requires_user_approval": True, "site_write_enabled": False,
+    }
+
 def render_seo_specialist(st: Any, db_path: str) -> None:
     """Render the SEO specialist inside the existing Zmeelov screen."""
     from .business_registry import list_businesses, list_business_sites
     from .query_registry import list_query_targets
     from .site_auditor import list_site_audit_pages, list_site_audit_runs
     from .analytics_adapter import collect_analytics_sources
+    from .competitor_page_auditor import (\n        audit_competitor_pages, list_competitor_page_audit_runs,\n        list_competitor_page_audit_pages,\n    )
 
     st.divider()
     st.markdown("### 🧭 SEO-специалист")
@@ -193,6 +373,25 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
         target_map[f"{item['keyword']} · {item['location_name']} · {item['search_engine']}"] = item
     target_label = st.selectbox("Целевой поисковый запрос", list(target_map), key="zmeelov_seo_target")
     target = target_map[target_label]
+
+    competitor_pages = []
+    competitor_run = None
+    if target:
+        if st.button("Обновить сравнение с конкурентами", key="zmeelov_seo_competitor_refresh"):
+            with st.spinner("Проверяю сохранённые органические страницы конкурентов (до 20 URL, без платных API)…"):
+                try:
+                    result = audit_competitor_pages(db_path, target)
+                    if result.get("status") == "empty":
+                        st.info("В сохранённой выдаче пока нет органических URL конкурентов.")
+                    else:
+                        st.success(f"Проверено URL конкурентов: {len(result.get('reports') or [])}.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Аудит конкурентов не выполнен: {type(exc).__name__}: {exc}")
+        runs = list_competitor_page_audit_runs(db_path, target_id=int(target["target_id"]), limit=1)
+        if runs:
+            competitor_run = runs[0]
+            competitor_pages = list_competitor_page_audit_pages(db_path, run_id=int(competitor_run["run_id"]))
 
     latest_pages, latest_run = [], None
     for run in list_site_audit_runs(db_path, limit=30):
@@ -278,6 +477,52 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
             st.code(change["after"], language="text")
     else:
         st.info("Для выбранной страницы и запроса нет готовых текстовых предложений.")
+    st.markdown("#### Сравнение с конкурентами")
+    if target and competitor_run:
+        content_plan = build_content_optimization_plan(
+            page["report"], competitor_pages,
+            keyword=str(target.get("keyword") or ""),
+            business_name=str(business.get("name") or ""),
+            region=str(target.get("location_name") or business.get("region") or ""),
+        )
+        st.caption(
+            f"Последний аудит конкурентов: {competitor_run.get('finished_at', '—')} · "
+            f"страниц в отчёте: {len(competitor_pages)} · "
+            f"успешно загружено: {content_plan['competitor_count']}."
+        )
+        if content_plan["competitor_comparison"]:
+            st.dataframe(content_plan["competitor_comparison"], use_container_width=True, hide_index=True)
+            st.caption("Позиции здесь — органические позиции URL в сохранённом SERP-снимке. Они не смешиваются с рекламными местами.")
+        else:
+            st.info("В последнем аудите нет успешно загруженных страниц конкурентов.")
+        if content_plan["competitor_word_reference"]:
+            st.write(
+                f"Объём текста собственной страницы: {content_plan['own_page']['word_count']} слов. "
+                f"Медиана проверенной выборки конкурентов: "
+                f"{content_plan['competitor_word_reference']['competitor_median_words']} слов."
+            )
+            st.caption(content_plan["competitor_word_reference"]["note"])
+        if content_plan["content_gaps"]:
+            st.markdown("**Тематические слова, часто встречающиеся у конкурентов и отсутствующие на странице**")
+            st.dataframe(content_plan["content_gaps"], use_container_width=True, hide_index=True)
+            st.caption("Это кандидаты для проверки смысла, а не список ключей для механического добавления.")
+        if content_plan["recommended_sections"]:
+            st.markdown("**Рекомендуемая структура полноценного текста**")
+            st.dataframe(content_plan["recommended_sections"], use_container_width=True, hide_index=True)
+            st.text_area(
+                "Черновик структуры для редактирования",
+                value=content_plan["draft_outline"],
+                height=420,
+                key="zmeelov_seo_content_outline",
+            )
+        with st.expander("Методика и ограничения сравнения"):
+            for note in content_plan["limitations"]:
+                st.write("• " + note)
+    elif target:
+        st.info("Для сравнения сначала нажмите «Обновить сравнение с конкурентами». Используются только сохранённые органические URL выбранной поисковой фразы.")
+    else:
+        st.info("Выберите поисковую фразу, чтобы сравнить страницу с конкурентами из той же выдачи.")
+
     st.markdown("#### Ожидаемый эффект")
     st.write(brief["expected_effect"])
-    st.warning("Это план и черновики, а не опубликованные изменения. Запись на сайт отключена; внедрение потребует проверки и отдельного подтверждения.")
+    st.warning("Это аналитика и проект оптимизации, а не опубликованные изменения. Запись на сайт отключена; перед внедрением нужно подтвердить факты, согласовать текст и подключить безопасный способ публикации для конкретной CMS/хостинга.")
