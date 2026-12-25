@@ -158,7 +158,7 @@ def save_serp_snapshot(db_path,*,target,snapshot,provider,status,started_at,dura
           metadata={"snapshot_id":snapshot_id,"reliability":"provider_measured","domain":_domain(url),
                     "is_owned":bool(_owned_match(_domain(url),all_sites)),
                     "site_id":(_owned_match(_domain(url),all_sites) or {}).get("site_id")})
-    # Do not mix company-owned organic results into the competitor table.
+    # Do not mix any company-owned results into the competitor table.
     from .competitor_monitor import record_competitor_observation
     for kind,items in (("organic",organic),("ad",ads)):
         for idx,item in enumerate(items,1):
