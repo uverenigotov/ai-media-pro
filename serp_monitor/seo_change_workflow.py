@@ -384,10 +384,12 @@ def approve_and_apply_change(db_path: str | Path, proposal_id: str, *, token: st
     if current_sha != proposal["github_blob_sha"] or hashlib.sha256(current.encode("utf-8")).hexdigest() != proposal["source_sha256"]:
         raise RuntimeError("Файл сайта изменился после предпросмотра. Запись отменена; сформируйте новый аудит и предпросмотр.")
     with _connect(db_path) as conn:
-        conn.execute(
+        cursor = conn.execute(
             "UPDATE serp_seo_change_proposals SET state='approved', approved_at=? WHERE proposal_id=? AND state='previewed'",
             (_now(), str(proposal_id)),
         )
+        if cursor.rowcount != 1:
+            raise ValueError("Это предложение уже подтверждено или обработано.")
     encoded = base64.b64encode(proposal["after_html"].encode("utf-8")).decode("ascii")
     path = urllib.parse.quote(proposal["github_path"], safe="/")
     url = f"{GITHUB_API}/repos/{proposal['github_owner']}/{proposal['github_repo']}/contents/{path}"
@@ -441,6 +443,58 @@ def approve_and_apply_change(db_path: str | Path, proposal_id: str, *, token: st
     except Exception as exc:
         result["public_site_error"] = type(exc).__name__
         state = "verification_pending"
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE serp_seo_change_proposals SET state=?, verified_at=?, result_json=? WHERE proposal_id=?",
+            (state, _now(), json.dumps(result, ensure_ascii=False), str(proposal_id)),
+        )
+    return {"state": state, **result}
+
+
+def verify_change_proposal(db_path: str | Path, proposal_id: str) -> dict[str, Any]:
+    """Repeat the post-publish check without writing to GitHub."""
+    proposal = get_change_proposal(db_path, proposal_id)
+    if not proposal or proposal.get("state") not in {"applied", "verification_pending"}:
+        raise ValueError("Нет записи, ожидающей проверки публикации.")
+    target = {
+        "owner": proposal["github_owner"], "repo": proposal["github_repo"],
+        "path": proposal["github_path"], "branch": proposal["github_branch"],
+    }
+    saved, saved_sha = read_github_page_file(target)
+    repository_ok = saved_sha != "" and saved == proposal["after_html"]
+    result: dict[str, Any] = {
+        "repository_verified": repository_ok,
+        "content_sha": saved_sha,
+        "public_site_verified": False,
+    }
+    if not repository_ok:
+        state = "verification_pending"
+        result["public_site_error"] = "GitHub contents API не подтвердил точную версию файла."
+    else:
+        try:
+            from .site_auditor import _fetch_internal_page
+            public_report = _fetch_internal_page(str(proposal["page_url"]))
+            expected_changes = json.loads(proposal["changes_json"])
+            live_ok = public_report.get("status") == "ok"
+            for change in expected_changes:
+                field = _clean(change.get("field")).casefold()
+                if field == "title":
+                    live_ok = live_ok and _clean(public_report.get("title")) == _clean(change.get("after"))
+                elif field == "meta description":
+                    live_ok = live_ok and _clean(public_report.get("description")) == _clean(change.get("after"))
+                elif field == "h1":
+                    live_ok = live_ok and (public_report.get("h1") or []) == [_clean(change.get("after"))]
+            result["public_site_verified"] = bool(live_ok)
+            result["public_site_observed"] = {
+                "status": public_report.get("status"),
+                "title": public_report.get("title"),
+                "description": public_report.get("description"),
+                "h1": public_report.get("h1"),
+            }
+            state = "verified" if live_ok else "verification_pending"
+        except Exception as exc:
+            result["public_site_error"] = type(exc).__name__
+            state = "verification_pending"
     with _connect(db_path) as conn:
         conn.execute(
             "UPDATE serp_seo_change_proposals SET state=?, verified_at=?, result_json=? WHERE proposal_id=?",
@@ -543,6 +597,19 @@ def render_seo_change_workflow(st: Any, db_path: str, *, business: Mapping[str, 
                 st.json(json.loads(proposal.get("result_json") or "{}"))
             except Exception:
                 st.caption("Результат записан в журнале изменений.")
+            if proposal.get("state") in {"applied", "verification_pending"}:
+                if st.button("Повторить проверку опубликованной страницы", key=f"zmeelov_seo_verify_{proposal_id}"):
+                    try:
+                        with st.spinner("Повторно проверяю версию файла в GitHub и опубликованную страницу…"):
+                            verification = verify_change_proposal(db_path, str(proposal_id))
+                        if verification["state"] == "verified":
+                            st.success("Опубликованная страница соответствует подтверждённым изменениям.")
+                        else:
+                            st.warning("GitHub хранит согласованную версию, но публичная страница пока не подтверждена.")
+                        st.json(verification)
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Проверка не завершена: {type(exc).__name__}: {exc}")
 
     history = list_change_proposals(db_path, int(site["site_id"]), limit=8)
     if history:
