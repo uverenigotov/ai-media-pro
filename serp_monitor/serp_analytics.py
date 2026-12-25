@@ -184,6 +184,116 @@ def _compare_pair(
     }
 
 
+
+
+def _classify_event_stream(
+    comparisons: list[dict[str, Any]],
+    run_journal: list[dict[str, Any]],
+    skipped_provider_changes: list[dict[str, Any]],
+    measured_snapshot_count: int,
+) -> dict[str, Any]:
+    """Keep ranking facts separate from collection errors and incomplete captures."""
+    facts: list[dict[str, Any]] = []
+    for comparison in comparisons:
+        evidence = {
+            "older_snapshot_id": comparison.get("older_snapshot_id"),
+            "newer_snapshot_id": comparison.get("newer_snapshot_id"),
+            "older_captured_at": comparison.get("older_captured_at"),
+            "newer_captured_at": comparison.get("newer_captured_at"),
+            "basis": "two_successful_provider_measured_snapshots",
+        }
+        competitor_types = {
+            "new": "new_competitor",
+            "lost": "competitor_disappeared",
+            "up": "competitor_position_improved",
+            "down": "competitor_position_declined",
+        }
+        for row in comparison.get("competitors") or []:
+            event_type = competitor_types.get(row.get("movement"))
+            if not event_type:
+                continue
+            facts.append({
+                "classification": "factual_change",
+                "event_type": event_type,
+                "subject": row.get("domain", ""),
+                "old_position": row.get("old_position"),
+                "new_position": row.get("new_position"),
+                "is_factual": True,
+                **evidence,
+            })
+        for row in comparison.get("owned_sites") or []:
+            movement = row.get("movement")
+            if movement in {"up", "down"}:
+                facts.append({
+                    "classification": "factual_change",
+                    "event_type": "owned_site_position_improved" if movement == "up" else "owned_site_position_declined",
+                    "subject": row.get("domain") or row.get("site_url", ""),
+                    "old_position": row.get("old_position"),
+                    "new_position": row.get("new_position"),
+                    "is_factual": True,
+                    **evidence,
+                })
+            top10_status = row.get("top10_status")
+            if top10_status in {"left_top10", "entered_top10"}:
+                facts.append({
+                    "classification": "factual_change",
+                    "event_type": "owned_site_left_top10" if top10_status == "left_top10" else "owned_site_entered_top10",
+                    "subject": row.get("domain") or row.get("site_url", ""),
+                    "old_position": row.get("old_position"),
+                    "new_position": row.get("new_position"),
+                    "is_factual": True,
+                    **evidence,
+                })
+
+    collection_events: list[dict[str, Any]] = []
+    for run in run_journal:
+        status = str(run.get("status") or "").lower()
+        metadata = run.get("metadata") or {}
+        warnings = metadata.get("warnings") or []
+        if status == "error":
+            event_type = "collection_error"
+        elif status == "partial":
+            event_type = "incomplete_collection"
+        elif warnings:
+            event_type = "collection_warning"
+        else:
+            continue
+        collection_events.append({
+            "classification": "collection_issue",
+            "event_type": event_type,
+            "is_factual": False,
+            "checked_at": run.get("finished_at") or run.get("started_at"),
+            "provider": run.get("provider", ""),
+            "http_status": run.get("http_status"),
+            "error_type": run.get("error_type", ""),
+            "reason": run.get("error_message", ""),
+            "warnings": warnings,
+            "organic_count": run.get("organic_count", 0),
+            "ad_count": run.get("ad_count", 0),
+        })
+
+    comparison_note = ""
+    if not comparisons:
+        if skipped_provider_changes:
+            comparison_note = "Сравнение пропущено: между снимками изменился SERP-провайдер. Это не фактическое исчезновение сайтов."
+        elif measured_snapshot_count < 2:
+            comparison_note = "Недостаточно двух успешных снимков одного провайдера; фактические изменения пока не подтверждены."
+        else:
+            comparison_note = "Нет сопоставимой пары полных успешных снимков."
+
+    return {
+        "factual_changes": facts,
+        "collection_issues": collection_events,
+        "comparison_note": comparison_note,
+        "summary": {
+            "factual_change_count": len(facts),
+            "collection_issue_count": len(collection_events),
+            "collection_error_count": sum(1 for item in collection_events if item["event_type"] == "collection_error"),
+            "incomplete_collection_count": sum(1 for item in collection_events if item["event_type"] == "incomplete_collection"),
+            "facts_require_complete_provider_measured_pairs": True,
+        },
+    }
+
 def analyze_target_snapshots(
     db_path: str,
     target: dict[str, Any],
@@ -225,6 +335,7 @@ def analyze_target_snapshots(
             continue
         comparisons.append(_compare_pair(older, newer, registered_sites))
 
+    run_journal: list[dict[str, Any]] = []
     try:
         run_journal = list_serp_run_journal(db_path, target_id, limit=limit)
         run_diagnostics = {
@@ -248,6 +359,10 @@ def analyze_target_snapshots(
             "journal_read_error": type(exc).__name__,
             "source": "unavailable",
         }
+
+    event_classification = _classify_event_stream(
+        comparisons, run_journal, skipped_provider_changes, len(snapshots)
+    )
 
     return {
         "target_id": target_id,
@@ -274,6 +389,7 @@ def analyze_target_snapshots(
         },
         "comparisons": comparisons,
         "skipped_comparisons": skipped_provider_changes,
+        "event_classification": event_classification,
         "read_only": True,
         "serp_requests_made": 0,
     }
