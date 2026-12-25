@@ -96,5 +96,57 @@ class SeoSpecialistTests(unittest.TestCase):
         self.assertEqual(brief["changes"], [])
 
 
+    def test_content_plan_compares_successful_competitors_and_excludes_failed_pages(self):
+        from serp_monitor.seo_specialist import build_content_optimization_plan
+
+        own = {
+            "url": "https://own.example/service",
+            "status": "ok",
+            "title": "Услуга",
+            "description": "Описание услуги",
+            "h1": ["Услуга"],
+            "h2": ["О компании"],
+            "text": "Описание услуги и информация о компании.",
+        }
+        competitors = [
+            {
+                "status": "ok", "competitor_domain": "one.example",
+                "page_url": "https://one.example/service", "result_position": 1,
+                "report": {
+                    "status": "ok", "title": "Услуга и цены",
+                    "h1": ["Услуга"], "h2": ["Этапы работы", "Стоимость услуги"],
+                    "text": "Услуга этапы работы стоимость диагностика сроки гарантия",
+                    "word_count": 220,
+                    "analysis": {"score": 80},
+                },
+            },
+            {
+                "status": "ok", "competitor_domain": "two.example",
+                "page_url": "https://two.example/service", "result_position": 2,
+                "report": {
+                    "status": "ok", "title": "Услуга",
+                    "h1": ["Услуга"], "h2": ["Этапы работы", "Частые вопросы"],
+                    "text": "Услуга этапы работы диагностика гарантия ответы клиентам",
+                    "word_count": 260,
+                    "analysis": {"score": 75},
+                },
+            },
+            {
+                "status": "robots_blocked", "competitor_domain": "blocked.example",
+                "page_url": "https://blocked.example/service",
+                "report": {"status": "robots_blocked", "word_count": 0},
+            },
+        ]
+        plan = build_content_optimization_plan(
+            own, competitors, keyword="услуга", business_name="Тестовый проект",
+        )
+        self.assertEqual(plan["competitor_count"], 2)
+        self.assertEqual(len(plan["competitor_comparison"]), 2)
+        self.assertEqual(plan["competitor_word_reference"]["competitor_median_words"], 240)
+        self.assertTrue(any("Этапы работы" in x["topic"] for x in plan["recommended_sections"]))
+        self.assertIn("Стоимость услуги", plan["draft_outline"])
+        self.assertFalse(plan["site_write_enabled"])
+
+
 if __name__ == "__main__":
     unittest.main()
