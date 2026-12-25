@@ -61,19 +61,22 @@ class SerpAnalyticsTests(unittest.TestCase):
         }
         unverified = dict(newer, snapshot_id="assistant", captured_at="2026-12-26",
                          reliability="unverified_assistant_observation")
+        failed = dict(newer, snapshot_id="failed", captured_at="2026-12-27",
+                      status="error", reliability="provider_measured")
         with patch.object(
             serp_analytics, "list_all_owned_sites",
             return_value=[{"site_id": 11, "url": "https://armavirteleremont.ru",
                            "domain": "armavirteleremont.ru"}],
         ), patch.object(
             serp_analytics, "list_serp_snapshots",
-            return_value=[newer, unverified, older],
+            return_value=[failed, newer, unverified, older],
         ):
             result = serp_analytics.analyze_target_snapshots(
                 "/tmp/unused.sqlite", {"target_id": 4, "business_id": 2}
             )
 
         self.assertEqual(result["provider_measured_snapshots"], 2)
+        self.assertEqual(result["excluded_unusable_snapshots"], 1)
         self.assertEqual(len(result["comparisons"]), 1)
         comparison = result["comparisons"][0]
         self.assertEqual(comparison["owned_sites"][0]["movement"], "up")
