@@ -177,9 +177,33 @@ def sync_scheduler_registry(db_path: str | Path) -> dict[str, Any]:
                 raise RuntimeError("Версия снимка реестра Змеелова не поддерживается этим приложением.")
             restore_scheduler_registry(remote_payload, db_path)
             restored_payload, restored_hash = _registry_payload(db_path)
+
+            # If local schema migrations introduced targets absent from the
+            # remote snapshot, publish the merged registry now. Marking that
+            # merged hash as merely "restored" would make the next sync restore
+            # the stale remote snapshot again instead of pushing the additions.
+            merged = restored_hash != remote_hash
+            if merged:
+                restored_encoded = json.dumps(
+                    restored_payload, ensure_ascii=False,
+                    separators=(",", ":"), default=str,
+                )
+                conn.execute("""
+                    INSERT INTO zmeelov_serp_schedule_registry
+                        (registry_key, schema_version, payload_json, payload_hash, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(registry_key) DO UPDATE SET
+                        schema_version=excluded.schema_version,
+                        payload_json=excluded.payload_json,
+                        payload_hash=excluded.payload_hash,
+                        updated_at=excluded.updated_at
+                """, (
+                    REGISTRY_KEY, REGISTRY_SCHEMA_VERSION,
+                    restored_encoded, restored_hash, _now(),
+                ))
             _set_local_sync_hash(db_path, restored_hash)
             return {
-                "status": "restored_from_neon",
+                "status": "merged_and_saved" if merged else "restored_from_neon",
                 "businesses": len(restored_payload["businesses"]),
                 "sites": len(restored_payload["sites"]),
                 "targets": len(restored_payload["targets"]),
