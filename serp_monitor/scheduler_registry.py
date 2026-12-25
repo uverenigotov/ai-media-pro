@@ -469,11 +469,18 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                 row["country_code"], row["provider_region_id"],
                 row["search_engine"], row["language"],
             )).fetchone()
-            if target and row["is_project_common"]:
+            if target:
+                # The earlier bulk deactivation also touched these preserved
+                # local-only rows. Restore their captured active state explicitly.
                 conn.execute(
-                    "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
-                    (int(target["target_id"]), _now()),
+                    "UPDATE serp_query_targets SET is_active=?, updated_at=? WHERE target_id=?",
+                    (row["is_active"], row["updated_at"], int(target["target_id"])),
                 )
+                if row["is_project_common"]:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
+                        (int(target["target_id"]), _now()),
+                    )
 
         for row in payload.get("assignments", []):
             local_target_id = remote_target_id_map.get(int(row["target_id"]))
