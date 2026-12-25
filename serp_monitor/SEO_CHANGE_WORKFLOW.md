@@ -40,5 +40,6 @@ serp_seo_change_proposals stores the site/page, keyword, before/after HTML, diff
 - verified — repository and public page match the approved changes.
 - verification_pending — repository write exists, but public page is not yet confirmed.
 - rejected — proposal rejected before writing.
+- failed — GitHub did not confirm the write; reconcile the repository state before preparing a new proposal.
 
 The workflow does not promise ranking gains. After publication, the normal SERP/analytics cycle must measure the result separately.
