@@ -338,7 +338,7 @@ def fetch_yandex_xmlstock(
             "contenttype": kind,
         })
 
-    raw_date = _clean(result.get("date"))
+    raw_date = _clean(result.get("date") or response_payload.get("date"))
     checked_at = ""
     if re.fullmatch(r"\d{8}T\d{6}", raw_date):
         checked_at = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}T{raw_date[9:11]}:{raw_date[11:13]}:{raw_date[13:15]}"
@@ -403,54 +403,96 @@ def fetch_google_xmlstock(
         "https://xmlstock.com/google/json/?" + urlencode(params),
         timeout=60,
     )
-    api_error = result.get("error")
+    response_payload = {}
+    root_payload = result.get("yandexsearch")
+    if isinstance(root_payload, dict) and isinstance(root_payload.get("response"), dict):
+        response_payload = root_payload["response"]
+
+    api_error = result.get("error") or response_payload.get("error")
     api_code = result.get("error_code") or result.get("errorCode")
     if isinstance(api_error, dict):
-        api_code = api_code or api_error.get("code")
-        api_message = _clean(api_error.get("message") or api_error.get("description"))
+        api_code = api_code or api_error.get("code") or api_error.get("@_code")
+        api_message = _clean(api_error.get("message") or api_error.get("description") or api_error.get("#text"))
     else:
         api_message = _clean(api_error)
+    code_text = str(api_code or "").strip()
+    empty_serp = code_text == "15"
     if api_error not in (None, "", False, 0) or api_code not in (None, "", 0, "0"):
-        code_text = str(api_code or api_error or "").strip()
-        known = {
-            "2": "пустой поисковый запрос",
-            "3": "некорректный параметр запроса",
-            "15": "по запросу не найдены результаты",
-            "31": "неверный USER ID",
-            "32": "достигнут дневной лимит",
-            "42": "неверный API KEY",
-            "55": "превышена частота запросов",
-            "101": "сервис Google XML временно недоступен",
-            "110": "нет свободных каналов",
-            "200": "недостаточно средств на балансе",
-        }
-        detail = known.get(code_text, api_message or "ошибка API")
-        error = SerpProviderError(f"XMLstock Google: {detail} (код {code_text}).")
-        error.http_status = result.get("_http_status")
-        error.error_type = "XMLstockAPIError"
-        raise error
+        if not empty_serp:
+            code_text = code_text or str(api_error or "").strip()
+            known = {
+                "2": "пустой поисковый запрос",
+                "3": "некорректный параметр запроса",
+                "15": "по запросу не найдены результаты",
+                "31": "неверный USER ID",
+                "32": "достигнут дневной лимит",
+                "42": "неверный API KEY",
+                "55": "превышена частота запросов",
+                "101": "сервис Google XML временно недоступен",
+                "110": "нет свободных каналов",
+                "200": "недостаточно средств на балансе",
+            }
+            detail = known.get(code_text, api_message or "ошибка API")
+            error = SerpProviderError(f"XMLstock Google: {detail} (код {code_text}).")
+            error.http_status = result.get("_http_status")
+            error.error_type = "XMLstockAPIError"
+            raise error
 
-    raw_items = result.get("results")
-    if raw_items is None:
-        raw_items = result.get("organic") or result.get("organic_results") or []
-    if isinstance(raw_items, dict):
-        items = list(raw_items.items())
-        items.sort(key=lambda pair: int(pair[0]) if str(pair[0]).isdigit() else 10**9)
-    elif isinstance(raw_items, list):
-        items = list(enumerate(raw_items, start=1))
-    else:
-        raise SerpProviderError("XMLstock Google вернул некорректную структуру результатов.")
+    def _google_text(value: Any) -> str:
+        if isinstance(value, dict):
+            if "#text" in value:
+                return _clean(value.get("#text"))
+            parts = [
+                _google_text(item) for key, item in value.items()
+                if not str(key).startswith("@")
+            ]
+            return _clean(" ".join(part for part in parts if part))
+        if isinstance(value, list):
+            return _clean(" ".join(_google_text(item) for item in value))
+        return _clean(value)
+
+    raw_items: list[tuple[Any, Any]] = []
+    if not empty_serp and response_payload:
+        result_block = response_payload.get("results") or {}
+        grouping = result_block.get("grouping") if isinstance(result_block, dict) else {}
+        groups = grouping.get("group") if isinstance(grouping, dict) else []
+        if isinstance(groups, dict):
+            groups = [groups]
+        if isinstance(groups, list):
+            sequence = 0
+            for group in groups:
+                if not isinstance(group, dict):
+                    continue
+                docs = group.get("doc") or []
+                if isinstance(docs, dict):
+                    docs = [docs]
+                if not isinstance(docs, list):
+                    continue
+                for doc in docs:
+                    sequence += 1
+                    raw_items.append((sequence, doc))
+    if not raw_items and not empty_serp:
+        fallback_items = result.get("results")
+        if fallback_items is None:
+            fallback_items = result.get("organic") or result.get("organic_results") or []
+        if isinstance(fallback_items, dict):
+            raw_items = list(fallback_items.items())
+            raw_items.sort(key=lambda pair: int(pair[0]) if str(pair[0]).isdigit() else 10**9)
+        elif isinstance(fallback_items, list):
+            raw_items = list(enumerate(fallback_items, start=1))
+        else:
+            raise SerpProviderError("XMLstock Google вернул некорректную структуру результатов.")
 
     organic: list[dict[str, Any]] = []
     skipped_types: set[str] = set()
-    for fallback_position, raw_item in items:
+    for fallback_position, raw_item in raw_items:
         if not isinstance(raw_item, dict):
             continue
-        kind = _clean(raw_item.get("contenttype") or raw_item.get("type")).lower()
-        if kind and kind not in {"organic", "organic_result", "search_result"}:
+        kind = _google_text(raw_item.get("contenttype") or raw_item.get("type")).lower()
+        if kind and kind not in {"organic", "unknown_onebox", "organic_result", "search_result"}:
             skipped_types.add(kind)
             continue
-        url = _clean(raw_item.get("url") or raw_item.get("link"))
+        url = _google_text(raw_item.get("url") or raw_item.get("link"))
         domain = _domain(url)
         if not url or not domain:
             continue
@@ -460,17 +502,21 @@ def fetch_google_xmlstock(
             position = len(organic) + 1
         if position < 1:
             position = len(organic) + 1
+        title = _google_text(raw_item.get("title") or raw_item.get("name"))
+        passages = raw_item.get("passages") or {}
+        passage_value = passages.get("passage") if isinstance(passages, dict) else passages
+        snippet = _google_text(
+            passage_value or raw_item.get("passage") or raw_item.get("snippet")
+            or raw_item.get("description") or raw_item.get("text")
+        )
         organic.append({
             "domain": domain,
             "url": url,
-            "title": _clean(raw_item.get("title") or raw_item.get("name")),
-            "snippet": _clean(
-                raw_item.get("passage") or raw_item.get("snippet")
-                or raw_item.get("description") or raw_item.get("text")
-            ),
+            "title": title,
+            "snippet": snippet,
             "ad_text": "",
             "advertiser": "",
-            "display_url": _clean(raw_item.get("display_url") or domain),
+            "display_url": _google_text(raw_item.get("display_url") or raw_item.get("site_name") or domain),
             "position": position,
             "contenttype": kind or "organic",
         })
@@ -493,6 +539,7 @@ def fetch_google_xmlstock(
         "organic": organic[:100],
         "ads": [],
         "raw_result_count": len(organic),
+        "empty": empty_serp,
         "checked_at": checked_at,
         "region_id": effective_region,
         "warnings": warnings,
