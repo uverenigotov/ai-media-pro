@@ -25,8 +25,8 @@ DEFAULT_TARGETS = (
     ("armavirtele-remont", "ремонт LCD телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "мастер по ремонту телевизоров Армавир", "Армавир", "RU", "", "google", "ru", 1),
     ("armavirtele-remont", "ремонт телевизоров на дому Армавир", "Армавир", "RU", "", "google", "ru", 1),
-    # Vibe Coding: six user-approved core phrases, saved as inactive drafts.
-    # Geography remains the existing Russia-wide draft setting; activation is separate.
+    # Vibe Coding: six user-approved core phrases, enabled for ongoing monitoring.
+    # Geography remains the existing Russia-wide setting.
     ("vibe-coding", "Заказать сайт под ключ.", "Россия", "RU", "", "yandex", "ru", 0),
     ("vibe-coding", "Быстрый сайт на чистом коде.", "Россия", "RU", "", "yandex", "ru", 0),
     ("vibe-coding", "Генерация видео нейросетью.", "Россия", "RU", "", "yandex", "ru", 0),
@@ -156,6 +156,46 @@ def ensure_query_schema(db_path: str | Path) -> None:
                     "INSERT OR IGNORE INTO serp_project_common_queries (target_id, created_at) VALUES (?, ?)",
                     (int(target_row["target_id"]), now),
                 )
+
+        # One-time migration: activate the six approved Vibe Coding phrases
+        # for both engines in existing databases, without re-enabling targets
+        # that an operator may intentionally disable later.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS serp_query_registry_migrations (
+                migration_key TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )
+        """)
+        migration_key = "activate_vibe_coding_core_targets_v1"
+        migration_applied = conn.execute(
+            "SELECT 1 FROM serp_query_registry_migrations WHERE migration_key=?",
+            (migration_key,),
+        ).fetchone()
+        if not migration_applied:
+            vibe_phrases = (
+                "Заказать сайт под ключ.",
+                "Быстрый сайт на чистом коде.",
+                "Генерация видео нейросетью.",
+                "Генерация коротких видео.",
+                "Заказать монтаж видео.",
+                "Автоматизация бизнеса с помощью ИИ.",
+            )
+            placeholders = ",".join("?" for _ in vibe_phrases)
+            conn.execute(
+                f"""
+                UPDATE serp_query_targets
+                SET is_active=1, updated_at=?
+                WHERE business_id=? AND location_name='Россия'
+                  AND country_code='RU' AND language='ru'
+                  AND search_engine IN ('yandex','google')
+                  AND keyword IN ({placeholders})
+                """,
+                (now, business_ids.get("vibe-coding"), *vibe_phrases),
+            )
+            conn.execute(
+                "INSERT INTO serp_query_registry_migrations (migration_key, applied_at) VALUES (?, ?)",
+                (migration_key, now),
+            )
 
 
 def list_query_targets(
