@@ -158,3 +158,53 @@ def send_gmail_digest(
         "messages": 1,
         "recipient": settings["recipient"],
     }
+
+
+
+def _send_gmail_test_message(subject: str, body: str) -> dict[str, Any]:
+    """Send a standalone Gmail SMTP test message without touching SERP jobs."""
+    settings = _gmail_settings(os.environ)
+    if not settings["sender"] or not settings["password"] or not settings["recipient"]:
+        return {"status": "not_configured"}
+
+    message = EmailMessage()
+    message["From"] = settings["sender"]
+    message["To"] = settings["recipient"]
+    message["Subject"] = subject
+    message.set_content(body)
+
+    try:
+        with smtplib.SMTP_SSL(
+            settings["host"], settings["port"], timeout=20
+        ) as smtp:
+            smtp.login(settings["sender"], settings["password"])
+            refused = smtp.send_message(message)
+            if refused:
+                raise smtplib.SMTPRecipientsRefused(refused)
+    except (OSError, smtplib.SMTPException, ValueError) as exc:
+        return {
+            "status": "error",
+            "stage": "send",
+            "error_type": type(exc).__name__,
+        }
+    return {"status": "sent", "recipient": settings["recipient"]}
+
+
+def send_gmail_test_email() -> dict[str, Any]:
+    """Send the explicit Zmeelov Gmail delivery test; does not run SERP."""
+    sent_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    body = (
+        "Тестовое письмо от AI MEDIA PRO — Змеелов.\\n\\n"
+        "Gmail SMTP авторизация и отправка письма проверены.\\n"
+        "Это тестовое сообщение. SERP-опросчик не запускался.\\n"
+        f"Время отправки: {sent_at}\\n"
+    )
+    return _send_gmail_test_message("Змеелов — тест доставки Gmail", body)
+
+
+def send_gmail_test() -> dict[str, Any]:
+    """Backward-compatible Gmail test action used by the worker entry point."""
+    return _send_gmail_test_message(
+        "AI MEDIA PRO — тест Gmail",
+        "Тестовое письмо от Змеелова.\\nПроверка отправки Gmail прошла успешно.",
+    )
