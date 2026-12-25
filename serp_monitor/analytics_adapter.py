@@ -124,6 +124,9 @@ def _load_registry_rows(
     sources: dict[str, Any] = {
         "serp_rows": [], "audit_rows": [], "competitor_rows": [],
         "snapshot_headers": [], "snapshot_results": [], "owned_site_rows": [], "run_journal": [],
+        "owned_sites": [], "owned_page_rows": [], "competitor_page_rows": [],
+        "query_suggestion_rows": [], "serp_event_rows": [], "collection_issue_rows": [],
+        "event_classification_note": "",
         "business": None, "target": None, "site": None,
         "campaign_ids": [], "source_errors": [],
     }
@@ -145,6 +148,19 @@ def _load_registry_rows(
         if conn is None:
             sources["source_errors"].append("Локальное хранилище Змеелова не найдено.")
             return sources
+
+        try:
+            owned_sql = "SELECT site_id,business_id,url,label,is_active FROM serp_business_sites"
+            owned_params: list[Any] = []
+            if business_id is not None:
+                owned_sql += " WHERE business_id=?"
+                owned_params.append(int(business_id))
+            for raw_site in conn.execute(owned_sql, owned_params).fetchall():
+                site = dict(raw_site)
+                site["domain"] = _domain(site.get("url") or "")
+                sources["owned_sites"].append(site)
+        except sqlite3.OperationalError:
+            pass
 
         where: list[str] = []
         params: list[Any] = []
@@ -220,7 +236,7 @@ def _load_registry_rows(
             if snapshot_date_sql:
                 snapshot_where.append(snapshot_date_sql); snapshot_params.extend(snapshot_date_params)
             headers = conn.execute(
-                f"""SELECT h.* FROM serp_snapshot_headers h
+                f"""SELECT h.*, t.business_id FROM serp_snapshot_headers h
                     JOIN serp_query_targets t ON t.target_id=h.target_id
                     WHERE {" AND ".join(snapshot_where)}
                     ORDER BY h.captured_at DESC LIMIT ?""",
@@ -325,7 +341,22 @@ def _load_registry_rows(
                 row["issues"] = issues
                 row["recommendations"] = recommendations
                 row["relevance_score"] = report.get("relevance", {}).get("score", row.get("relevance_score"))
+                row["page_health"] = report.get("page_health") if isinstance(report.get("page_health"), dict) else {}
                 sources["audit_rows"].append(row)
+                if row["page_health"].get("level") in {"critical", "weak", "attention"}:
+                    sources["owned_page_rows"].append({
+                        "business_id": row.get("business_id"), "business_name": row.get("business_name"),
+                        "site_id": row.get("site_id"), "url": row.get("url"),
+                        "page_health": row["page_health"], "status": row.get("status"),
+                    })
+                for inner in report.get("internal_pages") or []:
+                    health = inner.get("page_health") if isinstance(inner.get("page_health"), dict) else {}
+                    if health.get("level") in {"critical", "weak", "attention"}:
+                        sources["owned_page_rows"].append({
+                            "business_id": row.get("business_id"), "business_name": row.get("business_name"),
+                            "site_id": row.get("site_id"), "url": inner.get("url"),
+                            "page_health": health, "status": inner.get("status"),
+                        })
         except sqlite3.OperationalError as exc:
             sources["source_errors"].append(f"Аудит сайтов: {type(exc).__name__}")
 
@@ -376,6 +407,66 @@ def _load_registry_rows(
                 sources["competitor_rows"].append(row)
         except sqlite3.OperationalError as exc:
             sources["source_errors"].append(f"Конкуренты: {type(exc).__name__}")
+
+        # Optional competitor-page audit history; absent before the first manual audit.
+        try:
+            page_where: list[str] = []
+            page_params: list[Any] = []
+            if business_id is not None:
+                page_where.append("t.business_id=?"); page_params.append(int(business_id))
+            if target_id is not None:
+                page_where.append("p.target_id=?"); page_params.append(int(target_id))
+            if keyword:
+                page_where.append("t.keyword=?"); page_params.append(str(keyword))
+            if region:
+                page_where.append("t.location_name=?"); page_params.append(str(region))
+            if search_engine:
+                page_where.append("t.search_engine=?"); page_params.append(str(search_engine).lower())
+            page_date_sql, page_date_params = _date_clause("p.checked_at", date_from, date_to)
+            if page_date_sql:
+                page_where.append(page_date_sql); page_params.extend(page_date_params)
+            page_sql = "WHERE " + " AND ".join(page_where) if page_where else ""
+            rows = conn.execute(
+                f"""SELECT p.*, t.business_id, t.keyword, t.location_name AS region, t.search_engine
+                    FROM serp_competitor_page_audit_pages p
+                    JOIN serp_query_targets t ON t.target_id=p.target_id
+                    {page_sql}
+                    ORDER BY p.checked_at DESC, p.audit_id DESC LIMIT ?""",
+                page_params + [max(1, min(int(limit), 5000))],
+            ).fetchall()
+            for raw in rows:
+                row = dict(raw)
+                row["report"] = _json_object(row.pop("report_json", "{}"))
+                sources["competitor_page_rows"].append(row)
+        except sqlite3.OperationalError:
+            pass
+
+        # Suggestions remain proposals; this adapter never activates them.
+        try:
+            suggestion_where = ["s.status='new'"]
+            suggestion_params: list[Any] = []
+            if business_id is not None:
+                suggestion_where.append("s.business_id=?"); suggestion_params.append(int(business_id))
+            if target_id is not None:
+                suggestion_where.append("s.source_target_id=?"); suggestion_params.append(int(target_id))
+            if keyword:
+                suggestion_where.append("s.keyword=?"); suggestion_params.append(str(keyword))
+            if region:
+                suggestion_where.append("s.location_name=?"); suggestion_params.append(str(region))
+            if search_engine:
+                suggestion_where.append("s.search_engine=?"); suggestion_params.append(str(search_engine).lower())
+            rows = conn.execute(
+                f"""SELECT s.* FROM serp_query_suggestions s
+                    WHERE {" AND ".join(suggestion_where)}
+                    ORDER BY s.evidence_score DESC, s.last_seen_at DESC LIMIT ?""",
+                suggestion_params + [max(1, min(int(limit), 500))],
+            ).fetchall()
+            for raw in rows:
+                row = dict(raw)
+                row["evidence"] = _json_object(row.pop("evidence_json", "{}"))
+                sources["query_suggestion_rows"].append(row)
+        except sqlite3.OperationalError:
+            pass
 
     # Neon is the shared archive when DATABASE_URL is configured. Local SQLite
     # remains the fallback and continues to own the editable project registry.
@@ -520,6 +611,116 @@ def _load_direct_rows(
     return direct_rows, search_query_rows, errors
 
 
+
+
+def _build_saved_serp_event_sources(sources: dict[str, Any], options: dict[str, Any]) -> None:
+    """Build facts and collection issues from already-loaded snapshot rows; read-only."""
+    from .serp_analytics import _classify_event_stream, _compare_pair
+
+    headers = sources.get("snapshot_headers") or []
+    results = sources.get("snapshot_results") or []
+    target_rows = options.get("targets") or []
+    businesses = options.get("businesses") or []
+    business_by_slug = {str(row.get("slug") or ""): int(row["business_id"]) for row in businesses}
+    targets_by_key = {
+        (str(row.get("keyword") or ""), str(row.get("location_name") or ""),
+         str(row.get("search_engine") or ""), int(row.get("business_id") or 0)): int(row["target_id"])
+        for row in target_rows
+    }
+    result_groups: dict[str, list[dict[str, Any]]] = {}
+    for raw in results:
+        item = dict(raw)
+        result_groups.setdefault(str(item.get("snapshot_id") or ""), []).append(item)
+
+    snapshots_by_target: dict[int, list[dict[str, Any]]] = {}
+    for raw in headers:
+        header = dict(raw)
+        metadata = header.get("metadata") if isinstance(header.get("metadata"), dict) else _json_object(header.get("metadata_json"))
+        business_id = header.get("business_id")
+        if business_id is None and header.get("business_slug"):
+            business_id = business_by_slug.get(str(header.get("business_slug")))
+        target_id = header.get("target_id")
+        if target_id is None:
+            target_id = targets_by_key.get((
+                str(header.get("query_text") or ""), str(header.get("location_name") or ""),
+                str(header.get("search_engine") or ""), int(business_id or 0),
+            ))
+        if target_id is None:
+            continue
+        reliability = str(header.get("reliability") or "")
+        if not reliability and str(header.get("provider") or "") == "chatgpt_assisted":
+            reliability = "unverified_assistant_observation"
+        snapshot_id = str(header.get("snapshot_id") or "")
+        snapshots_by_target.setdefault(int(target_id), []).append({
+            "snapshot_id": snapshot_id, "target_id": int(target_id),
+            "business_id": int(business_id or 0),
+            "captured_at": str(header.get("captured_at") or ""),
+            "provider": str(header.get("provider") or ""),
+            "status": str(header.get("status") or ""),
+            "reliability": reliability,
+            "query_text": str(header.get("query_text") or ""),
+            "organic_count": int(header.get("organic_count") or 0),
+            "ad_count": int(header.get("ad_count") or 0),
+            "metadata": metadata, "results": result_groups.get(snapshot_id, []),
+        })
+
+    runs_by_target: dict[int, list[dict[str, Any]]] = {}
+    for raw in sources.get("run_journal") or []:
+        run = dict(raw)
+        run["metadata"] = run.get("metadata") if isinstance(run.get("metadata"), dict) else _json_object(run.get("metadata_json"))
+        try:
+            run_target_id = int(run.get("target_id"))
+        except (TypeError, ValueError):
+            run_business_id = run.get("business_id")
+            if run_business_id is None and run.get("business_slug"):
+                run_business_id = business_by_slug.get(str(run.get("business_slug")))
+            run_target_id = targets_by_key.get((
+                str(run.get("query_text") or ""), str(run.get("location_name") or ""),
+                str(run.get("search_engine") or ""), int(run_business_id or 0),
+            ))
+        if run_target_id is None:
+            continue
+        runs_by_target.setdefault(int(run_target_id), []).append(run)
+    for run_target_id in runs_by_target:
+        snapshots_by_target.setdefault(run_target_id, [])
+
+    all_facts: list[dict[str, Any]] = []
+    all_issues: list[dict[str, Any]] = []
+    notes: list[str] = []
+    for target_id, snapshots in snapshots_by_target.items():
+        target_info = next((row for row in target_rows if int(row.get("target_id") or 0) == target_id), {})
+        business_id = int((snapshots[0].get("business_id") if snapshots else None) or target_info.get("business_id") or 0)
+        owned_sites = [{
+            "site_id": int(site["site_id"]), "url": site.get("url") or "",
+            "domain": site.get("domain") or _domain(site.get("url") or ""),
+        } for site in sources.get("owned_sites") or []
+            if int(site.get("business_id") or 0) == business_id]
+        measured = [
+            row for row in snapshots
+            if row.get("status") == "success" and row.get("reliability") == "provider_measured"
+        ]
+        measured.sort(key=lambda row: str(row.get("captured_at") or ""))
+        comparisons = []
+        skipped = []
+        for index in range(1, len(measured)):
+            older, newer = measured[index - 1], measured[index]
+            if str(older.get("provider") or "") != str(newer.get("provider") or ""):
+                skipped.append({"reason": "provider_changed"})
+                continue
+            comparisons.append(_compare_pair(older, newer, owned_sites))
+        classification = _classify_event_stream(
+            comparisons, runs_by_target.get(target_id, []), skipped, len(measured)
+        )
+        all_facts.extend(classification.get("factual_changes") or [])
+        all_issues.extend(classification.get("collection_issues") or [])
+        if classification.get("comparison_note"):
+            notes.append(classification["comparison_note"])
+
+    sources["serp_event_rows"] = all_facts
+    sources["collection_issue_rows"] = all_issues
+    sources["event_classification_note"] = "; ".join(dict.fromkeys(notes))
+
+
 def collect_analytics_sources(
     db_path: str | Path,
     *,
@@ -546,6 +747,7 @@ def collect_analytics_sources(
     data["direct_rows"] = direct_rows if not keyword else search_query_rows
     data["search_query_rows"] = search_query_rows
     data["source_errors"].extend(report_errors)
+    _build_saved_serp_event_sources(data, _read_registry_options(db_path))
     data["source_counts"] = {
         "serp_storage": data.get("serp_storage", "sqlite_local"),
         "serp": len(data["serp_rows"]),
@@ -567,6 +769,11 @@ def collect_analytics_sources(
             or "unverified_assistant" in str(row.get("rank_reliability") or "").lower()
         ),
         "search_queries": len(search_query_rows),
+        "weak_owned_pages": len(data["owned_page_rows"]),
+        "competitor_page_audits": len(data["competitor_page_rows"]),
+        "query_suggestions": len(data["query_suggestion_rows"]),
+        "factual_serp_events": len(data["serp_event_rows"]),
+        "collection_issues": len(data["collection_issue_rows"]),
     }
     return data
 
@@ -612,11 +819,17 @@ def analyze_from_stores(
         direct_rows=sources["direct_rows"],
         audit_rows=sources["audit_rows"],
         competitor_rows=sources["competitor_rows"],
+        serp_event_rows=sources["serp_event_rows"],
+        owned_page_rows=sources["owned_page_rows"],
+        competitor_page_rows=sources["competitor_page_rows"],
+        query_suggestion_rows=sources["query_suggestion_rows"],
+        collection_issue_rows=sources["collection_issue_rows"],
     )
     result.data_quality["source_counts"] = dict(sources["source_counts"])
     result.data_quality["owned_site_positions"] = len(sources["owned_site_rows"])
     result.data_quality["full_serp_snapshot_results"] = len(sources["snapshot_results"])
     result.data_quality["serp_run_journal_entries"] = len(sources["run_journal"])
+    result.data_quality["event_classification_note"] = sources.get("event_classification_note", "")
     result.data_quality["serp_storage"] = sources.get("serp_storage", "sqlite_local")
     result.data_quality["source_errors"] = list(sources["source_errors"])
     result.data_quality["direct_report_type"] = "search_query_detail" if keyword else "campaign_summary"
@@ -761,9 +974,28 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             ("owned_site_positions", "Позиции собственных сайтов"),
             ("assisted_owned_site_observations", "GPT-наблюдения по своим сайтам"),
             ("serp_runs", "Журнал запусков SERP"),
+            ("weak_owned_pages", "Слабые страницы своих сайтов"),
+            ("competitor_page_audits", "Аудиты страниц конкурентов"),
+            ("query_suggestions", "Новые фразы-кандидаты"),
+            ("factual_serp_events", "Фактические изменения SERP"),
+            ("collection_issues", "Проблемы получения данных"),
         ]],
         use_container_width=True, hide_index=True,
     )
+    if result.explanations:
+        st.markdown("#### Возможные причины изменений (гипотезы)")
+        st.dataframe([{
+            "Сайт": row.get("subject"), "Событие": row.get("event_type"),
+            "Возможные факторы": row.get("possible_factors"),
+            "Уверенность": row.get("confidence"), "Ограничение": row.get("note"),
+        } for row in result.explanations], use_container_width=True, hide_index=True)
+    if result.action_plan:
+        st.markdown("#### Приоритетный план SEO-работ")
+        st.dataframe([{
+            "Приоритет": row.get("priority"), "Задача": row.get("task"),
+            "Основание": row.get("reason"), "Доказательства": row.get("evidence"),
+            "Подтверждение": "Требуется",
+        } for row in result.action_plan], use_container_width=True, hide_index=True)
     if result.findings:
         st.markdown("#### Выводы и рекомендации")
         st.dataframe(

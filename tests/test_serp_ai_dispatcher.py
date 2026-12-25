@@ -36,6 +36,42 @@ def test_dispatcher_calls_only_explicitly_enabled_provider():
     assert result["external_api_called"] is True and len(called) == 1
 
 
+
+
+def test_ai_analyst_prioritizes_owned_top10_loss_and_builds_hypotheses_and_plan():
+    result = analyze_dataset(
+        context=AnalysisContext(project_name="ArmavirteleRemont"),
+        serp_event_rows=[{
+            "event_type": "owned_site_left_top10", "subject": "armavirteleremont.ru",
+            "old_position": 5, "new_position": 11, "is_factual": True,
+            "older_snapshot_id": "old", "newer_snapshot_id": "new",
+        }],
+        owned_page_rows=[{
+            "business_name": "Армавиртелеремонт", "url": "https://armavirteleremont.ru/",
+            "page_health": {"level": "weak", "score": 45, "issues": ["Не найден H1.", "Мало текстового содержания."]},
+        }],
+        competitor_page_rows=[{
+            "status": "ok", "competitor_domain": "competitor.example",
+            "page_url": "https://competitor.example/service",
+            "report": {"analysis": {"score": 85, "matched_terms": ["ремонт", "телевизоров"]}},
+        }],
+        query_suggestion_rows=[{
+            "status": "new", "keyword": "ремонт матриц телевизоров",
+            "evidence_score": 65, "distinct_domains": 3,
+        }],
+        collection_issue_rows=[{"event_type": "incomplete_collection", "is_factual": False}],
+    )
+    assert any(item["code"] == "owned_site_left_top10" for item in result.findings)
+    assert any(item["code"] == "owned_page_weak" for item in result.findings)
+    assert any(item["code"] == "competitor_page_strength" for item in result.findings)
+    assert any(item["code"] == "new_query_opportunities" for item in result.findings)
+    assert any(item["code"] == "serp_collection_quality" for item in result.findings)
+    assert result.explanations[0]["confidence"] == "гипотеза, не доказанная причина"
+    assert result.action_plan[0]["priority"] == "P1"
+    assert all(item["requires_user_approval"] for item in result.action_plan)
+    assert result.dispatcher["external_api_called"] is False
+    assert result.dispatcher["paid_route_used"] is False
+
 def test_missing_direct_metrics_remain_unknown():
     result = analyze_dataset(
         context=AnalysisContext(),
