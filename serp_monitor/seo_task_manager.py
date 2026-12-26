@@ -374,15 +374,15 @@ def update_seo_task_status(
             UPDATE serp_seo_tasks
             SET status=?, updated_at=?,
                 started_at=CASE WHEN ?!='' THEN ? ELSE started_at END,
-                completed_at=CASE WHEN ?='done' THEN ? WHEN ?='in_progress' THEN '' ELSE completed_at END,
-                outcome_status=CASE WHEN ? IN ('done','rejected') THEN ? ELSE outcome_status END,
+                completed_at=CASE WHEN ?='done' THEN ? WHEN ? IN ('open','in_progress') THEN '' ELSE completed_at END,
+                outcome_status=CASE WHEN ? IN ('done','rejected') THEN ? WHEN ? IN ('open','in_progress') THEN 'not_started' ELSE outcome_status END,
                 notes=CASE WHEN ?!='' THEN ? ELSE notes END
             WHERE task_id=?
             """,
             (
                 desired, now, started_at, started_at,
                 desired, completed_at, desired,
-                desired, outcome_status, str(notes or "").strip(), str(notes or "").strip(),
+                desired, outcome_status, desired, str(notes or "").strip(), str(notes or "").strip(),
                 str(task_id),
             ),
         )
@@ -517,7 +517,7 @@ def render_seo_task_manager(
         hide_index=True,
     )
     task_map = {
-        f"{item['priority']} · {item['status']} · {item['title'][:110]}": item
+        f"{item['priority']} · {item['status']} · {item['title'][:100]} · #{item['task_id'][:6]}": item
         for item in tasks
     }
     selected_label = st.selectbox(
