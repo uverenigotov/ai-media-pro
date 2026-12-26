@@ -16,8 +16,9 @@ from .scheduler_registry import load_scheduler_registry, restore_scheduler_regis
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-DEFAULT_MAX_REQUESTS_PER_CYCLE = 11
-DEFAULT_MAX_REQUESTS_PER_DAY = 22
+# Deprecated compatibility constants; runtime limits are calculated from budget and active targets.
+DEFAULT_MAX_REQUESTS_PER_CYCLE = 0
+DEFAULT_MAX_REQUESTS_PER_DAY = 0
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
 DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB = 25.0
 # Shared conservative ceiling for combined Google XML + Yandex Live XMLstock usage.
@@ -933,6 +934,7 @@ def run_scheduled_cycle(
             yandex_cost_per_1000_rub=settings["xmlstock_cost_per_1000_rub"],
             google_cost_per_1000_rub=settings["xmlstock_google_cost_per_1000_rub"],
             approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+            assignments_available=False,
         )
         report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
 
