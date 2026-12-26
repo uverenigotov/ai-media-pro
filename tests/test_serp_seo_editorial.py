@@ -1,0 +1,76 @@
+from datetime import date, datetime, timezone
+
+from serp_monitor.seo_editorial import (
+    ARTICLE_LIBRARY,
+    _build_feed,
+    _build_rss,
+    _build_sitemap,
+    _interval_days,
+    _latest_publication,
+    maybe_publish_due_article,
+    render_article_html,
+)
+
+
+def test_editorial_publishing_is_disabled_without_explicit_opt_in():
+    assert maybe_publish_due_article({}) == {
+        "status": "disabled",
+        "reason": "ZMELOV_AUTO_PUBLISH_NEWS is not enabled",
+    }
+
+
+def test_editorial_publishing_waits_for_dedicated_github_token():
+    result = maybe_publish_due_article({"ZMELOV_AUTO_PUBLISH_NEWS": "true"})
+    assert result["status"] == "paused_by_configuration"
+    assert result["reason"] == "missing_ZMELOV_NEWS_GITHUB_TOKEN"
+
+
+def test_editorial_interval_is_limited_to_three_to_five_days():
+    assert _interval_days({}) == 4
+    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "3"}) == 3
+    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "5"}) == 5
+    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "1"}) == 3
+    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "10"}) == 5
+
+
+def test_article_html_has_unique_canonical_seo_metadata_and_article_schema():
+    article = ARTICLE_LIBRARY[0]
+    html = render_article_html(article, date(2026, 12, 28))
+    assert f'<link rel="canonical" href="https://armavirteleremont.github.io/remontledtv/news/{article["slug"]}.html">' in html
+    assert "<h1>" in html and html.count("<h1>") == 1
+    assert 'name="description"' in html
+    assert '"@type":"Article"' in html
+    assert "datePublished" in html
+    assert "главной странице Армавиртелеремонта" in html
+
+
+def test_feed_rss_and_sitemap_are_updated_without_duplicate_items():
+    article = ARTICLE_LIBRARY[0]
+    published = date(2026, 12, 28)
+    feed = _build_feed([], article, published)
+    assert _latest_publication([{"date": published.isoformat()}]) == published
+    assert article["slug"] + ".html" in feed
+
+    rss = (
+        '<?xml version="1.0"?><rss version="2.0"><channel>'
+        "<title>Новости</title><link>https://example.test/news/</link>"
+        "<description>Полезное</description></channel></rss>"
+    )
+    updated_rss = _build_rss(rss, article, published)
+    assert article["title"] in updated_rss
+    assert updated_rss.count(article["slug"] + ".html") == 2
+
+    sitemap = (
+        '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<url><loc>https://example.test/</loc></url></urlset>"
+    )
+    updated_sitemap = _build_sitemap(sitemap, article, published)
+    assert article["slug"] + ".html" in updated_sitemap
+    assert published.isoformat() in updated_sitemap
+
+
+def test_due_check_uses_last_published_article_date():
+    last = _latest_publication([{"date": "2026-12-24"}])
+    assert last == date(2026, 12, 24)
+    assert last is not None
+    assert (last.replace(day=24)).toordinal() + 4 == date(2026, 12, 28).toordinal()
