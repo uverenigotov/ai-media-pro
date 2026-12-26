@@ -963,7 +963,16 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
                     date_to=period_to.isoformat() if period_to else None,
                 )
             task_summary = {"created": 0, "refreshed": 0, "total_candidates": 0}
+            outcome_summary = {"checked": 0, "updated": 0}
             if business_id is not None and site_id is not None:
+                from .seo_task_manager import refresh_seo_task_outcomes
+                outcome_summary = refresh_seo_task_outcomes(
+                    db_path,
+                    business_id=int(business_id),
+                    site_id=int(site_id),
+                    target_id=target_id,
+                    position_history=sources.get("serp_rows") or [],
+                )
                 from .seo_task_manager import prepare_seo_tasks
                 selected_business = next(
                     (item for item in businesses if int(item["business_id"]) == int(business_id)),
@@ -999,6 +1008,7 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
                 "result": result, "source_counts": sources["source_counts"],
                 "source_errors": sources["source_errors"],
                 "task_summary": task_summary,
+                "outcome_summary": outcome_summary,
                 "filter_key": current_filter_key,
             }
 
@@ -1017,6 +1027,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             f"Автоматически подготовлено SEO-задач: {task_summary.get('created', 0)} новых, "
             f"{task_summary.get('refreshed', 0)} актуализировано. "
             "Задачи сохранены локально; сайт не изменялся."
+        )
+    outcome_summary = saved.get("outcome_summary") or {}
+    if outcome_summary.get("updated"):
+        st.caption(
+            f"Обновлён контроль результата для {outcome_summary['updated']} выполненных SEO-задач "
+            "по новым измеренным SERP-данным."
         )
     st.markdown("#### Сводка")
     st.write(result.summary)
