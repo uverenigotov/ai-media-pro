@@ -510,7 +510,7 @@ def maybe_publish_due_article(
     feed_text, _ = read_github_page_file(targets["feed"], token=token)
     feed_items = _parse_feed(feed_text)
     last_date = _latest_publication(feed_items)
-    if last_date and today < last_date + timedelta(days=interval) and not force:
+    if last_date:
         due_date = last_date + timedelta(days=interval)
         latest = max(feed_items, key=lambda item: str(item.get("date") or ""))
         latest_url = str(latest.get("url") or "")
@@ -521,14 +521,24 @@ def maybe_publish_due_article(
             )
             if latest_url and latest.get("seo_title") else None
         )
-        return {
-            "status": "verification_pending" if public_ok is False else "not_due",
-            "last_publication": last_date.isoformat(),
-            "next_due_date": due_date.isoformat(),
-            "interval_days": interval,
-            "days_until_due": (due_date - today).days,
-            "latest_public_article_verified": public_ok,
-        }
+        if public_ok is False:
+            return {
+                "status": "verification_pending",
+                "last_publication": last_date.isoformat(),
+                "next_due_date": due_date.isoformat(),
+                "interval_days": interval,
+                "days_until_due": max(0, (due_date - today).days),
+                "latest_public_article_verified": False,
+            }
+        if today < due_date and not force:
+            return {
+                "status": "not_due",
+                "last_publication": last_date.isoformat(),
+                "next_due_date": due_date.isoformat(),
+                "interval_days": interval,
+                "days_until_due": (due_date - today).days,
+                "latest_public_article_verified": public_ok,
+            }
 
     published_slugs = {
         str(item.get("url") or "").rsplit("/", 1)[-1].removesuffix(".html")
