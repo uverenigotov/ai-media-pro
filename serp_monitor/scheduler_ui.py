@@ -36,7 +36,78 @@ def load_scheduler_reports(db_path: str | Path, limit: int = 10) -> list[dict[st
     return reports
 
 
+def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any] | None:
+    """Display a dynamic forecast without changing the approved execution budget."""
+    from .budget_planner import calculate_monitoring_plan
+    from .business_registry import list_business_sites
+    from .query_registry import list_query_targets
+    from .site_management import list_site_query_assignments
+    from .scheduler import scheduler_settings
+
+    try:
+        targets = list_query_targets(db_path, include_inactive=False)
+        sites = list_business_sites(db_path, include_inactive=True)
+        assignments = list_site_query_assignments(db_path)
+        settings = scheduler_settings()
+        plan = calculate_monitoring_plan(
+            targets, sites, assignments,
+            checks_per_day=settings["checks_per_day"],
+            yandex_cost_per_1000_rub=settings["xmlstock_cost_per_1000_rub"],
+            google_cost_per_1000_rub=settings["xmlstock_google_cost_per_1000_rub"],
+            approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+        )
+    except Exception as exc:
+        st.caption(f"Прогноз покрытия временно недоступен: {type(exc).__name__}.")
+        return None
+
+    st.markdown("#### План покрытия и прогноз расходов")
+    columns = st.columns(4)
+    columns[0].metric("Активных сайтов", plan["active_sites"])
+    columns[1].metric("Целей в плане", plan["active_targets_in_plan"])
+    columns[2].metric("Запросов в сутки", plan["daily_requests_full_coverage"])
+    columns[3].metric("Полный прогноз в месяц", f"{plan['monthly_cost_rub']:.2f} ₽")
+    st.caption(
+        f"Полный охват: {plan['checks_per_day']} проверки в сутки для каждой цели · "
+        f"Google: {plan['google_targets']} · Яндекс: {plan['yandex_targets']} · "
+        f"Прогноз в день: {plan['daily_cost_rub']:.3f} ₽."
+    )
+    if plan["unassigned_active_targets"]:
+        st.warning(
+            f"Активных целей без привязки к активному сайту: {plan['unassigned_active_targets']}. "
+            "Их нужно проверить в реестре до включения в полный охват."
+        )
+    if not plan["full_coverage_within_approved_budget"]:
+        st.warning(
+            f"Текущий разрешённый предел: {plan['approved_daily_budget_rub']:.3f} ₽/сутки. "
+            f"Для полного охвата требуется примерно {plan['daily_cost_rub']:.3f} ₽/сутки; "
+            f"разница — {plan['daily_budget_gap_rub']:.3f} ₽/сутки. "
+            f"При текущем пределе расчётное покрытие — {plan['coverage_within_approved_budget_percent']:.1f}%."
+        )
+    st.caption(
+        "Это прогноз, а не запуск запросов. Лимит расходов не увеличивается, расписание и настройки провайдера не меняются. "
+        + plan["assumption"]
+    )
+    if plan["per_business"]:
+        st.dataframe(
+            [
+                {
+                    "Проект": row["business"],
+                    "Активных целей": row["active_targets"],
+                    "Google": row["google_targets"],
+                    "Яндекс": row["yandex_targets"],
+                    "Запросов/сутки": row["daily_requests"],
+                    "Прогноз ₽/сутки": round(row["daily_cost_rub"], 3),
+                }
+                for row in plan["per_business"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    return plan
+
+
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
+    render_monitoring_budget_plan(st, db_path)
     st.markdown("#### Автоматические отчёты SERP")
     reports = load_scheduler_reports(db_path, limit=limit)
     if not reports:

@@ -7,6 +7,8 @@ from pathlib import Path
 
 from serp_monitor.business_registry import list_business_sites, list_businesses
 from serp_monitor.query_registry import list_query_targets, save_position_snapshot
+from serp_monitor.scheduler import select_active_assigned_targets
+from serp_monitor.site_management import ensure_site_management_schema
 from serp_monitor.scheduler_registry import (
     _registry_payload,
     _sync_action,
@@ -213,6 +215,61 @@ class SchedulerRegistryTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(assignment_count, len(payload["assignments"]))
         self.assertEqual(common_count, len(payload["common_queries"]))
+
+    def test_worker_filters_targets_using_remapped_local_registry_ids(self):
+        remote_payload = build_scheduler_registry(self.source_db)
+        ensure_site_management_schema(self.worker_db)
+        # Occupy the original local IDs with inactive legacy target keys. The
+        # restored remote natural keys will receive different local IDs.
+        with sqlite3.connect(self.worker_db) as conn:
+            conn.execute(
+                "UPDATE serp_query_targets SET keyword='legacy-' || keyword, is_active=0"
+            )
+
+        restore_scheduler_registry(remote_payload, self.worker_db)
+        incorrectly_filtered = select_active_assigned_targets(remote_payload, self.worker_db)
+        local_payload = build_scheduler_registry(self.worker_db)
+        correctly_filtered = select_active_assigned_targets(local_payload, self.worker_db)
+
+        active_business_ids = {
+            int(row["business_id"]) for row in remote_payload["businesses"]
+            if int(row["is_active"]) == 1
+        }
+        active_site_ids = {
+            int(row["site_id"]) for row in remote_payload["sites"]
+            if int(row["is_active"]) == 1 and int(row["business_id"]) in active_business_ids
+        }
+        assigned_remote_target_ids = {
+            int(row["target_id"]) for row in remote_payload["assignments"]
+            if int(row["site_id"]) in active_site_ids
+        }
+        remote_slug_by_id = {
+            int(row["business_id"]): str(row["slug"])
+            for row in remote_payload["businesses"]
+        }
+        local_slug_by_id = {
+            int(row["business_id"]): str(row["slug"])
+            for row in local_payload["businesses"]
+        }
+        expected = {
+            (remote_slug_by_id[int(row["business_id"])], row["keyword"], row["search_engine"])
+            for row in remote_payload["targets"]
+            if int(row["is_active"]) == 1
+            and int(row["business_id"]) in active_business_ids
+            and int(row["target_id"]) in assigned_remote_target_ids
+        }
+        actual = {
+            (local_slug_by_id[int(row["business_id"])], row["keyword"], row["search_engine"])
+            for row in correctly_filtered
+        }
+        wrong = {
+            (local_slug_by_id[int(row["business_id"])], row["keyword"], row["search_engine"])
+            for row in incorrectly_filtered
+        }
+        self.assertTrue(expected.issubset(actual))
+        self.assertNotEqual(wrong, expected)
+        self.assertFalse(any(keyword.startswith("legacy-") for _, keyword, _ in actual))
+        self.assertGreater(len(correctly_filtered), len(incorrectly_filtered))
 
     def test_sync_direction_restores_remote_when_local_state_is_missing(self):
         self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")

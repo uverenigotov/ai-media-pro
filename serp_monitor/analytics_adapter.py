@@ -91,9 +91,28 @@ def _domain(value: str) -> str:
     raw = str(value or "").strip()
     if not raw:
         return ""
-    parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
-    host = (parsed.hostname or "").lower().rstrip(".")
+    try:
+        parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").rstrip(".")
+        host = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return ""
     return host[4:] if host.startswith("www.") else host
+
+
+def _domain_matches(domain: str, registered_domain: str) -> bool:
+    return bool(domain and registered_domain and (
+        domain == registered_domain or domain.endswith("." + registered_domain)
+    ))
+
+
+def _owned_site_match(domain: str, owned_sites: list[dict[str, Any]], business_id: int) -> dict[str, Any] | None:
+    for site in owned_sites:
+        if int(site.get("business_id") or 0) != int(business_id):
+            continue
+        if _domain_matches(domain, str(site.get("domain") or _domain(site.get("url") or ""))):
+            return site
+    return None
 
 
 def _date_clause(column: str, date_from: str | None, date_to: str | None) -> tuple[str, list[Any]]:
@@ -205,13 +224,26 @@ def _load_registry_rows(
                 row = dict(raw)
                 metadata = _json_object(row.pop("metadata_json", "{}"))
                 row["rank_reliability"] = metadata.get("rank_reliability", "")
-                row["is_owned"] = bool(metadata.get("is_owned", False))
+                row["is_owned"] = metadata.get("is_owned")
                 row["site_id"] = metadata.get("site_id")
                 row["metadata"] = metadata
+                result_domain = _domain(row.get("url") or "")
+                matched_site = _owned_site_match(
+                    result_domain, sources["owned_sites"], int(row.get("business_id") or 0)
+                )
+                if matched_site:
+                    # The current project registry is authoritative when a historical
+                    # snapshot predates the site's registration or used a stale flag.
+                    row["is_owned"] = True
+                    row["site_id"] = int(matched_site["site_id"])
+                elif sources["owned_sites"] and row["is_owned"] is None:
+                    # With a known project domain registry, non-matching results are
+                    # competitors, not legacy company positions.
+                    row["is_owned"] = False
                 if site_id is not None:
                     selected_site = sources["site"] or {}
                     selected_domain = _domain(selected_site.get("url", ""))
-                    if selected_domain and _domain(row.get("url", "")) != selected_domain:
+                    if selected_domain and not _domain_matches(result_domain, selected_domain):
                         continue
                 sources["serp_rows"].append(row)
         except sqlite3.OperationalError as exc:
@@ -854,11 +886,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         st.info("Реестр Змеелова пока не содержит данных для анализа.")
         return
 
-    project_labels = {"Все проекты": None}
-    project_labels.update({
+    project_labels = {
         f"{item['name']} · {item['region'] or 'регион не указан'}": int(item["business_id"])
         for item in businesses if item.get("is_active", 1)
-    })
+    }
+    # Keep projects isolated by default; the cross-project view is an explicit choice.
+    project_labels["Все проекты"] = None
     selected_project = st.selectbox("Проект / бизнес", list(project_labels), key="zmeelov_ai_project")
     business_id = project_labels[selected_project]
     project_targets = [item for item in targets if business_id is None or int(item["business_id"]) == business_id]
@@ -911,6 +944,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
     else:
         period_from = period_to = period
 
+    current_filter_key = (
+        business_id, target_id, site_id, keyword, region, search_engine,
+        period_from.isoformat() if period_from else None,
+        period_to.isoformat() if period_to else None,
+    )
+
     if st.button("Собрать анализ из хранилищ", key="zmeelov_ai_run", type="primary"):
         if period_from and period_to and period_from > period_to:
             st.warning("Начальная дата не может быть позже конечной.")
@@ -923,17 +962,78 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
                     date_from=period_from.isoformat() if period_from else None,
                     date_to=period_to.isoformat() if period_to else None,
                 )
+            task_summary = {"created": 0, "refreshed": 0, "total_candidates": 0}
+            outcome_summary = {"checked": 0, "updated": 0}
+            if business_id is not None and site_id is not None:
+                from .seo_task_manager import refresh_seo_task_outcomes
+                outcome_summary = refresh_seo_task_outcomes(
+                    db_path,
+                    business_id=int(business_id),
+                    site_id=int(site_id),
+                    target_id=target_id,
+                    position_history=sources.get("serp_rows") or [],
+                )
+                from .seo_task_manager import prepare_seo_tasks
+                selected_business = next(
+                    (item for item in businesses if int(item["business_id"]) == int(business_id)),
+                    None,
+                )
+                selected_site = next(
+                    (item for item in project_sites if int(item["site_id"]) == int(site_id)),
+                    None,
+                )
+                selected_target_row = next(
+                    (item for item in targets if target_id is not None and int(item["target_id"]) == int(target_id)),
+                    None,
+                )
+                if selected_business and selected_site:
+                    task_summary = prepare_seo_tasks(
+                        db_path,
+                        business=selected_business,
+                        site=selected_site,
+                        target=selected_target_row,
+                        brief={
+                            "page_url": selected_site["url"],
+                            "keyword": keyword or "",
+                            "position_history": sources.get("serp_rows") or [],
+                            "expected_effect": (
+                                "Действия сформированы по сохранённым данным Змеелова. "
+                                "Любое изменение сайта требует отдельного подтверждения; "
+                                "эффект проверяется последующими измеренными SERP-снимками."
+                            ),
+                        },
+                        action_plan=result.action_plan,
+                    )
             st.session_state["zmeelov_ai_dispatcher_result"] = {
                 "result": result, "source_counts": sources["source_counts"],
                 "source_errors": sources["source_errors"],
+                "task_summary": task_summary,
+                "outcome_summary": outcome_summary,
+                "filter_key": current_filter_key,
             }
 
     saved = st.session_state.get("zmeelov_ai_dispatcher_result")
     if not saved:
-        st.info("Выберите фильтры и нажмите «Собрать анализ из хранилищ».")
+        st.info("Выберите проект и фильтры, затем нажмите «Собрать анализ из хранилищ».")
+        return
+    if saved.get("filter_key") != current_filter_key:
+        st.info("Фильтры изменились. Запустите анализ заново, чтобы не смешивать данные разных проектов.")
         return
     result = saved["result"]
     metrics = result.metrics
+    task_summary = saved.get("task_summary") or {}
+    if task_summary.get("total_candidates"):
+        st.caption(
+            f"Автоматически подготовлено SEO-задач: {task_summary.get('created', 0)} новых, "
+            f"{task_summary.get('refreshed', 0)} актуализировано. "
+            "Задачи сохранены локально; сайт не изменялся."
+        )
+    outcome_summary = saved.get("outcome_summary") or {}
+    if outcome_summary.get("updated"):
+        st.caption(
+            f"Обновлён контроль результата для {outcome_summary['updated']} выполненных SEO-задач "
+            "по новым измеренным SERP-данным."
+        )
     st.markdown("#### Сводка")
     st.write(result.summary)
     for columns, items in [
@@ -958,6 +1058,29 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
     own_columns[0].metric("Наблюдений собственных сайтов", metrics.get("owned_site_position_count", 0))
     own_average = metrics.get("owned_site_average_position")
     own_columns[1].metric("Средняя позиция собственных сайтов", own_average if own_average is not None else "—")
+
+    visibility_strategy = result.dispatcher.get("owned_visibility_strategy")
+    if visibility_strategy:
+        st.markdown("#### Стратегическая цель: два собственных сайта в ТОП-10")
+        st.caption(visibility_strategy["goal"])
+        strategy_metrics = visibility_strategy["metrics"]
+        strategy_columns = st.columns(3)
+        strategy_columns[0].metric("Запросов проверено", strategy_metrics["queries_analyzed"])
+        strategy_columns[1].metric("Два сайта в ТОП-10", strategy_metrics["queries_with_two_owned_sites_top10"])
+        strategy_columns[2].metric("Позиции 2 и 3", strategy_metrics["queries_with_preferred_positions_2_3"])
+        if visibility_strategy["opportunities"]:
+            st.dataframe([{
+                "Запрос": item["keyword"],
+                "Регион": item["region"],
+                "Поиск": item["search_engine"].upper(),
+                "Собственных сайтов в ТОП-10": item["owned_top10_count"],
+                "Позиции": ", ".join(str(value) for value in item["owned_positions"]) or "—",
+                "Статус": item["status"],
+                "Приоритет": item["priority"],
+                "Следующий шаг": item["recommended_action"],
+            } for item in visibility_strategy["opportunities"]], use_container_width=True, hide_index=True)
+        for limitation in visibility_strategy["limitations"]:
+            st.caption("Ограничение: " + limitation)
 
     st.markdown("#### Источники данных")
     counts = saved["source_counts"]

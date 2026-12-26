@@ -12,12 +12,13 @@ from zoneinfo import ZoneInfo
 
 from .competitor_monitor import scan_competitor_target
 from .neon_history import _target_key, ensure_neon_serp_schema
-from .scheduler_registry import load_scheduler_registry, restore_scheduler_registry
+from .scheduler_registry import build_scheduler_registry, load_scheduler_registry, restore_scheduler_registry
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-DEFAULT_MAX_REQUESTS_PER_CYCLE = 11
-DEFAULT_MAX_REQUESTS_PER_DAY = 22
+# Deprecated compatibility constants; runtime limits are calculated from budget and active targets.
+DEFAULT_MAX_REQUESTS_PER_CYCLE = 0
+DEFAULT_MAX_REQUESTS_PER_DAY = 0
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
 DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB = 25.0
 # Shared conservative ceiling for combined Google XML + Yandex Live XMLstock usage.
@@ -75,15 +76,20 @@ def xmlstock_stop_reason(exc: Exception) -> str | None:
 def scheduler_settings(env: Any = None) -> dict[str, Any]:
     source = env if env is not None else os.environ
     getter = source.get
+    requested_budget = _nonnegative_float(
+        getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+        DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+    )
+    allow_budget_increase = str(
+        getter("ZMELOV_ALLOW_HIGHER_XMLSTOCK_BUDGET") or ""
+    ).strip().lower() in {"1", "true", "yes"}
+    approved_budget = (
+        requested_budget
+        if allow_budget_increase
+        else min(requested_budget, DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB)
+    )
     return {
-        "max_requests_per_cycle": min(
-            _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_CYCLE"), DEFAULT_MAX_REQUESTS_PER_CYCLE),
-            DEFAULT_MAX_REQUESTS_PER_CYCLE,
-        ),
-        "max_requests_per_day": min(
-            _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_DAY"), DEFAULT_MAX_REQUESTS_PER_DAY),
-            DEFAULT_MAX_REQUESTS_PER_DAY,
-        ),
+        "checks_per_day": _positive_int(getter("ZMELOV_CHECKS_PER_DAY"), 2),
         "xmlstock_cost_per_1000_rub": max(
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
             _positive_float(
@@ -98,13 +104,7 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
                 DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB,
             ),
         ),
-        "xmlstock_daily_budget_rub": min(
-            _nonnegative_float(
-                getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
-                DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
-            ),
-            DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
-        ),
+        "xmlstock_daily_budget_rub": approved_budget,
         "competitor_alert_min_shift": _positive_int(
             getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
         ),
@@ -120,14 +120,64 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
 
 
 def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
-    """Keep SerpApi's free 250/month plan evenly below its monthly cap."""
+    """Apply provider-specific free-tier limits to a dynamically calculated cycle budget."""
     from .serp_providers import get_google_provider_name
 
+    limit = max(0, int(configured_limit))
+    if limit <= 0:
+        return 0
     provider = get_google_provider_name(env)
     if provider == "serpapi" and str(env.get("SERPAPI_API_KEY") or "").strip():
-        # Four paired targets per cycle yield at most eight Google searches per day.
-        return min(max(1, int(configured_limit)), 8)
-    return max(1, int(configured_limit))
+        # Keep the existing free-tier pacing: at most eight total target requests per cycle.
+        return min(limit, 8)
+    return limit
+
+
+def budget_limited_cycle_request_limit(
+    targets: list[dict[str, Any]], settings: dict[str, Any], env: Any
+) -> int:
+    """Calculate the cycle cap from active goals, provider price, frequency and approved spend."""
+    from .serp_providers import get_google_provider_name, get_yandex_provider_name
+
+    if not targets:
+        return 0
+    checks_per_day = max(1, int(settings.get("checks_per_day") or 2))
+    daily_budget = max(0.0, float(settings.get("xmlstock_daily_budget_rub") or 0.0))
+    yandex_provider = get_yandex_provider_name(env)
+    google_provider = get_google_provider_name(env)
+    allow_yandex_search_api = str(
+        env.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or ""
+    ).strip().lower() in {"1", "true", "yes"}
+    if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
+        yandex_provider = "xmlstock"
+    request_costs = []
+    for target in targets:
+        engine = str(target.get("search_engine") or "").lower()
+        provider = google_provider if engine == "google" else yandex_provider
+        if provider == "xmlstock":
+            price = (
+                float(settings.get("xmlstock_google_cost_per_1000_rub") or 0.0)
+                if engine == "google"
+                else float(settings.get("xmlstock_cost_per_1000_rub") or 0.0)
+            )
+            request_costs.append(max(0.0, price) / 1000.0)
+        else:
+            request_costs.append(0.0)
+    average_unit_cost = (
+        sum(request_costs) / len(request_costs) if request_costs else 0.0
+    )
+    if average_unit_cost <= 0:
+        calculated_limit = len(targets)
+    else:
+        cycle_budget = daily_budget / checks_per_day
+        # This is a fair planning estimate across the configured target mix.
+        # The per-request daily reservation below remains the hard spend guard,
+        # so a more expensive-than-average selected target can never overspend.
+        calculated_limit = min(
+            len(targets),
+            int((cycle_budget + 1e-9) / average_unit_cost),
+        )
+    return effective_cycle_request_limit(calculated_limit, env)
 
 
 def estimate_xmlstock_cost(request_count: int, cost_per_1000_rub: float) -> float:
@@ -179,13 +229,55 @@ def select_due_target_groups(
             _target_pair_key(group[0]),
         ),
     )
+    # Round-robin across business projects so a larger or older registry cannot
+    # consume every cycle before the second project is checked.
+    by_business: dict[str, list[list[dict[str, Any]]]] = {}
+    for group in ordered_groups:
+        business_key = str(group[0].get("business_slug") or group[0].get("business_id") or "")
+        by_business.setdefault(business_key, []).append(group)
+    business_keys = sorted(by_business)
     selected: list[dict[str, Any]] = []
     cap = max(0, int(limit))
-    for group in ordered_groups:
-        if len(selected) + len(group) > cap:
-            continue
-        selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
+    round_index = 0
+    while len(selected) < cap and any(round_index < len(by_business[key]) for key in business_keys):
+        for business_key in business_keys:
+            groups_for_business = by_business[business_key]
+            if round_index >= len(groups_for_business):
+                continue
+            group = groups_for_business[round_index]
+            if len(selected) + len(group) <= cap:
+                selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
+        round_index += 1
     return selected
+
+
+def select_active_assigned_targets(
+    registry: dict[str, Any], db_path: str | Path
+) -> list[dict[str, Any]]:
+    """Select targets from a LOCAL registry snapshot after remote IDs are remapped."""
+    from .query_registry import list_query_targets
+
+    active_businesses = {
+        int(row["business_id"])
+        for row in registry.get("businesses", [])
+        if int(row.get("is_active", 0)) == 1
+    }
+    active_site_ids = {
+        int(row["site_id"])
+        for row in registry.get("sites", [])
+        if int(row.get("is_active", 0)) == 1
+        and int(row["business_id"]) in active_businesses
+    }
+    assigned_target_ids = {
+        int(row["target_id"])
+        for row in registry.get("assignments", [])
+        if int(row["site_id"]) in active_site_ids
+    }
+    return [
+        row for row in list_query_targets(db_path, include_inactive=False)
+        if int(row["business_id"]) in active_businesses
+        and int(row["target_id"]) in assigned_target_ids
+    ]
 
 
 def _now_iso() -> str:
@@ -267,7 +359,6 @@ def _reserve_request(
     usage_date: str,
     is_xmlstock: bool,
     cost_per_request: float,
-    max_requests_per_day: int,
     xmlstock_daily_budget_rub: float,
     google_provider: str | None = None,
     google_usage_period: str | None = None,
@@ -317,8 +408,6 @@ def _reserve_request(
             """, (google_provider, google_usage_period)).fetchone()
             if int(google_row["requests_total"] or 0) >= google_request_limit:
                 return False, "google_provider_limit"
-        if requests_total >= max_requests_per_day:
-            return False, "daily_request_limit"
         if is_xmlstock and spent + cost_per_request > xmlstock_daily_budget_rub + 1e-9:
             return False, "xmlstock_daily_budget"
         conn.execute("""
@@ -480,44 +569,27 @@ def run_scheduled_cycle(
         return {"status": "already_started", "run_id": run_id}
 
     try:
-        registry = load_scheduler_registry(db_path)
-        restore_scheduler_registry(registry, db_path)
+        remote_registry = load_scheduler_registry(db_path)
+        restore_scheduler_registry(remote_registry, db_path)
+        # restore_scheduler_registry translates remote target IDs to local SQLite
+        # IDs. Rebuild the registry after restore so assignments and targets use
+        # the same local IDs before the worker filters its scan list.
+        registry = build_scheduler_registry(db_path)
         try:
             ensure_notification_schema(db_path)
         except Exception:
             # Notifications are best-effort; SERP collection must continue.
             pass
-        active_businesses = {
-            int(row["business_id"])
-            for row in registry.get("businesses", [])
-            if int(row.get("is_active", 0)) == 1
-        }
-        active_site_ids = {
-            int(row["site_id"])
-            for row in registry.get("sites", [])
-            if int(row.get("is_active", 0)) == 1
-            and int(row["business_id"]) in active_businesses
-        }
-        assigned_target_ids = {
-            int(row["target_id"])
-            for row in registry.get("assignments", [])
-            if int(row["site_id"]) in active_site_ids
-        }
-        targets = [
-            row for row in list_query_targets(db_path, include_inactive=False)
-            if int(row["business_id"]) in active_businesses
-            and int(row["target_id"]) in assigned_target_ids
-        ]
+        targets = select_active_assigned_targets(registry, db_path)
         last_checked = _latest_snapshot_map(db_path)
-        cycle_request_limit = effective_cycle_request_limit(
-            settings["max_requests_per_cycle"], source
+        cycle_request_limit = budget_limited_cycle_request_limit(
+            targets, settings, source
         )
         due = select_due_target_groups(targets, last_checked, cycle_request_limit)
         scan = scan_fn or scan_competitor_target
         results: list[dict[str, Any]] = []
         xmlstock_requests = 0
         estimated_cost = 0.0
-        blocked_by_daily_limit = False
         xmlstock_block_reason: str | None = None
         xmlstock_budget_blocked = False
         google_blocked_providers: set[str] = set()
@@ -659,7 +731,6 @@ def run_scheduled_cycle(
                 usage_date=usage_date,
                 is_xmlstock=is_xmlstock,
                 cost_per_request=cost_per_request,
-                max_requests_per_day=settings["max_requests_per_day"],
                 xmlstock_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
                 google_provider=google_provider,
                 google_usage_period=google_usage_period,
@@ -720,16 +791,6 @@ def run_scheduled_cycle(
                         payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
-                if reason == "daily_request_limit":
-                    blocked_by_daily_limit = True
-                    event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="serp_daily_request_limit",
-                        severity="warning",
-                        message="Достигнут суточный лимит SERP-запросов; оставшиеся цели перенесены на следующий цикл.",
-                        payload={"usage_date": usage_date, "daily_limit": settings["max_requests_per_day"]},
-                    )
-                    notifications_created.append({"event_id": event_id, "event_type": "serp_daily_request_limit"})
-                    break
                 continue
 
             if is_xmlstock:
@@ -887,7 +948,25 @@ def run_scheduled_cycle(
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
         report["max_requests_per_cycle_effective"] = cycle_request_limit
-        report["daily_limit_reached"] = blocked_by_daily_limit
+        report["daily_limit_reached"] = False
+        report["xmlstock_budget_reached"] = xmlstock_budget_blocked
+        report["checks_per_day"] = settings["checks_per_day"]
+        from .budget_planner import calculate_monitoring_plan
+        yandex_xmlstock_rate = (
+            settings["xmlstock_cost_per_1000_rub"]
+            if get_yandex_provider_name(source) == "xmlstock" else 0.0
+        )
+        google_xmlstock_rate = (
+            settings["xmlstock_google_cost_per_1000_rub"]
+            if get_google_provider_name(source) == "xmlstock" else 0.0
+        )
+        report["monitoring_plan"] = calculate_monitoring_plan(
+            targets, [], [], checks_per_day=settings["checks_per_day"],
+            yandex_cost_per_1000_rub=yandex_xmlstock_rate,
+            google_cost_per_1000_rub=google_xmlstock_rate,
+            approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+            assignments_available=False,
+        )
         report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
 
         periodic_reports: list[dict[str, Any]] = []
@@ -914,9 +993,32 @@ def run_scheduled_cycle(
                 if weekly:
                     periodic_reports.append(weekly)
 
+        # Editorial publishing is independently gated by a dedicated flag and
+        # repository-scoped token. Missing configuration never blocks SERP scans.
+        try:
+            from .seo_editorial import maybe_publish_due_article
+            editorial_publication = maybe_publish_due_article(source, now=current)
+        except Exception as editorial_exc:
+            editorial_publication = {
+                "status": "error",
+                "error_type": type(editorial_exc).__name__,
+                "message": "Автопубликация новости не выполнена; SERP-цикл продолжен.",
+            }
+
         extra_lines: list[str] = []
         for periodic in periodic_reports:
             extra_lines.extend(periodic_report_lines(periodic))
+        if editorial_publication.get("status") == "published" or (
+            editorial_publication.get("status") == "verification_pending"
+            and editorial_publication.get("title")
+        ):
+            extra_lines.append(
+                "Новости Армавиртелеремонта: "
+                + str(editorial_publication.get("status"))
+                + " · " + str(editorial_publication.get("title") or editorial_publication.get("article_url") or "")
+            )
+        elif editorial_publication.get("status") == "error":
+            extra_lines.append("Автопубликация новости завершилась ошибкой; SERP-мониторинг продолжен.")
         try:
             gmail_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
@@ -963,6 +1065,7 @@ def run_scheduled_cycle(
         report["gmail_delivery"] = gmail_delivery
         report["telegram_delivery"] = telegram_delivery
         report["periodic_report_errors"] = periodic_report_errors
+        report["editorial_publication"] = editorial_publication
         encoded = json.dumps(report, ensure_ascii=False, default=str)
         from publishing.store import connect
         try:
