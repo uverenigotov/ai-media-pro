@@ -51,7 +51,7 @@ def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any
         settings = scheduler_settings()
         plan = calculate_monitoring_plan(
             targets, sites, assignments,
-            checks_per_day=2,
+            checks_per_day=settings["checks_per_day"],
             yandex_cost_per_1000_rub=settings["xmlstock_cost_per_1000_rub"],
             google_cost_per_1000_rub=settings["xmlstock_google_cost_per_1000_rub"],
             approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
