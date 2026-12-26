@@ -145,6 +145,11 @@ def budget_limited_cycle_request_limit(
     daily_budget = max(0.0, float(settings.get("xmlstock_daily_budget_rub") or 0.0))
     yandex_provider = get_yandex_provider_name(env)
     google_provider = get_google_provider_name(env)
+    allow_yandex_search_api = str(
+        env.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or ""
+    ).strip().lower() in {"1", "true", "yes"}
+    if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
+        yandex_provider = "xmlstock"
     request_costs = []
     for target in targets:
         engine = str(target.get("search_engine") or "").lower()
