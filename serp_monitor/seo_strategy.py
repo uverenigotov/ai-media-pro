@@ -13,6 +13,11 @@ def _clean(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
+def _is_owned(row: Mapping[str, Any]) -> bool:
+    value = row.get("is_owned")
+    return value is True or value == 1 or str(value or "").strip().lower() in {"true", "1", "yes"}
+
+
 def _is_assisted(row: Mapping[str, Any]) -> bool:
     source = _clean(row.get("source") or row.get("method")).lower()
     reliability = _clean(row.get("rank_reliability")).lower()
@@ -75,7 +80,7 @@ def build_owned_visibility_strategy(
         ranked = sorted(unique.values(), key=lambda row: (int(row["position"]), _clean(row.get("url"))))
         top10 = [
             row for row in ranked
-            if int(row["position"]) <= 10 and row.get("is_owned") is True
+            if int(row["position"]) <= 10 and _is_owned(row)
         ]
         positions = [int(row["position"]) for row in top10]
         has_preferred_pair = 2 in positions and 3 in positions
