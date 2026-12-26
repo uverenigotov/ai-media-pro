@@ -1029,6 +1029,19 @@ def run_scheduled_cycle(
         report["gmail_delivery"] = gmail_delivery
         report["telegram_delivery"] = telegram_delivery
         report["periodic_report_errors"] = periodic_report_errors
+        # Editorial publishing is independently gated by a dedicated flag and
+        # repository-scoped token. Missing configuration never blocks SERP scans.
+        try:
+            from .seo_editorial import maybe_publish_due_article
+            report["editorial_publication"] = maybe_publish_due_article(
+                source, now=current
+            )
+        except Exception as editorial_exc:
+            report["editorial_publication"] = {
+                "status": "error",
+                "error_type": type(editorial_exc).__name__,
+                "message": "Автопубликация новости не выполнена; SERP-цикл продолжен.",
+            }
         encoded = json.dumps(report, ensure_ascii=False, default=str)
         from publishing.store import connect
         try:
