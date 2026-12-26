@@ -15,6 +15,7 @@ def calculate_monitoring_plan(
     google_cost_per_1000_rub: float = 25.0,
     approved_daily_budget_rub: float = 0.55,
     days_per_month: int = 30,
+    assignments_available: bool = True,
 ) -> dict[str, Any]:
     """Forecast full coverage from unique active targets, not duplicated site links.
 
@@ -40,7 +41,6 @@ def calculate_monitoring_plan(
     target_by_id = {int(row["target_id"]): row for row in active_targets if row.get("target_id") is not None}
 
     assigned_site_ids: dict[int, set[int]] = {}
-    assignment_schema_available = bool(assignments)
     for row in assignments:
         try:
             target_id = int(row.get("target_id"))
@@ -55,7 +55,7 @@ def calculate_monitoring_plan(
             continue
         assigned_site_ids.setdefault(target_id, set()).add(site_id)
 
-    if assignment_schema_available:
+    if assignments_available:
         eligible_targets = [
             row for row in active_targets
             if int(row.get("target_id") or 0) in assigned_site_ids
