@@ -34,7 +34,7 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
     assignments_by_target: dict[int, list[dict[str, Any]]] = {}
     runs_by_target: dict[int, list[dict[str, Any]]] = {}
     snapshot_counts: dict[int, dict[str, Any]] = {}
-    cross_project_assignments: list[dict[str, Any]] = []
+    assignment_table_exists = False
 
     with sqlite3.connect(Path(db_path)) as raw:
         raw.row_factory = sqlite3.Row
@@ -44,7 +44,11 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
             ).fetchall():
                 businesses[int(row["business_id"])] = dict(row)
 
-        if _table_exists(raw, "serp_site_query_assignments") and _table_exists(raw, "serp_business_sites"):
+        assignment_table_exists = (
+            _table_exists(raw, "serp_site_query_assignments")
+            and _table_exists(raw, "serp_business_sites")
+        )
+        if assignment_table_exists:
             rows = raw.execute(
                 """
                 SELECT a.site_id, a.target_id, a.assignment_scope,
@@ -60,15 +64,6 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
                 target_id = int(assignment["target_id"])
                 assignments_by_target.setdefault(target_id, []).append(assignment)
                 target = target_by_id.get(target_id)
-                if target and assignment.get("site_business_id") is not None:
-                    if int(assignment["site_business_id"]) != int(target["business_id"]):
-                        cross_project_assignments.append({
-                            "target_id": target_id,
-                            "site_id": int(assignment["site_id"]),
-                            "target_business": target.get("business_name") or target.get("business_slug"),
-                            "site_business_id": int(assignment["site_business_id"]),
-                            "site_url": assignment.get("site_url") or "",
-                        })
 
         if _table_exists(raw, "serp_run_journal"):
             rows = raw.execute(
@@ -192,7 +187,7 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
                 "target_id": target_id,
                 "description": f"Для активной цели {engine.upper()} нет активной парной цели другого поисковика.",
             })
-        if active and _table_exists_for_assignments(assignments_by_target) and not valid_active_assignments:
+        if active and assignment_table_exists and not valid_active_assignments:
             issues.append({
                 "severity": "warning",
                 "code": "active_target_without_active_site",
@@ -304,12 +299,6 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
                 "description": f"Есть цели с одинаковым нормализованным ключом: {', '.join(map(str, ids))}.",
             })
 
-    for item in cross_project_assignments:
-        item["description"] = (
-            f"Цель #{item['target_id']} проекта {item['target_business']} привязана "
-            f"к сайту другого проекта: {item['site_url']}."
-        )
-
     issues.sort(key=lambda item: (
         {"critical": 0, "warning": 1, "info": 2}.get(item.get("severity"), 3),
         str(item.get("business") or ""),
@@ -335,7 +324,79 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
     }
 
 
-def _table_exists_for_assignments(assignments_by_target: dict[int, list[dict[str, Any]]]) -> bool:
-    # An empty mapping can mean either an empty registry or an older schema.
-    # The caller treats this as enabled only when the assignment table has rows.
-    return bool(assignments_by_target)
+ 
+def render_query_registry_audit(st: Any, db_path: str | Path) -> dict[str, Any]:
+    """Show the read-only search-goal audit inside the existing registry screen."""
+    report = audit_query_registry(db_path)
+    summary = report["summary"]
+    st.markdown("#### Полная проверка поисковых целей")
+    columns = st.columns(4)
+    columns[0].metric("Всего целей", summary["targets"])
+    columns[1].metric("Активных", summary["active_targets"])
+    columns[2].metric("Предупреждений", summary["warnings"])
+    columns[3].metric("Критических ошибок", summary["critical_issues"])
+
+    if report["businesses"]:
+        st.dataframe(
+            [
+                {
+                    "Проект": row["business"],
+                    "Всего": row["total_targets"],
+                    "Активно": row["active_targets"],
+                    "Яндекс": row["active_yandex"],
+                    "Google": row["active_google"],
+                    "Без пары": row["active_without_counterpart"],
+                    "Без активного сайта": row["active_without_site"],
+                    "Без успешного замера": row["active_without_measured_success"],
+                    "Последний частичный/ошибочный запуск": row["latest_partial_or_error"],
+                }
+                for row in report["businesses"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    if report["issues"]:
+        st.markdown("**Что требует внимания**")
+        st.dataframe(
+            [
+                {
+                    "Уровень": item["severity"],
+                    "Проект": item.get("business") or "—",
+                    "Цель": item.get("target_id") or "—",
+                    "Проверка": item["code"],
+                    "Описание": item["description"],
+                }
+                for item in report["issues"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.success("Ошибок связности и полноты реестра не обнаружено.")
+
+    with st.expander("Подробный статус каждой поисковой цели", expanded=False):
+        st.dataframe(
+            [
+                {
+                    "ID": row["target_id"],
+                    "Проект": row["business"],
+                    "Запрос": row["keyword"],
+                    "Регион": row["region"],
+                    "Страна": row["country"] or "—",
+                    "Поисковик": row["engine"].title(),
+                    "Активна": "Да" if row["active"] else "Нет",
+                    "Парная цель": "Активна" if row["counterpart_active"] else "Нет",
+                    "Активных сайтов": row["active_assigned_sites"],
+                    "Снимков": row["snapshot_count"],
+                    "Последняя проверка": row["last_checked_at"] or "—",
+                    "Провайдер": row["latest_provider"] or "—",
+                    "Последний статус": row["collection_status"],
+                    "Есть успешный измеренный сбор": "Да" if row["measured_success_exists"] else "Нет",
+                }
+                for row in report["targets"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    return report
