@@ -995,7 +995,10 @@ def run_scheduled_cycle(
         extra_lines: list[str] = []
         for periodic in periodic_reports:
             extra_lines.extend(periodic_report_lines(periodic))
-        if editorial_publication.get("status") in {"published", "verification_pending"}:
+        if editorial_publication.get("status") == "published" or (
+            editorial_publication.get("status") == "verification_pending"
+            and editorial_publication.get("title")
+        ):
             extra_lines.append(
                 "Новости Армавиртелеремонта: "
                 + str(editorial_publication.get("status"))
