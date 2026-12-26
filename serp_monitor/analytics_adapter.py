@@ -955,9 +955,43 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
                     date_from=period_from.isoformat() if period_from else None,
                     date_to=period_to.isoformat() if period_to else None,
                 )
+            task_summary = {"created": 0, "refreshed": 0, "total_candidates": 0}
+            if business_id is not None and site_id is not None:
+                from .seo_task_manager import prepare_seo_tasks
+                selected_business = next(
+                    (item for item in businesses if int(item["business_id"]) == int(business_id)),
+                    None,
+                )
+                selected_site = next(
+                    (item for item in project_sites if int(item["site_id"]) == int(site_id)),
+                    None,
+                )
+                selected_target_row = next(
+                    (item for item in targets if target_id is not None and int(item["target_id"]) == int(target_id)),
+                    None,
+                )
+                if selected_business and selected_site:
+                    task_summary = prepare_seo_tasks(
+                        db_path,
+                        business=selected_business,
+                        site=selected_site,
+                        target=selected_target_row,
+                        brief={
+                            "page_url": selected_site["url"],
+                            "keyword": keyword or "",
+                            "position_history": sources.get("serp_rows") or [],
+                            "expected_effect": (
+                                "Действия сформированы по сохранённым данным Змеелова. "
+                                "Любое изменение сайта требует отдельного подтверждения; "
+                                "эффект проверяется последующими измеренными SERP-снимками."
+                            ),
+                        },
+                        action_plan=result.action_plan,
+                    )
             st.session_state["zmeelov_ai_dispatcher_result"] = {
                 "result": result, "source_counts": sources["source_counts"],
                 "source_errors": sources["source_errors"],
+                "task_summary": task_summary,
             }
 
     saved = st.session_state.get("zmeelov_ai_dispatcher_result")
@@ -966,6 +1000,13 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         return
     result = saved["result"]
     metrics = result.metrics
+    task_summary = saved.get("task_summary") or {}
+    if task_summary.get("total_candidates"):
+        st.caption(
+            f"Автоматически подготовлено SEO-задач: {task_summary.get('created', 0)} новых, "
+            f"{task_summary.get('refreshed', 0)} актуализировано. "
+            "Задачи сохранены локально; сайт не изменялся."
+        )
     st.markdown("#### Сводка")
     st.write(result.summary)
     for columns, items in [
