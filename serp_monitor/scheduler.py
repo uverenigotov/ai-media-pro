@@ -952,10 +952,18 @@ def run_scheduled_cycle(
         report["xmlstock_budget_reached"] = xmlstock_budget_blocked
         report["checks_per_day"] = settings["checks_per_day"]
         from .budget_planner import calculate_monitoring_plan
+        yandex_xmlstock_rate = (
+            settings["xmlstock_cost_per_1000_rub"]
+            if get_yandex_provider_name(source) == "xmlstock" else 0.0
+        )
+        google_xmlstock_rate = (
+            settings["xmlstock_google_cost_per_1000_rub"]
+            if get_google_provider_name(source) == "xmlstock" else 0.0
+        )
         report["monitoring_plan"] = calculate_monitoring_plan(
             targets, [], [], checks_per_day=settings["checks_per_day"],
-            yandex_cost_per_1000_rub=settings["xmlstock_cost_per_1000_rub"],
-            google_cost_per_1000_rub=settings["xmlstock_google_cost_per_1000_rub"],
+            yandex_cost_per_1000_rub=yandex_xmlstock_rate,
+            google_cost_per_1000_rub=google_xmlstock_rate,
             approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
             assignments_available=False,
         )
