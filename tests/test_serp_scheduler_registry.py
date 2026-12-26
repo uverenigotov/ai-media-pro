@@ -232,7 +232,7 @@ class SchedulerRegistryTests(unittest.TestCase):
         correctly_filtered = select_active_assigned_targets(local_payload, self.worker_db)
 
         expected = {
-            (row["business_slug"], row["keyword"], row["search_engine"])
+            (row["business_id"], row["keyword"], row["search_engine"])
             for row in remote_payload["targets"] if int(row["is_active"]) == 1
         }
         actual = {
