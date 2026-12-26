@@ -109,6 +109,31 @@ class ZmeelovQueryAuditTests(unittest.TestCase):
         self.assertEqual(audited["collection_status"], "assisted_only")
         self.assertFalse(audited["measured_success_exists"])
 
+    def test_flags_search_goals_with_stale_measured_history(self):
+        target = next(row for row in self.targets if row["is_active"])
+        ensure_serp_snapshot_schema(self.db_path)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO serp_run_journal
+                    (run_key, target_id, provider, status, started_at, finished_at,
+                     query_text, location_name, country_code, search_engine)
+                VALUES ('stale-measured-run', ?, 'xmlstock_yandex', 'success',
+                        '2026-12-01T10:00:00Z', '2026-12-01T10:00:10Z',
+                        ?, ?, ?, ?)
+                """,
+                (
+                    int(target["target_id"]), target["keyword"], target["location_name"],
+                    target["country_code"], target["search_engine"],
+                ),
+            )
+        report = audit_query_registry(self.db_path, stale_after_hours=24)
+        self.assertTrue(any(
+            item["code"] == "stale_measured_collection"
+            and item["target_id"] == int(target["target_id"])
+            for item in report["issues"]
+        ))
+
     def test_provider_measured_success_is_counted_separately(self):
         target = next(row for row in self.targets if row["is_active"])
         ensure_serp_snapshot_schema(self.db_path)
