@@ -89,6 +89,7 @@ def test_read_only_adapter_joins_registry_serp_competitors_and_audit(tmp_path):
     assert sources["competitor_rows"][0]["collection_method"] == "chatgpt_assisted_import"
     assert sources["source_counts"]["audit"] == 1
     assert sources["serp_rows"][0]["rank_reliability"] == ""
+    assert sources["serp_rows"][0]["is_owned"] is None
     assert sources["audit_rows"][0]["issues"] == ["Проверить title"]
     assert path.read_bytes() == before
 
