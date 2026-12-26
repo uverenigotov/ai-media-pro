@@ -131,6 +131,17 @@ def audit_query_registry(
         counterpart_map[(key, str(row.get("search_engine") or "").lower())] = row
 
     issues: list[dict[str, Any]] = []
+    if not assignment_table_exists:
+        issues.append({
+            "severity": "warning",
+            "code": "site_assignment_registry_unavailable",
+            "business": "",
+            "target_id": None,
+            "description": (
+                "Реестр привязок поисковых целей к сайтам ещё не создан; "
+                "проверка полноты привязок и межпроектной изоляции пока невозможна."
+            ),
+        })
     target_reports: list[dict[str, Any]] = []
     business_reports: dict[int, dict[str, Any]] = {
         business_id: {
