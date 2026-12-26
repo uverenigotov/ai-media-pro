@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 
 from serp_monitor.seo_editorial import (
@@ -81,7 +81,7 @@ def test_due_check_uses_fourteen_days_from_last_publication():
     last = _latest_publication([{"date": "2026-12-24"}])
     assert last == date(2026, 12, 24)
     assert last is not None
-    assert last + __import__("datetime").timedelta(days=14) == date(2027, 1, 7)
+    assert last + timedelta(days=14) == date(2027, 1, 7)
 
 
 
