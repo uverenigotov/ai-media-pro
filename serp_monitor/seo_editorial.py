@@ -4,8 +4,11 @@ from __future__ import annotations
 import base64
 import json
 import re
+import urllib.error
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
+import html as html_lib
 from datetime import date, datetime, timedelta, timezone
 from email.utils import format_datetime
 from html import escape
@@ -379,6 +382,26 @@ def _build_sitemap(content: str, article: Mapping[str, Any], published: date) ->
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
+def _verify_public_article(url: str, expected_title: str) -> bool:
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-News/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            if int(getattr(response, "status", 200)) != 200:
+                return False
+            source = response.read(1_000_000).decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+    match = re.search(r"<title\\b[^>]*>(.*?)</title\\s*>", source, re.I | re.S)
+    if not match:
+        return False
+    observed = " ".join(html_lib.unescape(re.sub(r"<[^>]*>", " ", match.group(1))).split())
+    expected = " ".join((expected_title + " — Армавиртелеремонт").split())
+    return observed == expected
+
+
 def _api_url(owner: str, repo: str, suffix: str) -> str:
     return f"https://api.github.com/repos/{owner}/{repo}/{suffix.lstrip('/')}"
 
@@ -445,7 +468,10 @@ def maybe_publish_due_article(
     if not token:
         return {"status": "paused_by_configuration", "reason": "missing_ZMELOV_NEWS_GITHUB_TOKEN"}
 
-    current = (now or datetime.now(timezone.utc)).astimezone(MOSCOW)
+    current_value = now or datetime.now(timezone.utc)
+    if current_value.tzinfo is None:
+        current_value = current_value.replace(tzinfo=timezone.utc)
+    current = current_value.astimezone(MOSCOW)
     today = current.date()
     interval = _interval_days(env)
     owner, repo = REPOSITORY.split("/", 1)
@@ -461,12 +487,19 @@ def maybe_publish_due_article(
     last_date = _latest_publication(feed_items)
     if last_date and today < last_date + timedelta(days=interval):
         due_date = last_date + timedelta(days=interval)
+        latest = max(feed_items, key=lambda item: str(item.get("date") or ""))
+        latest_url = str(latest.get("url") or "")
+        public_ok = (
+            _verify_public_article(NEWS_URL + latest_url, str(latest.get("title") or ""))
+            if latest_url and latest.get("title") else False
+        )
         return {
-            "status": "not_due",
+            "status": "not_due" if public_ok else "verification_pending",
             "last_publication": last_date.isoformat(),
             "next_due_date": due_date.isoformat(),
             "interval_days": interval,
             "days_until_due": (due_date - today).days,
+            "latest_public_article_verified": public_ok,
         }
 
     published_slugs = {
@@ -515,8 +548,15 @@ def maybe_publish_due_article(
         if actual != expected:
             verified = False
             break
+    public_verified = (
+        _verify_public_article(
+            _article_url(str(article["slug"])),
+            str(article["title"]),
+        )
+        if verified else False
+    )
     return {
-        "status": "published" if verified else "verification_pending",
+        "status": "published" if verified and public_verified else "verification_pending",
         "title": str(article["title"]),
         "keyword": str(article["keyword"]),
         "article_url": _article_url(str(article["slug"])),
@@ -525,7 +565,7 @@ def maybe_publish_due_article(
         "interval_days": interval,
         "commit_sha": commit_sha,
         "repository_verified": verified,
-        "public_site_verified": False,
+        "public_site_verified": public_verified,
         "generation_mode": "curated_local_article_library",
         "external_ai_api_called": False,
         "paid_api_used": False,
