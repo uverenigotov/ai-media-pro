@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import json
 
 from serp_monitor.seo_editorial import (
     ARTICLE_LIBRARY,
@@ -52,6 +53,7 @@ def test_feed_rss_and_sitemap_are_updated_without_duplicate_items():
     feed = _build_feed([], article, published)
     assert _latest_publication([{"date": published.isoformat()}]) == published
     assert article["slug"] + ".html" in feed
+    assert json.loads(feed)[0]["seo_title"]
 
     rss = (
         '<?xml version="1.0"?><rss version="2.0"><channel>'
