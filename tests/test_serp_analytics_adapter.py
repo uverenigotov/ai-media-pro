@@ -125,6 +125,36 @@ def test_legacy_serp_rows_are_classified_by_current_project_owned_domains(tmp_pa
     assert result.metrics["owned_site_position_count"] == 2
 
 
+def test_owned_domain_from_one_project_is_not_owned_in_another_project(tmp_path):
+    path = tmp_path / "serp.sqlite3"
+    _registry(path)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "INSERT INTO serp_businesses VALUES (2,'other','Other business','web','Russia',1)"
+    )
+    conn.execute(
+        "INSERT INTO serp_query_targets VALUES (20,2,'создание сайтов','Russia','RU','yandex','ru',1)"
+    )
+    conn.execute(
+        "INSERT INTO serp_business_sites VALUES (6,2,'https://other.example','Other site',1,1,1)"
+    )
+    conn.execute(
+        "INSERT INTO serp_position_snapshots VALUES "
+        "(4,20,'2026-12-02T10:00:00+00:00',3,'https://demo.ru/page','Foreign project domain','yandex_search_api','{}')"
+    )
+    conn.commit()
+    conn.close()
+
+    result, sources = analyze_from_stores(
+        path, business_id=2, target_id=20, site_id=None,
+        date_from="2026-12-01", date_to="2026-12-31",
+    )
+    assert sources["serp_rows"][0]["is_owned"] is False
+    assert sources["serp_rows"][0]["site_id"] is None
+    assert result.metrics["average_position"] is None
+    assert result.metrics["owned_site_position_count"] == 0
+
+
 def test_ai_dispatcher_receives_context_and_data_quality(tmp_path):
     path = tmp_path / "serp.sqlite3"
     _registry(path)
