@@ -390,7 +390,7 @@ def generate_seo_content_draft(
     if not key:
         raise ValueError("GEMINI_API_KEY не настроен в Streamlit Secrets.")
     model = _text(model_name) or "gemini-3.5-flash-lite"
-    if model == "gemini-3.5-flash-lite":
+    if model == "gemini-2.5-flash":
         model = "gemini-3.5-flash-lite"
     prompt = build_seo_generation_prompt(
         own_report, content_plan, keyword=keyword,
