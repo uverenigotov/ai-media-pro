@@ -26,6 +26,16 @@ class ZmeelovQueryAuditTests(unittest.TestCase):
     def business_id(self, slug: str) -> int:
         return int(next(row["business_id"] for row in self.businesses if row["slug"] == slug))
 
+    def test_missing_site_assignment_registry_is_reported(self):
+        fresh_path = Path(self.temp_dir.name) / "query-only.sqlite3"
+        from serp_monitor.query_registry import ensure_query_schema
+        ensure_query_schema(fresh_path)
+        report = audit_query_registry(fresh_path)
+        self.assertTrue(any(
+            item["code"] == "site_assignment_registry_unavailable"
+            for item in report["issues"]
+        ))
+
     def test_seeded_targets_have_engine_pairs_and_active_site_assignments(self):
         report = audit_query_registry(self.db_path)
         self.assertEqual(report["summary"]["businesses"], 2)
