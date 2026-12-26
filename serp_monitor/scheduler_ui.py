@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -106,8 +110,136 @@ def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any
     return plan
 
 
+def _streamlit_secret(st: Any, key: str) -> str:
+    try:
+        value = st.secrets.get(key)
+    except Exception:
+        value = None
+    return str(value or os.environ.get(key) or "").strip()
+
+
+def render_editorial_publishing(st: Any) -> None:
+    """Show the editorial calendar and an explicitly confirmed manual publish action."""
+    from .seo_editorial import (
+        ARTICLE_LIBRARY, NEWS_URL, DEFAULT_INTERVAL_DAYS,
+        _latest_publication, _parse_feed,
+    )
+
+    st.markdown("#### Новости Армавиртелеремонта")
+    st.caption(
+        "Плановая публикация — один материал раз в 14 дней. "
+        "Ручной запуск доступен отдельно и не меняет дату следующей плановой публикации."
+    )
+    try:
+        request = urllib.request.Request(
+            NEWS_URL + "feed.json",
+            headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-Editorial/1.0"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            feed_items = _parse_feed(response.read(1_000_000).decode("utf-8", errors="replace"))
+    except Exception as exc:
+        feed_items = []
+        st.warning(
+            "Не удалось прочитать публичную ленту новостей. "
+            f"Статус календаря временно недоступен ({type(exc).__name__})."
+        )
+
+    last_date = _latest_publication(feed_items)
+    today = datetime.now().date()
+    next_due = last_date + timedelta(days=DEFAULT_INTERVAL_DAYS) if last_date else None
+    metrics = st.columns(3)
+    metrics[0].metric("Интервал", "14 дней")
+    metrics[1].metric("Последняя публикация", last_date.strftime("%d.%m.%Y") if last_date else "Нет данных")
+    metrics[2].metric("Следующая плановая дата", next_due.strftime("%d.%m.%Y") if next_due else "—")
+
+    published_slugs = {
+        str(item.get("url") or "").rsplit("/", 1)[-1].removesuffix(".html")
+        for item in feed_items
+    }
+    article = next((item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None)
+    if article is None:
+        st.info("Подготовленная редакционная очередь исчерпана. Нужна новая проверенная партия материалов.")
+        return
+
+    st.markdown("**Следующий материал в очереди**")
+    st.write(article["title"])
+    st.caption(f"Тема: {article['keyword']} · {article['excerpt']}")
+    with st.expander("Предпросмотр материала перед публикацией"):
+        st.markdown(article["lead"])
+        for heading, paragraphs in article["sections"]:
+            st.markdown(f"**{heading}**")
+            for paragraph in paragraphs:
+                st.write(paragraph)
+        st.info(article["note"])
+
+    publish_url = _streamlit_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
+    publish_key = _streamlit_secret(st, "ZMELOV_MANUAL_PUBLISH_KEY")
+    if not publish_url or not publish_key:
+        st.info(
+            "Ручная публикация пока не подключена. Для кнопки нужны два секрета приложения: "
+            "ZMELOV_MANUAL_PUBLISH_URL и ZMELOV_MANUAL_PUBLISH_KEY. "
+            "GitHub-токен остаётся только в секретах Yandex Cloud Function."
+        )
+        return
+
+    confirmed = st.checkbox(
+        "Я просмотрел материал и подтверждаю его немедленную публикацию на сайте.",
+        key="zmeelov_manual_news_confirm",
+    )
+    if st.button(
+        "Опубликовать материал сейчас",
+        type="primary",
+        disabled=not confirmed,
+        key="zmeelov_manual_news_publish",
+    ):
+        payload = json.dumps({
+            "action": "news_publish_now",
+            "manual_key": publish_key,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            publish_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                result = json.loads(response.read(1_000_000).decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            try:
+                result = json.loads(exc.read(1_000_000).decode("utf-8", errors="replace"))
+            except Exception:
+                result = {"status": "error", "reason": f"http_{exc.code}"}
+        except Exception as exc:
+            result = {"status": "error", "reason": type(exc).__name__}
+
+        if isinstance(result, dict) and isinstance(result.get("body"), str):
+            try:
+                result = json.loads(result["body"])
+            except (TypeError, ValueError):
+                pass
+        status = str(result.get("status") or "error") if isinstance(result, dict) else "error"
+        if status == "published":
+            st.success("Материал опубликован и проверен на сайте.")
+            if result.get("article_url"):
+                st.markdown(f"[Открыть публикацию]({result['article_url']})")
+            st.caption(f"Следующая плановая дата: {result.get('next_due_date', '—')}.")
+        elif status == "verification_pending":
+            st.warning("Коммит создан, но публичная страница ещё не прошла проверку. Повторно не публикуйте материал.")
+            if result.get("article_url"):
+                st.markdown(f"[Проверить публикацию]({result['article_url']})")
+        elif status == "queue_exhausted":
+            st.info("Очередь подготовленных материалов исчерпана.")
+        else:
+            st.error(
+                "Публикация не подтверждена: "
+                + str(result.get("reason") or result.get("status") or "неизвестная ошибка")
+            )
+
+
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
     render_monitoring_budget_plan(st, db_path)
+    render_editorial_publishing(st)
     st.markdown("#### Автоматические отчёты SERP")
     reports = load_scheduler_reports(db_path, limit=limit)
     if not reports:
