@@ -49,3 +49,21 @@ def test_strategy_never_recommends_downgrading_first_place():
     item = result["opportunities"][0]
     assert item["status"] == "one_owned_site_in_top10"
     assert "не ухудшать" in item["recommended_action"]
+
+
+
+def test_two_pages_on_one_owned_site_do_not_count_as_two_owned_sites():
+    rows = [
+        {"business_id": 1, "target_id": 10, "keyword": "ремонт телевизоров", "region": "Армавир",
+         "search_engine": "yandex", "checked_at": "2026-12-26T10:00:00Z", "snapshot_id": "new",
+         "position": 2, "url": "https://owned.example/service/", "site_id": 5,
+         "is_owned": True, "source": "xmlstock_yandex"},
+        {"business_id": 1, "target_id": 10, "keyword": "ремонт телевизоров", "region": "Армавир",
+         "search_engine": "yandex", "checked_at": "2026-12-26T10:00:00Z", "snapshot_id": "new",
+         "position": 3, "url": "https://owned.example/about/", "site_id": 5,
+         "is_owned": True, "source": "xmlstock_yandex"},
+    ]
+    result = build_owned_visibility_strategy(rows)
+    item = result["opportunities"][0]
+    assert item["owned_top10_count"] == 1
+    assert item["status"] == "one_owned_site_in_top10"
