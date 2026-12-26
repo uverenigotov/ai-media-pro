@@ -1059,6 +1059,29 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
     own_average = metrics.get("owned_site_average_position")
     own_columns[1].metric("Средняя позиция собственных сайтов", own_average if own_average is not None else "—")
 
+    visibility_strategy = result.dispatcher.get("owned_visibility_strategy")
+    if visibility_strategy:
+        st.markdown("#### Стратегическая цель: два собственных сайта в ТОП-10")
+        st.caption(visibility_strategy["goal"])
+        strategy_metrics = visibility_strategy["metrics"]
+        strategy_columns = st.columns(3)
+        strategy_columns[0].metric("Запросов проверено", strategy_metrics["queries_analyzed"])
+        strategy_columns[1].metric("Два сайта в ТОП-10", strategy_metrics["queries_with_two_owned_sites_top10"])
+        strategy_columns[2].metric("Позиции 2 и 3", strategy_metrics["queries_with_preferred_positions_2_3"])
+        if visibility_strategy["opportunities"]:
+            st.dataframe([{
+                "Запрос": item["keyword"],
+                "Регион": item["region"],
+                "Поиск": item["search_engine"].upper(),
+                "Собственных сайтов в ТОП-10": item["owned_top10_count"],
+                "Позиции": ", ".join(str(value) for value in item["owned_positions"]) or "—",
+                "Статус": item["status"],
+                "Приоритет": item["priority"],
+                "Следующий шаг": item["recommended_action"],
+            } for item in visibility_strategy["opportunities"]], use_container_width=True, hide_index=True)
+        for limitation in visibility_strategy["limitations"]:
+            st.caption("Ограничение: " + limitation)
+
     st.markdown("#### Источники данных")
     counts = saved["source_counts"]
     st.dataframe(
