@@ -40,6 +40,25 @@ def test_manual_publish_can_bypass_schedule_but_still_requires_repo_token():
     assert result["reason"] == "missing_ZMELOV_NEWS_GITHUB_TOKEN"
 
 
+
+def test_manual_publish_rejects_a_stale_or_mismatched_preview():
+    from unittest.mock import patch
+
+    feed = json.dumps([
+        {
+            "url": ARTICLE_LIBRARY[0]["slug"] + ".html",
+            "date": "2026-12-27",
+        }
+    ])
+    with patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=(feed, None)):
+        result = maybe_publish_due_article(
+            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
+            force=True,
+            expected_slug=ARTICLE_LIBRARY[0]["slug"],
+        )
+    assert result["status"] == "preview_changed"
+    assert result["next_slug"] == ARTICLE_LIBRARY[1]["slug"]
+
 def test_article_html_has_unique_canonical_seo_metadata_and_article_schema():
     article = ARTICLE_LIBRARY[0]
     html = render_article_html(article, date(2026, 12, 28))
