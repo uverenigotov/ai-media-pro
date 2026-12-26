@@ -138,6 +138,7 @@ def ensure_seo_task_schema(db_path: str | Path) -> None:
 def _task_candidates(
     brief: Mapping[str, Any],
     content_plan: Mapping[str, Any] | None,
+    action_plan: list[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     page_url = str(brief.get("page_url") or "").strip()
     if not page_url:
@@ -178,6 +179,30 @@ def _task_candidates(
             "recommended_action": f"Предлагаемое значение: {after}\nПричина: {str(item.get('reason') or '').strip()}",
             "evidence": {"change": item, "audit_checked_at": brief.get("checked_at")},
             "source": "seo_brief_change",
+        })
+
+    for action in action_plan or []:
+        item = dict(action) if isinstance(action, Mapping) else {}
+        action_text = str(item.get("task") or "").strip()
+        if not action_text:
+            continue
+        priority = str(item.get("priority") or "P2").upper()
+        if priority not in PRIORITIES:
+            priority = "P2"
+        reason = str(item.get("reason") or "Рекомендация AI Dispatcher").strip()
+        candidates.append({
+            "task_type": "ai_dispatcher_action",
+            "priority": priority,
+            "title": reason[:180],
+            "problem": str(item.get("evidence") or "").strip(),
+            "recommended_action": action_text,
+            "evidence": {
+                "reason": reason,
+                "evidence": str(item.get("evidence") or ""),
+                "requires_user_approval": bool(item.get("requires_user_approval", True)),
+                "source": "deterministic_local_ai_dispatcher",
+            },
+            "source": "ai_dispatcher_action_plan",
         })
 
     plan = dict(content_plan or {})
@@ -226,13 +251,14 @@ def prepare_seo_tasks(
     target: Mapping[str, Any] | None,
     brief: Mapping[str, Any],
     content_plan: Mapping[str, Any] | None = None,
+    action_plan: list[Mapping[str, Any]] | None = None,
 ) -> dict[str, int]:
     """Persist page-specific tasks idempotently from the current SEO evidence."""
     ensure_seo_task_schema(db_path)
     page_url = str(brief.get("page_url") or "").strip()
     if not page_url:
         return {"created": 0, "refreshed": 0, "total_candidates": 0}
-    candidates = _task_candidates(brief, content_plan)
+    candidates = _task_candidates(brief, content_plan, action_plan)
     history = _measured_history(list(brief.get("position_history") or []), page_url)
     baseline = history[-1] if history else {}
     business_id = int(business["business_id"])
