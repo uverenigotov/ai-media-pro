@@ -36,6 +36,16 @@ class ZmeelovQueryAuditTests(unittest.TestCase):
             for item in report["issues"]
         ))
 
+    def test_empty_assignment_table_flags_active_targets_as_unassigned(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM serp_site_query_assignments")
+        report = audit_query_registry(self.db_path)
+        self.assertEqual(report["summary"]["active_targets"], 24)
+        self.assertEqual(
+            sum(1 for item in report["issues"] if item["code"] == "active_target_without_active_site"),
+            24,
+        )
+
     def test_detects_missing_active_search_engine_counterpart(self):
         target = next(row for row in self.targets if row["business_slug"] == "armavirtele-remont" and row["search_engine"] == "google")
         counterpart = next(
