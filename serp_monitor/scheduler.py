@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from .competitor_monitor import scan_competitor_target
 from .neon_history import _target_key, ensure_neon_serp_schema
-from .scheduler_registry import load_scheduler_registry, restore_scheduler_registry
+from .scheduler_registry import build_scheduler_registry, load_scheduler_registry, restore_scheduler_registry
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -244,6 +244,35 @@ def select_due_target_groups(
                 selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
         round_index += 1
     return selected
+
+
+def select_active_assigned_targets(
+    registry: dict[str, Any], db_path: str | Path
+) -> list[dict[str, Any]]:
+    """Select targets from a LOCAL registry snapshot after remote IDs are remapped."""
+    from .query_registry import list_query_targets
+
+    active_businesses = {
+        int(row["business_id"])
+        for row in registry.get("businesses", [])
+        if int(row.get("is_active", 0)) == 1
+    }
+    active_site_ids = {
+        int(row["site_id"])
+        for row in registry.get("sites", [])
+        if int(row.get("is_active", 0)) == 1
+        and int(row["business_id"]) in active_businesses
+    }
+    assigned_target_ids = {
+        int(row["target_id"])
+        for row in registry.get("assignments", [])
+        if int(row["site_id"]) in active_site_ids
+    }
+    return [
+        row for row in list_query_targets(db_path, include_inactive=False)
+        if int(row["business_id"]) in active_businesses
+        and int(row["target_id"]) in assigned_target_ids
+    ]
 
 
 def _now_iso() -> str:
@@ -535,34 +564,18 @@ def run_scheduled_cycle(
         return {"status": "already_started", "run_id": run_id}
 
     try:
-        registry = load_scheduler_registry(db_path)
-        restore_scheduler_registry(registry, db_path)
+        remote_registry = load_scheduler_registry(db_path)
+        restore_scheduler_registry(remote_registry, db_path)
+        # restore_scheduler_registry translates remote target IDs to local SQLite
+        # IDs. Rebuild the registry after restore so assignments and targets use
+        # the same local IDs before the worker filters its scan list.
+        registry = build_scheduler_registry(db_path)
         try:
             ensure_notification_schema(db_path)
         except Exception:
             # Notifications are best-effort; SERP collection must continue.
             pass
-        active_businesses = {
-            int(row["business_id"])
-            for row in registry.get("businesses", [])
-            if int(row.get("is_active", 0)) == 1
-        }
-        active_site_ids = {
-            int(row["site_id"])
-            for row in registry.get("sites", [])
-            if int(row.get("is_active", 0)) == 1
-            and int(row["business_id"]) in active_businesses
-        }
-        assigned_target_ids = {
-            int(row["target_id"])
-            for row in registry.get("assignments", [])
-            if int(row["site_id"]) in active_site_ids
-        }
-        targets = [
-            row for row in list_query_targets(db_path, include_inactive=False)
-            if int(row["business_id"]) in active_businesses
-            and int(row["target_id"]) in assigned_target_ids
-        ]
+        targets = select_active_assigned_targets(registry, db_path)
         last_checked = _latest_snapshot_map(db_path)
         cycle_request_limit = budget_limited_cycle_request_limit(
             targets, settings, source
