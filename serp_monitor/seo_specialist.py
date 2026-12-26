@@ -383,24 +383,30 @@ def build_seo_generation_prompt(
 def generate_seo_content_draft(
     api_key: str, own_report: Mapping[str, Any], content_plan: Mapping[str, Any], *,
     keyword: str = "", business_name: str = "", region: str = "",
-    model_name: str = "gemini-2.5-flash",
+    model_name: str = "gemini-3.5-flash-lite",
 ) -> dict[str, str]:
-    """Make exactly one explicit Gemini generation request; caller must gate this behind user approval."""
+    """Send one approved, stateless request through Google's current Interactions API."""
     key = str(api_key or "").strip()
     if not key:
         raise ValueError("GEMINI_API_KEY не настроен в Streamlit Secrets.")
-    model = _text(model_name) or "gemini-2.5-flash"
+    model = _text(model_name) or "gemini-3.5-flash-lite"
+    if model == "gemini-3.5-flash-lite":
+        model = "gemini-3.5-flash-lite"
     prompt = build_seo_generation_prompt(
         own_report, content_plan, keyword=keyword,
         business_name=business_name, region=region,
     )
-    import google.generativeai as genai
-    genai.configure(api_key=key)
-    response = genai.GenerativeModel(model).generate_content(prompt)
-    text = str(getattr(response, "text", "") or "").strip()
-    if not text:
-        raise RuntimeError("Gemini не вернул текстовый черновик.")
-    return {"text": text, "model": model}
+    from google import genai
+    client = genai.Client(api_key=key)
+    interaction = client.interactions.create(
+        model=model,
+        input=prompt,
+        store=False,
+    )
+    generated_text = str(getattr(interaction, "output_text", "") or "").strip()
+    if not generated_text:
+        raise RuntimeError("Gemini Interactions API не вернул текстовый черновик.")
+    return {"text": generated_text, "model": model}
 
 def render_seo_specialist(st: Any, db_path: str) -> None:
     """Render the SEO specialist inside the existing Zmeelov screen."""
@@ -590,9 +596,9 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
     st.markdown("#### Полный черновик текста через Gemini")
     try:
         gemini_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
-        gemini_model = str(st.secrets.get("GEMINI_SEO_MODEL", "gemini-2.5-flash")).strip() or "gemini-2.5-flash"
+        gemini_model = str(st.secrets.get("GEMINI_SEO_MODEL", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
     except Exception:
-        gemini_key, gemini_model = "", "gemini-2.5-flash"
+        gemini_key, gemini_model = "", "gemini-3.5-flash-lite"
 
     generation_keyword = _text(brief.get("keyword") or (target or {}).get("keyword"))
     generation_region = _text(brief.get("region") or (target or {}).get("location_name") or business.get("region"))
@@ -637,9 +643,14 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
             st.session_state["zmeelov_seo_generated_text_editor"] = generated["text"]
             st.success(f"Черновик подготовлен моделью {generated.get('model', gemini_model)}.")
         except Exception as exc:
+            # A 404 means the selected model/endpoint was not found and generation did not run.
+            # Release the session guard for this definite pre-generation failure only.
+            error_text = f"{type(exc).__name__}: {exc}"
+            if "404" in error_text and ("not found" in error_text.lower() or "not_found" in error_text.lower()):
+                st.session_state["zmeelov_seo_gemini_request_attempted"] = False
             st.error(
-                f"Попытка запроса Gemini завершилась ошибкой: {type(exc).__name__}: {exc}. "
-                "Повторный запрос в этой сессии заблокирован, чтобы не превысить согласованный лимит."
+                f"Запрос к Gemini Interactions API завершился ошибкой: {error_text}. "
+                "Если Google отклонил запрос до генерации (например, 404 модели), кнопку можно нажать повторно."
             )
     generated_draft = st.session_state.get("zmeelov_seo_generated_draft") or {}
     if generated_draft.get("selection_key") == expected_key and generated_draft.get("text"):
