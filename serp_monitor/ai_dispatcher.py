@@ -269,19 +269,72 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
             continue
         domain = _domain(str(event.get("subject") or ""))
         matching = next(
-            (page for page in owned_pages if domain and domain in _domain(str(page.get("url") or page.get("page_url") or ""))),
+            (
+                page for page in owned_pages
+                if domain and (
+                    _domain(str(page.get("url") or page.get("page_url") or "")) == domain
+                    or _domain(str(page.get("url") or page.get("page_url") or "")).endswith("." + domain)
+                )
+            ),
             None,
         )
         health = (matching or {}).get("page_health") or {}
-        issues = list(health.get("issues") or [])
-        if issues:
-            explanation = "Возможные on-page факторы: " + "; ".join(map(str, issues[:5])) + "."
-        else:
-            explanation = "В сохранённом аудите нет достаточных сигналов, чтобы объяснить падение; нужны проверки индексации, изменений страницы, скорости и ссылочного профиля."
+        own_issues = [str(item) for item in (health.get("issues") or [])[:5]]
+        competitor_evidence = []
+        for page in competitor_pages:
+            if str(page.get("status") or "").lower() != "ok":
+                continue
+            report = page.get("report") if isinstance(page.get("report"), Mapping) else {}
+            analysis = report.get("analysis") if isinstance(report.get("analysis"), Mapping) else {}
+            score = _number(analysis.get("score", page.get("relevance_score")))
+            if score is None or score < 70:
+                continue
+            competitor_evidence.append({
+                "domain": str(page.get("competitor_domain") or ""),
+                "url": str(page.get("page_url") or report.get("url") or ""),
+                "score": score,
+                "matched_terms": list(analysis.get("matched_terms") or [])[:8],
+            })
+        factors = []
+        if own_issues:
+            factors.append("В аудите собственной страницы обнаружено: " + "; ".join(own_issues) + ".")
+        if competitor_evidence:
+            domains_text = ", ".join(
+                f"{item['domain']} (on-page {int(item['score'])})"
+                for item in competitor_evidence[:3]
+            )
+            factors.append(
+                "У конкурентов найдены сильные on-page сигналы: " + domains_text
+                + ". Это основание для сравнения полноты ответа, а не доказательство причины."
+            )
+        if collection_issues:
+            factors.append(
+                "В периоде есть неполные или ошибочные сборы SERP; часть наблюдаемой динамики "
+                "может быть неполной и требует повторного успешного снимка."
+            )
+        if not factors:
+            factors.append(
+                "В сохранённых данных недостаточно подтверждённых сигналов. "
+                "Нужно проверить индексацию, изменения страницы, техническое состояние и ссылочный профиль."
+            )
         explanations.append({
-            "subject": event.get("subject") or "", "event_type": event.get("event_type"),
-            "possible_factors": explanation, "confidence": "гипотеза, не доказанная причина",
-            "note": "Совпадение падения и технического замечания не доказывает причинно-следственную связь.",
+            "subject": event.get("subject") or "",
+            "event_type": event.get("event_type"),
+            "possible_factors": " ".join(factors),
+            "confidence": "гипотеза, не доказанная причина",
+            "note": "Совпадение падения, замечаний аудита и сильных страниц конкурентов не доказывает причинно-следственную связь.",
+            "evidence": {
+                "owned_page_url": str((matching or {}).get("url") or (matching or {}).get("page_url") or ""),
+                "owned_page_health_score": health.get("score"),
+                "owned_page_issues": own_issues,
+                "competitor_pages": competitor_evidence[:5],
+                "collection_issues": [
+                    str(item.get("event_type") or item.get("title") or "collection_issue")
+                    for item in collection_issues[:5]
+                ],
+                "older_snapshot_id": event.get("older_snapshot_id"),
+                "newer_snapshot_id": event.get("newer_snapshot_id"),
+            },
         })
 
     priority_map = {"critical": "P1", "high": "P1", "medium": "P2", "info": "P3"}
