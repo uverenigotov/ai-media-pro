@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,19 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
+def _parse_timestamp(value: Any) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
 def _target_key(row: dict[str, Any]) -> tuple[Any, ...]:
     return (
         int(row.get("business_id") or 0),
@@ -26,7 +40,9 @@ def _target_key(row: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
+def audit_query_registry(
+    db_path: str | Path, *, stale_after_hours: int = 36
+) -> dict[str, Any]:
     """Audit every registered target without calling providers or changing settings."""
     targets = list_query_targets(db_path, include_inactive=True)
     target_by_id = {int(row["target_id"]): dict(row) for row in targets}
@@ -130,6 +146,7 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
             "active_without_site": 0,
             "active_without_measured_success": 0,
             "latest_partial_or_error": 0,
+            "stale_active_targets": 0,
         }
         for business_id, row in businesses.items()
     }
@@ -178,10 +195,23 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
         )
         snapshot = snapshot_counts.get(target_id, {})
         snapshot_count = int(snapshot.get("snapshot_count") or target.get("snapshot_count") or 0)
-        last_snapshot_at = str(
-            snapshot.get("last_snapshot_at") or target.get("last_checked_at") or ""
-        )
         latest_status = str(latest_run.get("status") or "").lower()
+        measured_success_runs = [
+            run for run in runs
+            if str(run.get("status") or "").lower() == "success"
+            and not any(token in str(run.get("provider") or "").lower() for token in ("chatgpt", "assisted"))
+        ]
+        latest_measured_success = measured_success_runs[0] if measured_success_runs else {}
+        last_measured_success_at = str(
+            latest_measured_success.get("finished_at") or latest_measured_success.get("started_at") or ""
+        )
+        last_snapshot_at = str(
+            snapshot.get("last_snapshot_at")
+            or target.get("last_checked_at")
+            or latest_run.get("finished_at")
+            or latest_run.get("started_at")
+            or ""
+        )
         latest_provider = str(latest_run.get("provider") or "")
         if latest_run:
             collection_status = (
@@ -227,6 +257,19 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
                 "target_id": target_id,
                 "description": "Найдена привязка цели к сайту другого бизнес-проекта.",
             })
+        stale_cutoff = datetime.now(timezone.utc) - timedelta(hours=max(1, int(stale_after_hours)))
+        measured_time = _parse_timestamp(last_measured_success_at)
+        if active and measured_time and measured_time < stale_cutoff:
+            issues.append({
+                "severity": "warning",
+                "code": "stale_measured_collection",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": (
+                    f"Последний успешный измеренный сбор старше {max(1, int(stale_after_hours))} ч: "
+                    f"{last_measured_success_at}."
+                ),
+            })
         if active and collection_status == "not_checked":
             issues.append({
                 "severity": "info",
@@ -269,6 +312,7 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
             "active_assigned_sites": len(valid_active_assignments),
             "snapshot_count": snapshot_count,
             "last_checked_at": last_snapshot_at,
+            "last_measured_success_at": last_measured_success_at,
             "latest_provider": latest_provider,
             "latest_run_status": latest_status,
             "collection_status": collection_status,
@@ -289,6 +333,7 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
             "active_without_site": 0,
             "active_without_measured_success": 0,
             "latest_partial_or_error": 0,
+            "stale_active_targets": 0,
         })
         summary["total_targets"] += 1
         if active:
@@ -302,6 +347,8 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
                 summary["active_without_measured_success"] += 1
             if collection_status in {"partial", "error"}:
                 summary["latest_partial_or_error"] += 1
+            if measured_time and measured_time < stale_cutoff:
+                summary["stale_active_targets"] += 1
         else:
             summary["inactive_targets"] += 1
 
@@ -365,6 +412,7 @@ def render_query_registry_audit(st: Any, db_path: str | Path) -> dict[str, Any]:
                     "Без активного сайта": row["active_without_site"],
                     "Без успешного замера": row["active_without_measured_success"],
                     "Последний частичный/ошибочный запуск": row["latest_partial_or_error"],
+                    "Устаревшие замеры": row["stale_active_targets"],
                 }
                 for row in report["businesses"]
             ],
@@ -406,6 +454,7 @@ def render_query_registry_audit(st: Any, db_path: str | Path) -> dict[str, Any]:
                     "Активных сайтов": row["active_assigned_sites"],
                     "Снимков": row["snapshot_count"],
                     "Последняя проверка": row["last_checked_at"] or "—",
+                    "Последний успешный замер": row["last_measured_success_at"] or "—",
                     "Провайдер": row["latest_provider"] or "—",
                     "Последний статус": row["collection_status"],
                     "Есть успешный измеренный сбор": "Да" if row["measured_success_exists"] else "Нет",
