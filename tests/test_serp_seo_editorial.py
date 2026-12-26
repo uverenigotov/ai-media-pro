@@ -28,12 +28,16 @@ def test_editorial_publishing_waits_for_dedicated_github_token():
     assert result["reason"] == "missing_ZMELOV_NEWS_GITHUB_TOKEN"
 
 
-def test_editorial_interval_is_limited_to_three_to_five_days():
-    assert _interval_days({}) == 4
-    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "3"}) == 3
-    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "5"}) == 5
-    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "1"}) == 3
-    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "10"}) == 5
+def test_editorial_interval_is_fixed_at_fourteen_days():
+    assert _interval_days({}) == 14
+    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "3"}) == 14
+    assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "30"}) == 14
+
+
+def test_manual_publish_can_bypass_schedule_but_still_requires_repo_token():
+    result = maybe_publish_due_article({}, force=True)
+    assert result["status"] == "paused_by_configuration"
+    assert result["reason"] == "missing_ZMELOV_NEWS_GITHUB_TOKEN"
 
 
 def test_article_html_has_unique_canonical_seo_metadata_and_article_schema():
@@ -73,11 +77,11 @@ def test_feed_rss_and_sitemap_are_updated_without_duplicate_items():
     assert published.isoformat() in updated_sitemap
 
 
-def test_due_check_uses_last_published_article_date():
+def test_due_check_uses_fourteen_days_from_last_publication():
     last = _latest_publication([{"date": "2026-12-24"}])
     assert last == date(2026, 12, 24)
     assert last is not None
-    assert (last.replace(day=24)).toordinal() + 4 == date(2026, 12, 28).toordinal()
+    assert last + __import__("datetime").timedelta(days=14) == date(2027, 1, 7)
 
 
 
