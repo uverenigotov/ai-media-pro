@@ -486,6 +486,30 @@ def refresh_seo_task_outcome(
         return task
 
 
+def refresh_seo_task_outcomes(
+    db_path: str | Path,
+    *,
+    business_id: int,
+    site_id: int,
+    position_history: list[Mapping[str, Any]],
+    target_id: int | None = None,
+) -> dict[str, int]:
+    """Refresh completed tasks from the latest measured history loaded by analytics."""
+    tasks = list_seo_tasks(db_path, business_id=business_id, site_id=site_id, limit=500)
+    checked = updated = 0
+    for task in tasks:
+        if task.get("status") != "done":
+            continue
+        if target_id is not None and task.get("target_id") != int(target_id):
+            continue
+        checked += 1
+        previous = (task.get("after_checked_at"), task.get("outcome_status"))
+        refreshed = refresh_seo_task_outcome(db_path, str(task["task_id"]), position_history)
+        if refreshed and (refreshed.get("after_checked_at"), refreshed.get("outcome_status")) != previous:
+            updated += 1
+    return {"checked": checked, "updated": updated}
+
+
 def render_seo_task_manager(
     st: Any,
     db_path: str | Path,
