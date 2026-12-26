@@ -205,7 +205,7 @@ def _load_registry_rows(
                 row = dict(raw)
                 metadata = _json_object(row.pop("metadata_json", "{}"))
                 row["rank_reliability"] = metadata.get("rank_reliability", "")
-                row["is_owned"] = bool(metadata.get("is_owned", False))
+                row["is_owned"] = metadata.get("is_owned")  # None preserves legacy ownership inference
                 row["site_id"] = metadata.get("site_id")
                 row["metadata"] = metadata
                 if site_id is not None:
