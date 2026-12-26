@@ -36,8 +36,6 @@ def build_owned_visibility_strategy(
         row = dict(raw)
         if _is_assisted(row):
             continue
-        if row.get("is_owned") is not True:
-            continue
         try:
             position = int(row.get("position"))
         except (TypeError, ValueError):
@@ -75,7 +73,10 @@ def build_owned_visibility_strategy(
             if current is None or int(row["position"]) < int(current["position"]):
                 unique[url] = row
         ranked = sorted(unique.values(), key=lambda row: (int(row["position"]), _clean(row.get("url"))))
-        top10 = [row for row in ranked if int(row["position"]) <= 10]
+        top10 = [
+            row for row in ranked
+            if int(row["position"]) <= 10 and row.get("is_owned") is True
+        ]
         positions = [int(row["position"]) for row in top10]
         has_preferred_pair = 2 in positions and 3 in positions
         if len(top10) >= TARGET_OWNED_RESULTS_IN_TOP10 and has_preferred_pair:
