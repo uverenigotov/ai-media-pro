@@ -116,7 +116,23 @@ def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
 
     issues: list[dict[str, Any]] = []
     target_reports: list[dict[str, Any]] = []
-    business_reports: dict[int, dict[str, Any]] = {}
+    business_reports: dict[int, dict[str, Any]] = {
+        business_id: {
+            "business_id": business_id,
+            "business": str(row.get("name") or row.get("slug") or ""),
+            "business_slug": str(row.get("slug") or ""),
+            "total_targets": 0,
+            "active_targets": 0,
+            "inactive_targets": 0,
+            "active_google": 0,
+            "active_yandex": 0,
+            "active_without_counterpart": 0,
+            "active_without_site": 0,
+            "active_without_measured_success": 0,
+            "latest_partial_or_error": 0,
+        }
+        for business_id, row in businesses.items()
+    }
     normalized_keys: dict[tuple[Any, ...], list[int]] = {}
 
     for target in targets:
