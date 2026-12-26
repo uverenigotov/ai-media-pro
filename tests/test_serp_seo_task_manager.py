@@ -93,6 +93,34 @@ class ZmeelovSeoTaskManagerTests(unittest.TestCase):
         self.assertTrue(all(item["status"] == "open" for item in tasks))
         self.assertTrue(all(item["baseline_position"] == 8 for item in tasks))
 
+    def test_ai_dispatcher_action_plan_is_saved_as_persistent_tasks(self):
+        brief = {
+            "page_url": self.page_url,
+            "keyword": self.target["keyword"],
+            "expected_effect": "Повысить качество страницы; позиции не гарантируются.",
+        }
+        summary = prepare_seo_tasks(
+            self.db_path,
+            business=self.business,
+            site=self.site,
+            target=self.target,
+            brief=brief,
+            action_plan=[
+                {
+                    "priority": "P1",
+                    "task": "Проверить индексацию страницы и устранить подтверждённые ошибки.",
+                    "reason": "Собственная страница потеряла видимость",
+                    "evidence": "Два измеренных снимка показали выход из ТОП-10.",
+                    "requires_user_approval": True,
+                }
+            ],
+        )
+        tasks = list_seo_tasks(self.db_path, business_id=int(self.business["business_id"]))
+        self.assertEqual(summary["created"], 1)
+        self.assertEqual(tasks[0]["task_type"], "ai_dispatcher_action")
+        self.assertEqual(tasks[0]["priority"], "P1")
+        self.assertTrue(tasks[0]["evidence"]["requires_user_approval"])
+
     def test_completion_tracks_only_later_measured_positions(self):
         prepare_seo_tasks(
             self.db_path, business=self.business, site=self.site, target=self.target,
