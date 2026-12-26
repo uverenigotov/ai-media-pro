@@ -163,14 +163,19 @@ def budget_limited_cycle_request_limit(
             request_costs.append(max(0.0, price) / 1000.0)
         else:
             request_costs.append(0.0)
-    highest_unit_cost = max(request_costs, default=0.0)
-    if highest_unit_cost <= 0:
+    average_unit_cost = (
+        sum(request_costs) / len(request_costs) if request_costs else 0.0
+    )
+    if average_unit_cost <= 0:
         calculated_limit = len(targets)
     else:
         cycle_budget = daily_budget / checks_per_day
+        # This is a fair planning estimate across the configured target mix.
+        # The per-request daily reservation below remains the hard spend guard,
+        # so a more expensive-than-average selected target can never overspend.
         calculated_limit = min(
             len(targets),
-            int((cycle_budget + 1e-9) / highest_unit_cost),
+            int((cycle_budget + 1e-9) / average_unit_cost),
         )
     return effective_cycle_request_limit(calculated_limit, env)
 
