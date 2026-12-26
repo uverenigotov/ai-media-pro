@@ -75,6 +75,31 @@ def test_ai_analyst_prioritizes_owned_top10_loss_and_builds_hypotheses_and_plan(
     assert result.dispatcher["external_api_called"] is False
     assert result.dispatcher["paid_route_used"] is False
 
+def test_competitor_movement_gets_specific_page_evidence_explanation():
+    result = analyze_dataset(
+        context=AnalysisContext(project_name="Demo", keyword="ремонт телевизоров"),
+        serp_event_rows=[{
+            "event_type": "competitor_position_improved",
+            "subject": "competitor.example",
+            "old_position": 8,
+            "new_position": 3,
+            "is_factual": True,
+        }],
+        competitor_page_rows=[{
+            "status": "ok",
+            "competitor_domain": "competitor.example",
+            "page_url": "https://competitor.example/tv-repair",
+            "keyword": "ремонт телевизоров",
+            "report": {"analysis": {"score": 88, "matched_terms": ["ремонт телевизоров", "цены"]}},
+        }],
+    )
+    explanation = result.explanations[0]
+    assert explanation["event_type"] == "competitor_position_improved"
+    assert explanation["evidence"]["competitor_pages"][0]["domain"] == "competitor.example"
+    assert "поднялся выше" in explanation["possible_factors"]
+    assert explanation["confidence"] == "гипотеза, не доказанная причина"
+
+
 def test_ai_explanation_does_not_match_owned_pages_by_domain_substring():
     result = analyze_dataset(
         context=AnalysisContext(project_name="Demo"),
