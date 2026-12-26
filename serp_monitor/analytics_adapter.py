@@ -91,9 +91,28 @@ def _domain(value: str) -> str:
     raw = str(value or "").strip()
     if not raw:
         return ""
-    parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
-    host = (parsed.hostname or "").lower().rstrip(".")
+    try:
+        parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").rstrip(".")
+        host = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return ""
     return host[4:] if host.startswith("www.") else host
+
+
+def _domain_matches(domain: str, registered_domain: str) -> bool:
+    return bool(domain and registered_domain and (
+        domain == registered_domain or domain.endswith("." + registered_domain)
+    ))
+
+
+def _owned_site_match(domain: str, owned_sites: list[dict[str, Any]], business_id: int) -> dict[str, Any] | None:
+    for site in owned_sites:
+        if int(site.get("business_id") or 0) != int(business_id):
+            continue
+        if _domain_matches(domain, str(site.get("domain") or _domain(site.get("url") or ""))):
+            return site
+    return None
 
 
 def _date_clause(column: str, date_from: str | None, date_to: str | None) -> tuple[str, list[Any]]:
@@ -205,13 +224,26 @@ def _load_registry_rows(
                 row = dict(raw)
                 metadata = _json_object(row.pop("metadata_json", "{}"))
                 row["rank_reliability"] = metadata.get("rank_reliability", "")
-                row["is_owned"] = metadata.get("is_owned")  # None preserves legacy ownership inference
+                row["is_owned"] = metadata.get("is_owned")
                 row["site_id"] = metadata.get("site_id")
                 row["metadata"] = metadata
+                result_domain = _domain(row.get("url") or "")
+                matched_site = _owned_site_match(
+                    result_domain, sources["owned_sites"], int(row.get("business_id") or 0)
+                )
+                if matched_site:
+                    # The current project registry is authoritative when a historical
+                    # snapshot predates the site's registration or used a stale flag.
+                    row["is_owned"] = True
+                    row["site_id"] = int(matched_site["site_id"])
+                elif sources["owned_sites"] and row["is_owned"] is None:
+                    # With a known project domain registry, non-matching results are
+                    # competitors, not legacy company positions.
+                    row["is_owned"] = False
                 if site_id is not None:
                     selected_site = sources["site"] or {}
                     selected_domain = _domain(selected_site.get("url", ""))
-                    if selected_domain and _domain(row.get("url", "")) != selected_domain:
+                    if selected_domain and not _domain_matches(result_domain, selected_domain):
                         continue
                 sources["serp_rows"].append(row)
         except sqlite3.OperationalError as exc:
