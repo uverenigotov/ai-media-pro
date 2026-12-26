@@ -886,11 +886,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         st.info("Реестр Змеелова пока не содержит данных для анализа.")
         return
 
-    project_labels = {"Все проекты": None}
-    project_labels.update({
+    project_labels = {
         f"{item['name']} · {item['region'] or 'регион не указан'}": int(item["business_id"])
         for item in businesses if item.get("is_active", 1)
-    })
+    }
+    # Keep projects isolated by default; the cross-project view is an explicit choice.
+    project_labels["Все проекты"] = None
     selected_project = st.selectbox("Проект / бизнес", list(project_labels), key="zmeelov_ai_project")
     business_id = project_labels[selected_project]
     project_targets = [item for item in targets if business_id is None or int(item["business_id"]) == business_id]
@@ -943,6 +944,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
     else:
         period_from = period_to = period
 
+    current_filter_key = (
+        business_id, target_id, site_id, keyword, region, search_engine,
+        period_from.isoformat() if period_from else None,
+        period_to.isoformat() if period_to else None,
+    )
+
     if st.button("Собрать анализ из хранилищ", key="zmeelov_ai_run", type="primary"):
         if period_from and period_to and period_from > period_to:
             st.warning("Начальная дата не может быть позже конечной.")
@@ -992,11 +999,15 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
                 "result": result, "source_counts": sources["source_counts"],
                 "source_errors": sources["source_errors"],
                 "task_summary": task_summary,
+                "filter_key": current_filter_key,
             }
 
     saved = st.session_state.get("zmeelov_ai_dispatcher_result")
     if not saved:
-        st.info("Выберите фильтры и нажмите «Собрать анализ из хранилищ».")
+        st.info("Выберите проект и фильтры, затем нажмите «Собрать анализ из хранилищ».")
+        return
+    if saved.get("filter_key") != current_filter_key:
+        st.info("Фильтры изменились. Запустите анализ заново, чтобы не смешивать данные разных проектов.")
         return
     result = saved["result"]
     metrics = result.metrics
