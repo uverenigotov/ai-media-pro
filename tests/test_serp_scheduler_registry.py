@@ -7,6 +7,8 @@ from pathlib import Path
 
 from serp_monitor.business_registry import list_business_sites, list_businesses
 from serp_monitor.query_registry import list_query_targets, save_position_snapshot
+from serp_monitor.scheduler import select_active_assigned_targets
+from serp_monitor.site_management import ensure_site_management_schema
 from serp_monitor.scheduler_registry import (
     _registry_payload,
     _sync_action,
@@ -213,6 +215,37 @@ class SchedulerRegistryTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(assignment_count, len(payload["assignments"]))
         self.assertEqual(common_count, len(payload["common_queries"]))
+
+    def test_worker_filters_targets_using_remapped_local_registry_ids(self):
+        remote_payload = build_scheduler_registry(self.source_db)
+        ensure_site_management_schema(self.worker_db)
+        # Occupy the original local IDs with inactive legacy target keys. The
+        # restored remote natural keys will receive different local IDs.
+        with sqlite3.connect(self.worker_db) as conn:
+            conn.execute(
+                "UPDATE serp_query_targets SET keyword='legacy-' || keyword, is_active=0"
+            )
+
+        restore_scheduler_registry(remote_payload, self.worker_db)
+        incorrectly_filtered = select_active_assigned_targets(remote_payload, self.worker_db)
+        local_payload = build_scheduler_registry(self.worker_db)
+        correctly_filtered = select_active_assigned_targets(local_payload, self.worker_db)
+
+        expected = {
+            (row["business_slug"], row["keyword"], row["search_engine"])
+            for row in remote_payload["targets"] if int(row["is_active"]) == 1
+        }
+        actual = {
+            (row["business_slug"], row["keyword"], row["search_engine"])
+            for row in correctly_filtered
+        }
+        wrong = {
+            (row["business_slug"], row["keyword"], row["search_engine"])
+            for row in incorrectly_filtered
+        }
+        self.assertEqual(actual, expected)
+        self.assertNotEqual(wrong, expected)
+        self.assertEqual(len(correctly_filtered), len(expected))
 
     def test_sync_direction_restores_remote_when_local_state_is_missing(self):
         self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")
