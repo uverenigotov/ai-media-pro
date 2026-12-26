@@ -50,6 +50,19 @@ class SerpSchedulerTests(unittest.TestCase):
         higher_price = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "50"})
         self.assertEqual(higher_price["xmlstock_cost_per_1000_rub"], 50.0)
 
+    def test_cycle_budget_changes_with_configured_check_frequency(self):
+        targets = [{"search_engine": "yandex"} for _ in range(24)]
+        twice_daily = scheduler_settings({
+            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
+            "ZMELOV_CHECKS_PER_DAY": "2",
+        })
+        once_daily = scheduler_settings({
+            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
+            "ZMELOV_CHECKS_PER_DAY": "1",
+        })
+        self.assertEqual(budget_limited_cycle_request_limit(targets, twice_daily, {}), 2)
+        self.assertEqual(budget_limited_cycle_request_limit(targets, once_daily, {}), 4)
+
     def test_budget_increase_requires_explicit_opt_in(self):
         blocked = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
         approved = scheduler_settings({
