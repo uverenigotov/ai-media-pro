@@ -514,12 +514,12 @@ def maybe_publish_due_article(
         public_ok = (
             _verify_public_article(
                 urllib.parse.urljoin(NEWS_URL, latest_url),
-                str(latest.get("seo_title") or (str(latest.get("title") or "") + " — Армавиртелеремонт")),
+                str(latest.get("seo_title") or ""),
             )
-            if latest_url and latest.get("title") else False
+            if latest_url and latest.get("seo_title") else None
         )
         return {
-            "status": "not_due" if public_ok else "verification_pending",
+            "status": "verification_pending" if public_ok is False else "not_due",
             "last_publication": last_date.isoformat(),
             "next_due_date": due_date.isoformat(),
             "interval_days": interval,
