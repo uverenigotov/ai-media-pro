@@ -63,6 +63,23 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(budget_limited_cycle_request_limit(targets, twice_daily, {}), 2)
         self.assertEqual(budget_limited_cycle_request_limit(targets, once_daily, {}), 4)
 
+    def test_cycle_budget_uses_target_mix_without_assuming_every_request_is_most_expensive(self):
+        targets = (
+            [{"search_engine": "yandex"} for _ in range(10)]
+            + [{"search_engine": "google"} for _ in range(10)]
+        )
+        settings = {
+            "checks_per_day": 1,
+            "xmlstock_daily_budget_rub": 0.10,
+            "xmlstock_cost_per_1000_rub": 25.0,
+            "xmlstock_google_cost_per_1000_rub": 0.0,
+        }
+        env = {
+            "YANDEX_SERP_PROVIDER": "xmlstock",
+            "GOOGLE_SERP_PROVIDER": "xmlstock",
+        }
+        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, env), 8)
+
     def test_budget_increase_requires_explicit_opt_in(self):
         blocked = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
         approved = scheduler_settings({
