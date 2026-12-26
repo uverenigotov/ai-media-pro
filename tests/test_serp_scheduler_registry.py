@@ -231,9 +231,24 @@ class SchedulerRegistryTests(unittest.TestCase):
         local_payload = build_scheduler_registry(self.worker_db)
         correctly_filtered = select_active_assigned_targets(local_payload, self.worker_db)
 
+        active_business_ids = {
+            int(row["business_id"]) for row in remote_payload["businesses"]
+            if int(row["is_active"]) == 1
+        }
+        active_site_ids = {
+            int(row["site_id"]) for row in remote_payload["sites"]
+            if int(row["is_active"]) == 1 and int(row["business_id"]) in active_business_ids
+        }
+        assigned_remote_target_ids = {
+            int(row["target_id"]) for row in remote_payload["assignments"]
+            if int(row["site_id"]) in active_site_ids
+        }
         expected = {
             (row["business_id"], row["keyword"], row["search_engine"])
-            for row in remote_payload["targets"] if int(row["is_active"]) == 1
+            for row in remote_payload["targets"]
+            if int(row["is_active"]) == 1
+            and int(row["business_id"]) in active_business_ids
+            and int(row["target_id"]) in assigned_remote_target_ids
         }
         actual = {
             (row["business_slug"], row["keyword"], row["search_engine"])
