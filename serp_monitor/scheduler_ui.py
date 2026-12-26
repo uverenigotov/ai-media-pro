@@ -201,6 +201,7 @@ def render_editorial_publishing(st: Any) -> None:
         payload = json.dumps({
             "action": "news_publish_now",
             "manual_key": publish_key,
+            "expected_slug": article["slug"],
         }).encode("utf-8")
         request = urllib.request.Request(
             publish_url,
@@ -234,6 +235,8 @@ def render_editorial_publishing(st: Any) -> None:
             st.warning("Коммит создан, но публичная страница ещё не прошла проверку. Повторно не публикуйте материал.")
             if result.get("article_url"):
                 st.markdown(f"[Проверить публикацию]({result['article_url']})")
+        elif status == "preview_changed":
+            st.warning("Очередь на сайте изменилась после загрузки предпросмотра. Обновите страницу и проверьте новый материал.")
         elif status == "queue_exhausted":
             st.info("Очередь подготовленных материалов исчерпана.")
         else:
