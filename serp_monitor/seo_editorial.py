@@ -479,6 +479,7 @@ def maybe_publish_due_article(
     *,
     now: datetime | None = None,
     force: bool = False,
+    expected_slug: str | None = None,
 ) -> dict[str, Any]:
     """Publish one prepared article on schedule, or on an explicit manual request.
 
@@ -536,6 +537,13 @@ def maybe_publish_due_article(
     article = next((item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None)
     if article is None:
         return {"status": "queue_exhausted", "published_count": len(published_slugs)}
+    if expected_slug and str(article["slug"]) != str(expected_slug):
+        return {
+            "status": "preview_changed",
+            "expected_slug": str(expected_slug),
+            "next_slug": str(article["slug"]),
+            "reason": "public_preview_does_not_match_current_repository_queue",
+        }
 
     article_path = "news/" + str(article["slug"]) + ".html"
     article_target = {"owner": owner, "repo": repo, "path": article_path, "branch": BRANCH}
