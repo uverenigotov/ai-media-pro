@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 
 TARGET_OWNED_RESULTS_IN_TOP10 = 2
@@ -16,6 +17,20 @@ def _clean(value: Any) -> str:
 def _is_owned(row: Mapping[str, Any]) -> bool:
     value = row.get("is_owned")
     return value is True or value == 1 or str(value or "").strip().lower() in {"true", "1", "yes"}
+
+
+def _owned_site_key(row: Mapping[str, Any]) -> str:
+    site_id = row.get("site_id")
+    if site_id not in (None, ""):
+        return "site:" + str(site_id)
+    value = _clean(row.get("url"))
+    try:
+        host = (urlsplit(value if "://" in value else "https://" + value).hostname or "").lower()
+    except ValueError:
+        host = ""
+    if host.startswith("www."):
+        host = host[4:]
+    return "domain:" + host if host else "url:" + value
 
 
 def _is_assisted(row: Mapping[str, Any]) -> bool:
@@ -74,9 +89,10 @@ def build_owned_visibility_strategy(
             url = _clean(row.get("url"))
             if not url:
                 continue
-            current = unique.get(url)
+            site_key = _owned_site_key(row)
+            current = unique.get(site_key)
             if current is None or int(row["position"]) < int(current["position"]):
-                unique[url] = row
+                unique[site_key] = row
         ranked = sorted(unique.values(), key=lambda row: (int(row["position"]), _clean(row.get("url"))))
         top10 = [
             row for row in ranked
