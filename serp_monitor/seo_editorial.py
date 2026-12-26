@@ -21,9 +21,9 @@ NEWS_URL = SITE_URL + "news/"
 REPOSITORY = "armavirteleremont/remontledtv"
 BRANCH = "main"
 MOSCOW = ZoneInfo("Europe/Moscow")
-MIN_INTERVAL_DAYS = 3
-MAX_INTERVAL_DAYS = 5
-DEFAULT_INTERVAL_DAYS = 4
+MIN_INTERVAL_DAYS = 14
+MAX_INTERVAL_DAYS = 14
+DEFAULT_INTERVAL_DAYS = 14
 
 # Carefully reviewed evergreen topics. No customer stories, prices, guarantees,
 # model-specific instructions, or claims about a guaranteed service life.
@@ -478,13 +478,15 @@ def maybe_publish_due_article(
     env: Mapping[str, Any],
     *,
     now: datetime | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """Publish one prepared evergreen article when the 3–5 day cadence is due.
+    """Publish one prepared article on schedule, or on an explicit manual request.
 
-    The feature is inert unless explicitly enabled and a repository-scoped GitHub
-    token is configured in the scheduled worker environment.
+    Scheduled publishing requires ZMELOV_AUTO_PUBLISH_NEWS=true. A manual request
+    may bypass the date gate, but still requires the repository-scoped token and
+    uses the same conflict checks and atomic commit path.
     """
-    if not _truthy(env.get("ZMELOV_AUTO_PUBLISH_NEWS")):
+    if not force and not _truthy(env.get("ZMELOV_AUTO_PUBLISH_NEWS")):
         return {"status": "disabled", "reason": "ZMELOV_AUTO_PUBLISH_NEWS is not enabled"}
     token = str(env.get("ZMELOV_NEWS_GITHUB_TOKEN") or "").strip()
     if not token:
@@ -507,7 +509,7 @@ def maybe_publish_due_article(
     feed_text, _ = read_github_page_file(targets["feed"], token=token)
     feed_items = _parse_feed(feed_text)
     last_date = _latest_publication(feed_items)
-    if last_date and today < last_date + timedelta(days=interval):
+    if last_date and today < last_date + timedelta(days=interval) and not force:
         due_date = last_date + timedelta(days=interval)
         latest = max(feed_items, key=lambda item: str(item.get("date") or ""))
         latest_url = str(latest.get("url") or "")
