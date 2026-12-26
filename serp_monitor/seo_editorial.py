@@ -533,6 +533,24 @@ def maybe_publish_due_article(
         "news/rss.xml": _build_rss(rss_text, article, today),
         "sitemap.xml": _build_sitemap(sitemap_text, article, today),
     }
+    # Re-read the shared indexes immediately before commit. If an editor or
+    # another publisher changed them, stop rather than replacing newer content.
+    original_sources = {
+        "news/feed.json": feed_text,
+        "news/rss.xml": rss_text,
+        "sitemap.xml": sitemap_text,
+    }
+    for path, original in original_sources.items():
+        current_source, _ = read_github_page_file(
+            {"owner": owner, "repo": repo, "path": path, "branch": BRANCH},
+            token=token,
+        )
+        if current_source != original:
+            return {
+                "status": "conflict",
+                "reason": "news_feed_or_index_changed_during_preparation",
+                "path": path,
+            }
     commit_sha = _atomic_commit(
         owner=owner, repo=repo, branch=BRANCH, token=token,
         files=files,
