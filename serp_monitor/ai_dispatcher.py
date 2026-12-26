@@ -129,6 +129,43 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                              "title":"Собственные сайты слабо видны в органике",
                              "detail":f"Средняя позиция собственных сайтов по измеренным снимкам: {own_average}.",
                              "action":"Проверить посадочные страницы и релевантность запросу; не смешивать эти данные с позициями конкурентов."})
+    visibility_strategy = None
+    if not context.site_id:
+        from .seo_strategy import build_owned_visibility_strategy
+        visibility_strategy = build_owned_visibility_strategy(serp)
+        strategy_metrics = visibility_strategy["metrics"]
+        metrics_strategy_note = (
+            f"Проверено целей: {strategy_metrics['queries_analyzed']}; "
+            f"минимум два собственных сайта в ТОП-10: {strategy_metrics['queries_with_two_owned_sites_top10']}; "
+            f"цель позиций 2 и 3 достигнута: {strategy_metrics['queries_with_preferred_positions_2_3']}."
+        )
+        if strategy_metrics["queries_without_owned_sites_top10"]:
+            findings.append({
+                "code": "owned_visibility_goal_missing",
+                "severity": "high",
+                "title": "Собственные сайты отсутствуют в ТОП-10 по части запросов",
+                "detail": metrics_strategy_note,
+                "action": "По каждому такому запросу проверить индексирование и релевантную страницу, сравнить её с фактическими страницами конкурентов и подготовить конкретный план улучшения.",
+            })
+        if strategy_metrics["queries_with_one_owned_site_top10"]:
+            findings.append({
+                "code": "owned_visibility_second_result_needed",
+                "severity": "medium",
+                "title": "Нужно усилить вторую собственную страницу в ТОП-10",
+                "detail": metrics_strategy_note,
+                "action": "Проверить наличие второй самостоятельной страницы проекта, отвечающей отдельному интенту; не создавать дубли и не ухудшать уже более высокую позицию.",
+            })
+        if strategy_metrics["queries_with_two_owned_sites_top10"] and strategy_metrics["queries_with_preferred_positions_2_3"] < strategy_metrics["queries_with_two_owned_sites_top10"]:
+            findings.append({
+                "code": "owned_visibility_positions_2_3_opportunity",
+                "severity": "medium",
+                "title": "Есть потенциал приблизить два собственных результата к позициям 2 и 3",
+                "detail": metrics_strategy_note,
+                "action": "Сопоставить страницы и конкурентов между ними; улучшать полезность, техническое состояние и внутреннюю перелинковку. Не перемещать результат с позиции №1 вниз ради формальной цели.",
+            })
+    else:
+        metrics_strategy_note = "Стратегическая цель двух собственных результатов рассчитывается только в представлении всего проекта, без фильтра по одному сайту."
+
     if assisted:
         findings.append({"code":"assisted_serp_not_comparable","severity":"info","title":"Вспомогательные снимки выдачи",
                          "detail":f"Исключено из расчёта точной позиции: {assisted} наблюдений ChatGPT-assisted.",
@@ -373,7 +410,16 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                "weak_owned_pages":sum(1 for row in owned_pages if str((row.get("page_health") or {}).get("level") or "") in {"critical","weak","attention"}),
                "audited_competitor_pages":len(competitor_pages),
                "strong_competitor_pages":len(strong_competitors),
-               "new_query_suggestions":len(query_suggestions)}
+               "new_query_suggestions":len(query_suggestions),
+               "owned_visibility_queries_analyzed": (
+                   visibility_strategy["metrics"]["queries_analyzed"] if visibility_strategy else None
+               ),
+               "owned_visibility_two_sites_top10": (
+                   visibility_strategy["metrics"]["queries_with_two_owned_sites_top10"] if visibility_strategy else None
+               ),
+               "owned_visibility_positions_2_3": (
+                   visibility_strategy["metrics"]["queries_with_preferred_positions_2_3"] if visibility_strategy else None
+               )}
     quality = {"has_serp":bool(serp),"has_measured_serp":bool(positions),"has_direct":bool(direct),
                "has_audit":bool(audits),"has_competitors":bool(competitors),
                "limitations":["Отсутствующие данные не считаются нулевыми.",
@@ -393,6 +439,8 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                             {"mode":"deterministic_local","model":None,"external_api_called":False,"paid_route_used":False})
     result.action_plan = action_plan
     result.explanations = explanations
+    if visibility_strategy is not None:
+        result.dispatcher["owned_visibility_strategy"] = visibility_strategy
     return result
 
 class AIDispatcher:
