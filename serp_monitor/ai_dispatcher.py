@@ -301,11 +301,19 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
         })
 
     explanations: list[dict[str, Any]] = []
+    explanation_event_types = {
+        "owned_site_left_top10", "owned_site_entered_top10",
+        "owned_site_position_declined", "owned_site_position_improved",
+        "new_competitor", "competitor_disappeared",
+        "competitor_position_improved", "competitor_position_declined",
+    }
     for event in serp_events:
-        if event.get("event_type") not in {"owned_site_left_top10", "owned_site_position_declined"}:
+        event_type = str(event.get("event_type") or "")
+        if event_type not in explanation_event_types:
             continue
         domain = _domain(str(event.get("subject") or ""))
-        matching = next(
+        is_owned_event = event_type.startswith("owned_site_")
+        matching_owned_page = next(
             (
                 page for page in owned_pages
                 if domain and (
@@ -314,36 +322,71 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                 )
             ),
             None,
-        )
-        health = (matching or {}).get("page_health") or {}
-        own_issues = [str(item) for item in (health.get("issues") or [])[:5]]
-        competitor_evidence = []
+        ) if is_owned_event else None
+        own_health = (matching_owned_page or {}).get("page_health") or {}
+        own_issues = [str(item) for item in (own_health.get("issues") or [])[:5]]
+
+        matching_competitor_pages = []
         for page in competitor_pages:
             if str(page.get("status") or "").lower() != "ok":
+                continue
+            page_domain = _domain(str(page.get("competitor_domain") or page.get("page_url") or ""))
+            if not domain or not (
+                page_domain == domain or page_domain.endswith("." + domain)
+                or (is_owned_event and page_domain)
+            ):
+                continue
+            if context.keyword and page.get("keyword") and str(page.get("keyword")) != str(context.keyword):
                 continue
             report = page.get("report") if isinstance(page.get("report"), Mapping) else {}
             analysis = report.get("analysis") if isinstance(report.get("analysis"), Mapping) else {}
             score = _number(analysis.get("score", page.get("relevance_score")))
-            if score is None or score < 70:
+            if score is None:
                 continue
-            competitor_evidence.append({
-                "domain": str(page.get("competitor_domain") or ""),
+            matching_competitor_pages.append({
+                "domain": str(page.get("competitor_domain") or page_domain),
                 "url": str(page.get("page_url") or report.get("url") or ""),
                 "score": score,
                 "matched_terms": list(analysis.get("matched_terms") or [])[:8],
             })
+        matching_competitor_pages.sort(key=lambda item: item["score"], reverse=True)
+        competitor_evidence = matching_competitor_pages[:5]
         factors = []
         if own_issues:
             factors.append("В аудите собственной страницы обнаружено: " + "; ".join(own_issues) + ".")
+        if own_health.get("score") is not None:
+            factors.append(f"Оценка сохранённого аудита собственной страницы: {own_health.get('score')}/100.")
         if competitor_evidence:
             domains_text = ", ".join(
                 f"{item['domain']} (on-page {int(item['score'])})"
                 for item in competitor_evidence[:3]
             )
             factors.append(
-                "У конкурентов найдены сильные on-page сигналы: " + domains_text
-                + ". Это основание для сравнения полноты ответа, а не доказательство причины."
+                "В сохранённом анализе страниц конкурентов есть сигналы: " + domains_text
+                + ". Это материал для сравнения, а не доказательство причины изменения позиции."
             )
+        if event_type == "new_competitor":
+            factors.append(
+                "Домен впервые появился в зафиксированной верхней части выдачи; это не доказывает, "
+                "что сайт новый или что он останется в выдаче."
+            )
+        elif event_type == "competitor_disappeared":
+            factors.append(
+                "Домен отсутствует в новом снимке верхней части выдачи; это не доказывает "
+                "исчезновение сайта из поиска целиком."
+            )
+        elif event_type == "owned_site_entered_top10":
+            factors.append("Собственный сайт вошёл в ТОП-10; зафиксируйте страницу и продолжайте наблюдение.")
+        elif event_type == "owned_site_position_improved":
+            factors.append("Зафиксирован рост позиции собственного сайта; причина роста пока не доказана.")
+        elif event_type == "owned_site_left_top10":
+            factors.append("Собственный сайт вышел из ТОП-10; проверьте страницу и качество новых снимков.")
+        elif event_type == "owned_site_position_declined":
+            factors.append("Зафиксировано снижение позиции собственного сайта; требуется проверка страницы и конкурентов.")
+        elif event_type == "competitor_position_improved":
+            factors.append("Конкурент поднялся выше в выдаче; сравните его страницу с нашей по этому запросу.")
+        elif event_type == "competitor_position_declined":
+            factors.append("Конкурент потерял позиции; это потенциальная возможность, но не гарантия роста нашего сайта.")
         if collection_issues:
             factors.append(
                 "В периоде есть неполные или ошибочные сборы SERP; часть наблюдаемой динамики "
@@ -356,15 +399,18 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
             )
         explanations.append({
             "subject": event.get("subject") or "",
-            "event_type": event.get("event_type"),
+            "event_type": event_type,
+            "old_position": event.get("old_position"),
+            "new_position": event.get("new_position"),
             "possible_factors": " ".join(factors),
             "confidence": "гипотеза, не доказанная причина",
-            "note": "Совпадение падения, замечаний аудита и сильных страниц конкурентов не доказывает причинно-следственную связь.",
+            "note": "Сопутствующие изменения и замечания не доказывают причинно-следственную связь.",
             "evidence": {
-                "owned_page_url": str((matching or {}).get("url") or (matching or {}).get("page_url") or ""),
-                "owned_page_health_score": health.get("score"),
+                "subject_domain": domain,
+                "owned_page_url": str((matching_owned_page or {}).get("url") or (matching_owned_page or {}).get("page_url") or ""),
+                "owned_page_health_score": own_health.get("score"),
                 "owned_page_issues": own_issues,
-                "competitor_pages": competitor_evidence[:5],
+                "competitor_pages": competitor_evidence,
                 "collection_issues": [
                     str(item.get("event_type") or item.get("title") or "collection_issue")
                     for item in collection_issues[:5]
