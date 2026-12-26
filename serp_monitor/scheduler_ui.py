@@ -1,11 +1,12 @@
-"""Read-only UI for reports produced by the scheduled Zmeelov worker."""
+"""Zmeelov reports, editorial calendar and confirmed manual publishing UI."""
 from __future__ import annotations
 
 import json
 import os
 import urllib.error
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +131,7 @@ def render_editorial_publishing(st: Any) -> None:
         "Плановая публикация — один материал раз в 14 дней. "
         "Ручной запуск доступен отдельно и не меняет дату следующей плановой публикации."
     )
+    feed_loaded = True
     try:
         request = urllib.request.Request(
             NEWS_URL + "feed.json",
@@ -139,13 +141,17 @@ def render_editorial_publishing(st: Any) -> None:
             feed_items = _parse_feed(response.read(1_000_000).decode("utf-8", errors="replace"))
     except Exception as exc:
         feed_items = []
+        feed_loaded = False
         st.warning(
             "Не удалось прочитать публичную ленту новостей. "
-            f"Статус календаря временно недоступен ({type(exc).__name__})."
+            f"Статус календаря временно недоступен ({type(exc).__name__}); ручная публикация заблокирована."
         )
 
+    if not feed_loaded:
+        return
+
     last_date = _latest_publication(feed_items)
-    today = datetime.now().date()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     next_due = last_date + timedelta(days=DEFAULT_INTERVAL_DAYS) if last_date else None
     metrics = st.columns(3)
     metrics[0].metric("Интервал", "14 дней")
