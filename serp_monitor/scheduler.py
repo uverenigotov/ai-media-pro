@@ -75,15 +75,20 @@ def xmlstock_stop_reason(exc: Exception) -> str | None:
 def scheduler_settings(env: Any = None) -> dict[str, Any]:
     source = env if env is not None else os.environ
     getter = source.get
+    requested_budget = _nonnegative_float(
+        getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
+        DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
+    )
+    allow_budget_increase = str(
+        getter("ZMELOV_ALLOW_HIGHER_XMLSTOCK_BUDGET") or ""
+    ).strip().lower() in {"1", "true", "yes"}
+    approved_budget = (
+        requested_budget
+        if allow_budget_increase
+        else min(requested_budget, DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB)
+    )
     return {
-        "max_requests_per_cycle": min(
-            _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_CYCLE"), DEFAULT_MAX_REQUESTS_PER_CYCLE),
-            DEFAULT_MAX_REQUESTS_PER_CYCLE,
-        ),
-        "max_requests_per_day": min(
-            _positive_int(getter("ZMELOV_MAX_REQUESTS_PER_DAY"), DEFAULT_MAX_REQUESTS_PER_DAY),
-            DEFAULT_MAX_REQUESTS_PER_DAY,
-        ),
+        "checks_per_day": _positive_int(getter("ZMELOV_CHECKS_PER_DAY"), 2),
         "xmlstock_cost_per_1000_rub": max(
             DEFAULT_XMLSTOCK_COST_PER_1000_RUB,
             _positive_float(
@@ -98,13 +103,7 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
                 DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB,
             ),
         ),
-        "xmlstock_daily_budget_rub": min(
-            _nonnegative_float(
-                getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
-                DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
-            ),
-            DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
-        ),
+        "xmlstock_daily_budget_rub": approved_budget,
         "competitor_alert_min_shift": _positive_int(
             getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
         ),
@@ -120,14 +119,54 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
 
 
 def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
-    """Keep SerpApi's free 250/month plan evenly below its monthly cap."""
+    """Apply provider-specific free-tier limits to a dynamically calculated cycle budget."""
     from .serp_providers import get_google_provider_name
 
+    limit = max(0, int(configured_limit))
+    if limit <= 0:
+        return 0
     provider = get_google_provider_name(env)
     if provider == "serpapi" and str(env.get("SERPAPI_API_KEY") or "").strip():
-        # Four paired targets per cycle yield at most eight Google searches per day.
-        return min(max(1, int(configured_limit)), 8)
-    return max(1, int(configured_limit))
+        # Keep the existing free-tier pacing: at most eight total target requests per cycle.
+        return min(limit, 8)
+    return limit
+
+
+def budget_limited_cycle_request_limit(
+    targets: list[dict[str, Any]], settings: dict[str, Any], env: Any
+) -> int:
+    """Calculate the cycle cap from active goals, provider price, frequency and approved spend."""
+    from .serp_providers import get_google_provider_name, get_yandex_provider_name
+
+    if not targets:
+        return 0
+    checks_per_day = max(1, int(settings.get("checks_per_day") or 2))
+    daily_budget = max(0.0, float(settings.get("xmlstock_daily_budget_rub") or 0.0))
+    yandex_provider = get_yandex_provider_name(env)
+    google_provider = get_google_provider_name(env)
+    request_costs = []
+    for target in targets:
+        engine = str(target.get("search_engine") or "").lower()
+        provider = google_provider if engine == "google" else yandex_provider
+        if provider == "xmlstock":
+            price = (
+                float(settings.get("xmlstock_google_cost_per_1000_rub") or 0.0)
+                if engine == "google"
+                else float(settings.get("xmlstock_cost_per_1000_rub") or 0.0)
+            )
+            request_costs.append(max(0.0, price) / 1000.0)
+        else:
+            request_costs.append(0.0)
+    highest_unit_cost = max(request_costs, default=0.0)
+    if highest_unit_cost <= 0:
+        calculated_limit = len(targets)
+    else:
+        cycle_budget = daily_budget / checks_per_day
+        calculated_limit = min(
+            len(targets),
+            int((cycle_budget + 1e-9) / highest_unit_cost),
+        )
+    return effective_cycle_request_limit(calculated_limit, env)
 
 
 def estimate_xmlstock_cost(request_count: int, cost_per_1000_rub: float) -> float:
@@ -267,7 +306,6 @@ def _reserve_request(
     usage_date: str,
     is_xmlstock: bool,
     cost_per_request: float,
-    max_requests_per_day: int,
     xmlstock_daily_budget_rub: float,
     google_provider: str | None = None,
     google_usage_period: str | None = None,
@@ -317,8 +355,6 @@ def _reserve_request(
             """, (google_provider, google_usage_period)).fetchone()
             if int(google_row["requests_total"] or 0) >= google_request_limit:
                 return False, "google_provider_limit"
-        if requests_total >= max_requests_per_day:
-            return False, "daily_request_limit"
         if is_xmlstock and spent + cost_per_request > xmlstock_daily_budget_rub + 1e-9:
             return False, "xmlstock_daily_budget"
         conn.execute("""
@@ -509,8 +545,8 @@ def run_scheduled_cycle(
             and int(row["target_id"]) in assigned_target_ids
         ]
         last_checked = _latest_snapshot_map(db_path)
-        cycle_request_limit = effective_cycle_request_limit(
-            settings["max_requests_per_cycle"], source
+        cycle_request_limit = budget_limited_cycle_request_limit(
+            targets, settings, source
         )
         due = select_due_target_groups(targets, last_checked, cycle_request_limit)
         scan = scan_fn or scan_competitor_target
@@ -659,7 +695,6 @@ def run_scheduled_cycle(
                 usage_date=usage_date,
                 is_xmlstock=is_xmlstock,
                 cost_per_request=cost_per_request,
-                max_requests_per_day=settings["max_requests_per_day"],
                 xmlstock_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
                 google_provider=google_provider,
                 google_usage_period=google_usage_period,
