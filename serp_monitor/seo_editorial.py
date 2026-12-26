@@ -394,7 +394,7 @@ def _verify_public_article(url: str, expected_title: str) -> bool:
             source = response.read(1_000_000).decode("utf-8", errors="replace")
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
-    match = re.search(r"<title\\b[^>]*>(.*?)</title\\s*>", source, re.I | re.S)
+    match = re.search(r"<title\b[^>]*>(.*?)</title\s*>", source, re.I | re.S)
     if not match:
         return False
     observed = " ".join(html_lib.unescape(re.sub(r"<[^>]*>", " ", match.group(1))).split())
