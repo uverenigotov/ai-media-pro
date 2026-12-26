@@ -454,7 +454,8 @@ def refresh_seo_task_outcome(
             "after_position": after_position,
             "after_checked_at": after["checked_at"],
             "outcome_status": outcome_status,
-            "outcome_json": outcome,
+            "outcome_json": _json(outcome),
+            "outcome": outcome,
         })
         return task
 
