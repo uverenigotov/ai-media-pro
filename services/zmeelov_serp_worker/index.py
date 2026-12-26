@@ -73,7 +73,11 @@ def handler(event, context):
         ))
         if authorized:
             from serp_monitor.seo_editorial import maybe_publish_due_article
-            result = maybe_publish_due_article(os.environ, force=True)
+            result = maybe_publish_due_article(
+                os.environ,
+                force=True,
+                expected_slug=str(event.get("expected_slug") or "").strip() or None,
+            )
         else:
             result = {"status": "unauthorized", "reason": "manual_publish_not_authorized"}
 
