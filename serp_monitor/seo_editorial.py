@@ -256,10 +256,31 @@ def _article_url(slug: str) -> str:
     return NEWS_URL + slug + ".html"
 
 
+def _seo_title(article: Mapping[str, Any]) -> str:
+    title = str(article["title"]).strip()
+    if ":" in title:
+        prefix = title.split(":", 1)[0].strip()
+        if 28 <= len(prefix) <= 60:
+            return prefix
+    if len(title) <= 60:
+        return title
+    shortened = title[:60].rsplit(" ", 1)[0].rstrip(" ,:;—-")
+    return shortened or title[:60]
+
+
+def _seo_description(article: Mapping[str, Any]) -> str:
+    description = " ".join(str(article["description"]).split())
+    if len(description) <= 160:
+        return description
+    shortened = description[:160].rsplit(" ", 1)[0].rstrip(" ,:;—-")
+    return shortened or description[:160]
+
+
 def render_article_html(article: Mapping[str, Any], published: date) -> str:
     slug = str(article["slug"])
     title = str(article["title"])
-    description = str(article["description"])
+    seo_title = _seo_title(article)
+    description = _seo_description(article)
     canonical = _article_url(slug)
     schema = {
         "@context": "https://schema.org",
@@ -288,7 +309,7 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
     return f"""<!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(title)} — Армавиртелеремонт</title>
+<title>{escape(seo_title)}</title>
 <meta name="description" content="{escape(description, quote=True)}">
 <link rel="canonical" href="{escape(canonical, quote=True)}">
 <meta name="robots" content="index,follow">
@@ -335,6 +356,7 @@ def _build_feed(items: list[dict[str, Any]], article: Mapping[str, Any], publish
     updated = [item for item in items if str(item.get("url") or "") != url]
     updated.insert(0, {
         "title": str(article["title"]),
+        "seo_title": _seo_title(article),
         "date": published.isoformat(),
         "excerpt": str(article["excerpt"]),
         "url": url,
@@ -398,7 +420,7 @@ def _verify_public_article(url: str, expected_title: str) -> bool:
     if not match:
         return False
     observed = " ".join(html_lib.unescape(re.sub(r"<[^>]*>", " ", match.group(1))).split())
-    expected = " ".join((expected_title + " — Армавиртелеремонт").split())
+    expected = " ".join(expected_title.split())
     return observed == expected
 
 
@@ -490,7 +512,10 @@ def maybe_publish_due_article(
         latest = max(feed_items, key=lambda item: str(item.get("date") or ""))
         latest_url = str(latest.get("url") or "")
         public_ok = (
-            _verify_public_article(NEWS_URL + latest_url, str(latest.get("title") or ""))
+            _verify_public_article(
+                urllib.parse.urljoin(NEWS_URL, latest_url),
+                str(latest.get("seo_title") or (str(latest.get("title") or "") + " — Армавиртелеремонт")),
+            )
             if latest_url and latest.get("title") else False
         )
         return {
@@ -569,7 +594,7 @@ def maybe_publish_due_article(
     public_verified = (
         _verify_public_article(
             _article_url(str(article["slug"])),
-            str(article["title"]),
+            _seo_title(article),
         )
         if verified else False
     )
