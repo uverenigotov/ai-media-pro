@@ -374,6 +374,12 @@ def audit_query_registry(
         "inactive_targets": sum(1 for item in target_reports if not item["active"]),
         "critical_issues": sum(1 for item in issues if item["severity"] == "critical"),
         "warnings": sum(1 for item in issues if item["severity"] == "warning"),
+        "stale_active_targets": sum(
+            1 for item in target_reports
+            if item["active"] and _parse_timestamp(item.get("last_measured_success_at"))
+            and _parse_timestamp(item.get("last_measured_success_at"))
+            < datetime.now(timezone.utc) - timedelta(hours=max(1, int(stale_after_hours)))
+        ),
         "information": sum(1 for item in issues if item["severity"] == "info"),
         "active_without_measured_success": sum(
             1 for item in target_reports if item["active"] and not item["measured_success_exists"]
@@ -393,11 +399,12 @@ def render_query_registry_audit(st: Any, db_path: str | Path) -> dict[str, Any]:
     report = audit_query_registry(db_path)
     summary = report["summary"]
     st.markdown("#### Полная проверка поисковых целей")
-    columns = st.columns(4)
+    columns = st.columns(5)
     columns[0].metric("Всего целей", summary["targets"])
     columns[1].metric("Активных", summary["active_targets"])
     columns[2].metric("Предупреждений", summary["warnings"])
-    columns[3].metric("Критических ошибок", summary["critical_issues"])
+    columns[3].metric("Устаревших замеров", summary["stale_active_targets"])
+    columns[4].metric("Критических ошибок", summary["critical_issues"])
 
     if report["businesses"]:
         st.dataframe(
