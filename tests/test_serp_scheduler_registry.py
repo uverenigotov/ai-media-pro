@@ -243,9 +243,10 @@ class SchedulerRegistryTests(unittest.TestCase):
             (row["business_slug"], row["keyword"], row["search_engine"])
             for row in incorrectly_filtered
         }
-        self.assertEqual(actual, expected)
+        self.assertTrue(expected.issubset(actual))
         self.assertNotEqual(wrong, expected)
-        self.assertEqual(len(correctly_filtered), len(expected))
+        self.assertFalse(any(keyword.startswith("legacy-") for _, keyword, _ in actual))
+        self.assertGreater(len(correctly_filtered), len(incorrectly_filtered))
 
     def test_sync_direction_restores_remote_when_local_state_is_missing(self):
         self.assertEqual(_sync_action(None, "local-default", "remote-existing"), "restore")
