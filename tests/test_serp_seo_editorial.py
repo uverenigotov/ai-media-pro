@@ -7,6 +7,8 @@ from serp_monitor.seo_editorial import (
     _build_sitemap,
     _interval_days,
     _latest_publication,
+    _seo_description,
+    _seo_title,
     maybe_publish_due_article,
     render_article_html,
 )
@@ -74,3 +76,10 @@ def test_due_check_uses_last_published_article_date():
     assert last == date(2026, 12, 24)
     assert last is not None
     assert (last.replace(day=24)).toordinal() + 4 == date(2026, 12, 28).toordinal()
+
+
+
+def test_seo_title_and_description_are_kept_within_snippet_lengths():
+    article = ARTICLE_LIBRARY[-1]
+    assert len(_seo_title(article)) <= 60
+    assert len(_seo_description(article)) <= 160
