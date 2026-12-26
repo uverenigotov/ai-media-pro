@@ -243,19 +243,27 @@ class SchedulerRegistryTests(unittest.TestCase):
             int(row["target_id"]) for row in remote_payload["assignments"]
             if int(row["site_id"]) in active_site_ids
         }
+        remote_slug_by_id = {
+            int(row["business_id"]): str(row["slug"])
+            for row in remote_payload["businesses"]
+        }
+        local_slug_by_id = {
+            int(row["business_id"]): str(row["slug"])
+            for row in local_payload["businesses"]
+        }
         expected = {
-            (row["business_id"], row["keyword"], row["search_engine"])
+            (remote_slug_by_id[int(row["business_id"])], row["keyword"], row["search_engine"])
             for row in remote_payload["targets"]
             if int(row["is_active"]) == 1
             and int(row["business_id"]) in active_business_ids
             and int(row["target_id"]) in assigned_remote_target_ids
         }
         actual = {
-            (row["business_slug"], row["keyword"], row["search_engine"])
+            (local_slug_by_id[int(row["business_id"])], row["keyword"], row["search_engine"])
             for row in correctly_filtered
         }
         wrong = {
-            (row["business_slug"], row["keyword"], row["search_engine"])
+            (local_slug_by_id[int(row["business_id"])], row["keyword"], row["search_engine"])
             for row in incorrectly_filtered
         }
         self.assertTrue(expected.issubset(actual))
