@@ -4,11 +4,10 @@ import unittest
 from datetime import datetime, timezone
 
 from serp_monitor.scheduler import (
-    DEFAULT_MAX_REQUESTS_PER_CYCLE,
-    DEFAULT_MAX_REQUESTS_PER_DAY,
     DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
     _slot_key,
     estimate_xmlstock_cost,
+    budget_limited_cycle_request_limit,
     scheduler_settings,
     select_due_targets,
     select_due_target_groups,
@@ -27,36 +26,43 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(morning_key, "2026-12-24-09")
         self.assertEqual(evening_key, "2026-12-24-21")
 
-    def test_default_limits_match_approved_schedule(self):
+    def test_default_settings_keep_two_daily_checks_and_existing_approved_budget(self):
         settings = scheduler_settings({})
-        self.assertEqual(settings["max_requests_per_cycle"], 11)
-        self.assertEqual(settings["max_requests_per_day"], 22)
+        self.assertEqual(settings["checks_per_day"], 2)
         self.assertEqual(settings["serper_total_request_limit"], 0)
         self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
-        self.assertEqual(
-            settings["xmlstock_daily_budget_rub"],
-            DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
-        )
-        self.assertEqual(DEFAULT_MAX_REQUESTS_PER_CYCLE, 11)
-        self.assertEqual(DEFAULT_MAX_REQUESTS_PER_DAY, 22)
+        self.assertEqual(settings["xmlstock_daily_budget_rub"], DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB)
+        self.assertNotIn("max_requests_per_day", settings)
+        self.assertNotIn("max_requests_per_cycle", settings)
 
-    def test_environment_cannot_raise_request_caps(self):
+    def test_cycle_limit_is_calculated_from_active_goals_and_budget(self):
         settings = scheduler_settings({
-            "ZMELOV_MAX_REQUESTS_PER_CYCLE": "99",
-            "ZMELOV_MAX_REQUESTS_PER_DAY": "99",
             "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
             "XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "20",
         })
-        self.assertEqual(settings["max_requests_per_cycle"], 11)
-        self.assertEqual(settings["max_requests_per_day"], 22)
+        targets = [
+            {"search_engine": "yandex" if index % 2 == 0 else "google"}
+            for index in range(24)
+        ]
         self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
         self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
+        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, {}), 2)
         higher_price = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "50"})
         self.assertEqual(higher_price["xmlstock_cost_per_1000_rub"], 50.0)
 
-    def test_xmlstock_daily_budget_cannot_be_raised_above_hard_cap(self):
-        settings = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
-        self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.55)
+    def test_budget_increase_requires_explicit_opt_in(self):
+        blocked = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
+        approved = scheduler_settings({
+            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "1.20",
+            "ZMELOV_ALLOW_HIGHER_XMLSTOCK_BUDGET": "true",
+        })
+        self.assertEqual(blocked["xmlstock_daily_budget_rub"], 0.55)
+        self.assertEqual(approved["xmlstock_daily_budget_rub"], 1.20)
+        targets = [
+            {"search_engine": "yandex" if index % 2 == 0 else "google"}
+            for index in range(24)
+        ]
+        self.assertEqual(budget_limited_cycle_request_limit(targets, approved, {}), 24)
 
     def test_competitor_alert_shift_threshold_is_configurable(self):
         self.assertEqual(scheduler_settings({})["competitor_alert_min_shift"], 3)
@@ -137,6 +143,26 @@ class SerpSchedulerTests(unittest.TestCase):
         for row in selected:
             selected_pairs.setdefault(row["keyword"], set()).add(row["search_engine"])
         self.assertTrue(all(engines == {"google", "yandex"} for engines in selected_pairs.values()))
+
+    def test_round_robin_prevents_one_project_from_consuming_every_cycle(self):
+        targets = []
+        for business_id, slug in ((1, "armavirtele-remont"), (2, "vibe-coding")):
+            for index in range(4):
+                for engine in ("google", "yandex"):
+                    targets.append({
+                        "business_id": business_id,
+                        "business_slug": slug,
+                        "keyword": f"{slug}-{index}",
+                        "location_name": "Россия",
+                        "country_code": "RU",
+                        "search_engine": engine,
+                        "language": "ru",
+                    })
+        selected = select_due_target_groups(targets, {}, 4)
+        counts = {}
+        for row in selected:
+            counts[row["business_slug"]] = counts.get(row["business_slug"], 0) + 1
+        self.assertEqual(counts, {"armavirtele-remont": 2, "vibe-coding": 2})
 
     def test_never_checked_targets_are_prioritized(self):
         targets = [
