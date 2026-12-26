@@ -67,10 +67,34 @@ def test_ai_analyst_prioritizes_owned_top10_loss_and_builds_hypotheses_and_plan(
     assert any(item["code"] == "new_query_opportunities" for item in result.findings)
     assert any(item["code"] == "serp_collection_quality" for item in result.findings)
     assert result.explanations[0]["confidence"] == "гипотеза, не доказанная причина"
+    assert result.explanations[0]["evidence"]["owned_page_issues"] == ["Не найден H1.", "Мало текстового содержания."]
+    assert result.explanations[0]["evidence"]["competitor_pages"][0]["domain"] == "competitor.example"
+    assert result.explanations[0]["evidence"]["collection_issues"] == ["incomplete_collection"]
     assert result.action_plan[0]["priority"] == "P1"
     assert all(item["requires_user_approval"] for item in result.action_plan)
     assert result.dispatcher["external_api_called"] is False
     assert result.dispatcher["paid_route_used"] is False
+
+def test_ai_explanation_does_not_match_owned_pages_by_domain_substring():
+    result = analyze_dataset(
+        context=AnalysisContext(project_name="Demo"),
+        serp_event_rows=[{
+            "event_type": "owned_site_left_top10",
+            "subject": "example.com",
+            "old_position": 4,
+            "new_position": 12,
+            "is_factual": True,
+        }],
+        owned_page_rows=[{
+            "url": "https://notexample.com/",
+            "page_health": {"level": "weak", "score": 20, "issues": ["Не найден H1."]},
+        }],
+    )
+    explanation = result.explanations[0]
+    assert explanation["evidence"]["owned_page_url"] == ""
+    assert explanation["evidence"]["owned_page_issues"] == []
+    assert "Не найден H1." not in explanation["possible_factors"]
+
 
 def test_missing_direct_metrics_remain_unknown():
     result = analyze_dataset(
