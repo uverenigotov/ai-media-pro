@@ -599,6 +599,8 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
         gemini_model = str(st.secrets.get("GEMINI_SEO_MODEL", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
     except Exception:
         gemini_key, gemini_model = "", "gemini-3.5-flash-lite"
+    if gemini_model == "gemini-2.5-flash":
+        gemini_model = "gemini-3.5-flash-lite"
 
     generation_keyword = _text(brief.get("keyword") or (target or {}).get("keyword"))
     generation_region = _text(brief.get("region") or (target or {}).get("location_name") or business.get("region"))
