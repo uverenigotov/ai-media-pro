@@ -218,12 +218,25 @@ def select_due_target_groups(
             _target_pair_key(group[0]),
         ),
     )
+    # Round-robin across business projects so a larger or older registry cannot
+    # consume every cycle before the second project is checked.
+    by_business: dict[str, list[list[dict[str, Any]]]] = {}
+    for group in ordered_groups:
+        business_key = str(group[0].get("business_slug") or group[0].get("business_id") or "")
+        by_business.setdefault(business_key, []).append(group)
+    business_keys = sorted(by_business)
     selected: list[dict[str, Any]] = []
     cap = max(0, int(limit))
-    for group in ordered_groups:
-        if len(selected) + len(group) > cap:
-            continue
-        selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
+    round_index = 0
+    while len(selected) < cap and any(round_index < len(by_business[key]) for key in business_keys):
+        for business_key in business_keys:
+            groups_for_business = by_business[business_key]
+            if round_index >= len(groups_for_business):
+                continue
+            group = groups_for_business[round_index]
+            if len(selected) + len(group) <= cap:
+                selected.extend(sorted(group, key=lambda item: str(item.get("search_engine") or "")))
+        round_index += 1
     return selected
 
 
@@ -553,7 +566,6 @@ def run_scheduled_cycle(
         results: list[dict[str, Any]] = []
         xmlstock_requests = 0
         estimated_cost = 0.0
-        blocked_by_daily_limit = False
         xmlstock_block_reason: str | None = None
         xmlstock_budget_blocked = False
         google_blocked_providers: set[str] = set()
@@ -755,16 +767,6 @@ def run_scheduled_cycle(
                         payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
                     )
                     notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
-                if reason == "daily_request_limit":
-                    blocked_by_daily_limit = True
-                    event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="serp_daily_request_limit",
-                        severity="warning",
-                        message="Достигнут суточный лимит SERP-запросов; оставшиеся цели перенесены на следующий цикл.",
-                        payload={"usage_date": usage_date, "daily_limit": settings["max_requests_per_day"]},
-                    )
-                    notifications_created.append({"event_id": event_id, "event_type": "serp_daily_request_limit"})
-                    break
                 continue
 
             if is_xmlstock:
@@ -922,7 +924,16 @@ def run_scheduled_cycle(
         report["targets_available"] = len(targets)
         report["targets_selected"] = len(due)
         report["max_requests_per_cycle_effective"] = cycle_request_limit
-        report["daily_limit_reached"] = blocked_by_daily_limit
+        report["daily_limit_reached"] = False
+        report["xmlstock_budget_reached"] = xmlstock_budget_blocked
+        report["checks_per_day"] = settings["checks_per_day"]
+        from .budget_planner import calculate_monitoring_plan
+        report["monitoring_plan"] = calculate_monitoring_plan(
+            targets, [], [], checks_per_day=settings["checks_per_day"],
+            yandex_cost_per_1000_rub=settings["xmlstock_cost_per_1000_rub"],
+            google_cost_per_1000_rub=settings["xmlstock_google_cost_per_1000_rub"],
+            approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+        )
         report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
 
         periodic_reports: list[dict[str, Any]] = []
