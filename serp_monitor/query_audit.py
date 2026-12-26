@@ -1,0 +1,341 @@
+"""Read-only completeness and isolation audit for Zmeelov search targets."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .query_registry import list_query_targets
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,),
+    ).fetchone() is not None
+
+
+def _target_key(row: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        int(row.get("business_id") or 0),
+        str(row.get("keyword") or "").strip().casefold(),
+        str(row.get("location_name") or "").strip().casefold(),
+        str(row.get("country_code") or "").strip().upper(),
+        str(row.get("provider_region_id") or "").strip(),
+        str(row.get("language") or "ru").strip().lower(),
+    )
+
+
+def audit_query_registry(db_path: str | Path) -> dict[str, Any]:
+    """Audit every registered target without calling providers or changing settings."""
+    targets = list_query_targets(db_path, include_inactive=True)
+    target_by_id = {int(row["target_id"]): dict(row) for row in targets}
+    businesses: dict[int, dict[str, Any]] = {}
+    assignments_by_target: dict[int, list[dict[str, Any]]] = {}
+    runs_by_target: dict[int, list[dict[str, Any]]] = {}
+    snapshot_counts: dict[int, dict[str, Any]] = {}
+    cross_project_assignments: list[dict[str, Any]] = []
+
+    with sqlite3.connect(Path(db_path)) as raw:
+        raw.row_factory = sqlite3.Row
+        if _table_exists(raw, "serp_businesses"):
+            for row in raw.execute(
+                "SELECT business_id, slug, name, is_active FROM serp_businesses"
+            ).fetchall():
+                businesses[int(row["business_id"])] = dict(row)
+
+        if _table_exists(raw, "serp_site_query_assignments") and _table_exists(raw, "serp_business_sites"):
+            rows = raw.execute(
+                """
+                SELECT a.site_id, a.target_id, a.assignment_scope,
+                       s.business_id AS site_business_id, s.url AS site_url,
+                       s.label AS site_label, s.is_active AS site_active
+                FROM serp_site_query_assignments a
+                LEFT JOIN serp_business_sites s ON s.site_id=a.site_id
+                ORDER BY a.target_id, a.site_id
+                """
+            ).fetchall()
+            for item in rows:
+                assignment = dict(item)
+                target_id = int(assignment["target_id"])
+                assignments_by_target.setdefault(target_id, []).append(assignment)
+                target = target_by_id.get(target_id)
+                if target and assignment.get("site_business_id") is not None:
+                    if int(assignment["site_business_id"]) != int(target["business_id"]):
+                        cross_project_assignments.append({
+                            "target_id": target_id,
+                            "site_id": int(assignment["site_id"]),
+                            "target_business": target.get("business_name") or target.get("business_slug"),
+                            "site_business_id": int(assignment["site_business_id"]),
+                            "site_url": assignment.get("site_url") or "",
+                        })
+
+        if _table_exists(raw, "serp_run_journal"):
+            rows = raw.execute(
+                """
+                SELECT target_id, provider, status, started_at, finished_at,
+                       error_type, error_message, metadata_json
+                FROM serp_run_journal
+                ORDER BY COALESCE(finished_at, started_at) DESC, started_at DESC
+                """
+            ).fetchall()
+            for item in rows:
+                run = dict(item)
+                runs_by_target.setdefault(int(run["target_id"]), []).append(run)
+
+        if _table_exists(raw, "serp_snapshot_headers"):
+            rows = raw.execute(
+                """
+                SELECT target_id, COUNT(*) AS snapshot_count,
+                       MAX(captured_at) AS last_snapshot_at
+                FROM serp_snapshot_headers GROUP BY target_id
+                """
+            ).fetchall()
+            snapshot_counts = {
+                int(row["target_id"]): {
+                    "snapshot_count": int(row["snapshot_count"] or 0),
+                    "last_snapshot_at": row["last_snapshot_at"] or "",
+                }
+                for row in rows
+            }
+        elif _table_exists(raw, "serp_position_snapshots"):
+            rows = raw.execute(
+                """
+                SELECT target_id, COUNT(*) AS snapshot_count,
+                       MAX(checked_at) AS last_snapshot_at
+                FROM serp_position_snapshots GROUP BY target_id
+                """
+            ).fetchall()
+            snapshot_counts = {
+                int(row["target_id"]): {
+                    "snapshot_count": int(row["snapshot_count"] or 0),
+                    "last_snapshot_at": row["last_snapshot_at"] or "",
+                }
+                for row in rows
+            }
+
+    counterpart_map: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for row in targets:
+        key = _target_key(row)
+        counterpart_map[(key, str(row.get("search_engine") or "").lower())] = row
+
+    issues: list[dict[str, Any]] = []
+    target_reports: list[dict[str, Any]] = []
+    business_reports: dict[int, dict[str, Any]] = {}
+    normalized_keys: dict[tuple[Any, ...], list[int]] = {}
+
+    for target in targets:
+        target_id = int(target["target_id"])
+        business_id = int(target["business_id"])
+        active = bool(target.get("is_active"))
+        engine = str(target.get("search_engine") or "").lower()
+        key = _target_key(target)
+        normalized_keys.setdefault((key, engine), []).append(target_id)
+        other_engine = "google" if engine == "yandex" else "yandex"
+        counterpart = counterpart_map.get((key, other_engine))
+        counterpart_active = bool(counterpart and counterpart.get("is_active"))
+
+        assignments = assignments_by_target.get(target_id, [])
+        valid_active_assignments = [
+            item for item in assignments
+            if item.get("site_business_id") is not None
+            and int(item["site_business_id"]) == business_id
+            and bool(item.get("site_active"))
+        ]
+        cross_assignments = [
+            item for item in assignments
+            if item.get("site_business_id") is not None
+            and int(item["site_business_id"]) != business_id
+        ]
+        inactive_site_assignments = [
+            item for item in assignments
+            if item.get("site_business_id") is not None
+            and int(item["site_business_id"]) == business_id
+            and not bool(item.get("site_active"))
+        ]
+
+        runs = runs_by_target.get(target_id, [])
+        latest_run = runs[0] if runs else {}
+        measured_success = any(
+            str(run.get("status") or "").lower() == "success"
+            and not any(token in str(run.get("provider") or "").lower() for token in ("chatgpt", "assisted"))
+            for run in runs
+        )
+        assisted_only = bool(runs) and not measured_success and all(
+            any(token in str(run.get("provider") or "").lower() for token in ("chatgpt", "assisted"))
+            for run in runs
+        )
+        snapshot = snapshot_counts.get(target_id, {})
+        snapshot_count = int(snapshot.get("snapshot_count") or target.get("snapshot_count") or 0)
+        last_snapshot_at = str(
+            snapshot.get("last_snapshot_at") or target.get("last_checked_at") or ""
+        )
+        latest_status = str(latest_run.get("status") or "").lower()
+        latest_provider = str(latest_run.get("provider") or "")
+        if latest_run:
+            collection_status = (
+                "assisted_only" if assisted_only else
+                "success" if latest_status == "success" else
+                "partial" if latest_status == "partial" else
+                "error" if latest_status == "error" else "unknown"
+            )
+        elif snapshot_count:
+            collection_status = "history_without_run_journal"
+        else:
+            collection_status = "not_checked"
+
+        if active and not counterpart_active:
+            issues.append({
+                "severity": "warning",
+                "code": "missing_active_engine_counterpart",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": f"Для активной цели {engine.upper()} нет активной парной цели другого поисковика.",
+            })
+        if active and _table_exists_for_assignments(assignments_by_target) and not valid_active_assignments:
+            issues.append({
+                "severity": "warning",
+                "code": "active_target_without_active_site",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": "Активная поисковая цель не привязана ни к одному активному собственному сайту проекта.",
+            })
+        if not active and valid_active_assignments:
+            issues.append({
+                "severity": "warning",
+                "code": "inactive_target_still_assigned",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": "Неактивная цель остаётся назначенной активному сайту.",
+            })
+        if cross_assignments:
+            issues.append({
+                "severity": "critical",
+                "code": "cross_project_assignment",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": "Найдена привязка цели к сайту другого бизнес-проекта.",
+            })
+        if active and collection_status == "not_checked":
+            issues.append({
+                "severity": "info",
+                "code": "active_target_not_checked",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": "Цель активна, но история проверок не найдена.",
+            })
+        elif active and collection_status == "assisted_only":
+            issues.append({
+                "severity": "info",
+                "code": "assisted_observation_only",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": "Есть только вспомогательные наблюдения; они не заменяют измеренную позицию провайдера.",
+            })
+        elif active and collection_status in {"partial", "error"}:
+            issues.append({
+                "severity": "warning",
+                "code": f"latest_collection_{collection_status}",
+                "business": target.get("business_name") or target.get("business_slug"),
+                "target_id": target_id,
+                "description": f"Последний запуск по цели завершился со статусом {collection_status}.",
+            })
+
+        report = {
+            "target_id": target_id,
+            "business_id": business_id,
+            "business": target.get("business_name") or target.get("business_slug") or "",
+            "business_slug": target.get("business_slug") or "",
+            "keyword": target.get("keyword") or "",
+            "region": target.get("location_name") or "",
+            "country": target.get("country_code") or "",
+            "provider_region_id": target.get("provider_region_id") or "",
+            "engine": engine,
+            "language": target.get("language") or "ru",
+            "active": active,
+            "counterpart_active": counterpart_active,
+            "assigned_sites": len(assignments),
+            "active_assigned_sites": len(valid_active_assignments),
+            "snapshot_count": snapshot_count,
+            "last_checked_at": last_snapshot_at,
+            "latest_provider": latest_provider,
+            "latest_run_status": latest_status,
+            "collection_status": collection_status,
+            "measured_success_exists": measured_success,
+        }
+        target_reports.append(report)
+
+        summary = business_reports.setdefault(business_id, {
+            "business_id": business_id,
+            "business": report["business"],
+            "business_slug": report["business_slug"],
+            "total_targets": 0,
+            "active_targets": 0,
+            "inactive_targets": 0,
+            "active_google": 0,
+            "active_yandex": 0,
+            "active_without_counterpart": 0,
+            "active_without_site": 0,
+            "active_without_measured_success": 0,
+            "latest_partial_or_error": 0,
+        })
+        summary["total_targets"] += 1
+        if active:
+            summary["active_targets"] += 1
+            summary[f"active_{engine}"] += 1
+            if not counterpart_active:
+                summary["active_without_counterpart"] += 1
+            if not valid_active_assignments:
+                summary["active_without_site"] += 1
+            if not measured_success:
+                summary["active_without_measured_success"] += 1
+            if collection_status in {"partial", "error"}:
+                summary["latest_partial_or_error"] += 1
+        else:
+            summary["inactive_targets"] += 1
+
+    for key, ids in normalized_keys.items():
+        if len(ids) > 1:
+            issues.append({
+                "severity": "warning",
+                "code": "normalized_duplicate_target",
+                "business": target_by_id[ids[0]].get("business_name") or "",
+                "target_id": ids[0],
+                "description": f"Есть цели с одинаковым нормализованным ключом: {', '.join(map(str, ids))}.",
+            })
+
+    for item in cross_project_assignments:
+        item["description"] = (
+            f"Цель #{item['target_id']} проекта {item['target_business']} привязана "
+            f"к сайту другого проекта: {item['site_url']}."
+        )
+
+    issues.sort(key=lambda item: (
+        {"critical": 0, "warning": 1, "info": 2}.get(item.get("severity"), 3),
+        str(item.get("business") or ""),
+        int(item.get("target_id") or 0),
+    ))
+    summary = {
+        "businesses": len(business_reports),
+        "targets": len(target_reports),
+        "active_targets": sum(1 for item in target_reports if item["active"]),
+        "inactive_targets": sum(1 for item in target_reports if not item["active"]),
+        "critical_issues": sum(1 for item in issues if item["severity"] == "critical"),
+        "warnings": sum(1 for item in issues if item["severity"] == "warning"),
+        "information": sum(1 for item in issues if item["severity"] == "info"),
+        "active_without_measured_success": sum(
+            1 for item in target_reports if item["active"] and not item["measured_success_exists"]
+        ),
+    }
+    return {
+        "summary": summary,
+        "businesses": sorted(business_reports.values(), key=lambda item: item["business_slug"]),
+        "targets": target_reports,
+        "issues": issues,
+    }
+
+
+def _table_exists_for_assignments(assignments_by_target: dict[int, list[dict[str, Any]]]) -> bool:
+    # An empty mapping can mean either an empty registry or an older schema.
+    # The caller treats this as enabled only when the assignment table has rows.
+    return bool(assignments_by_target)
