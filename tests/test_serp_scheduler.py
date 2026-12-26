@@ -46,7 +46,9 @@ class SerpSchedulerTests(unittest.TestCase):
         ]
         self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
         self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
-        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, {}), 2)
+        # Google defaults to a non-XMLstock provider here; only the Yandex half
+        # consumes XMLstock budget, while the paired target still occupies a cycle slot.
+        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, {}), 4)
         higher_price = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "50"})
         self.assertEqual(higher_price["xmlstock_cost_per_1000_rub"], 50.0)
 
