@@ -68,6 +68,8 @@ from social_connector.vk_api_oauth import (
     create_vk_api_authorization,
     exchange_vk_api_code,
     is_vk_api_oauth_configured,
+    is_legacy_vk_api_access_token_configured,
+    get_legacy_vk_api_access_token,
     store_vk_api_pending_auth,
     verify_vk_api_user_token,
 )
@@ -2058,6 +2060,50 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         "Это отдельный вход от имени вашего личного профиля VK. Он нужен методам photos.getWallUploadServer "
         "и video.save. Токен сообщества здесь не используется; пароль VK приложение не запрашивает."
     )
+    if (
+        not st.session_state.get("social_connector_vk_api_user_tokens")
+        and is_legacy_vk_api_access_token_configured()
+    ):
+        st.caption(
+            "Найден ранее настроенный SOCIAL_CONNECTOR_VK_ACCESS_TOKEN. "
+            "Можно безопасно проверить, что это пользовательский токен нужного профиля, "
+            "и подключить его для загрузки медиа без повторного OAuth-входа."
+        )
+        if st.button(
+            "♻️ Проверить и использовать существующий токен VK API",
+            key="publishing_vk_api_legacy_token_import",
+        ):
+            try:
+                legacy_tokens = {
+                    "access_token": get_legacy_vk_api_access_token(),
+                    "user_id": "69001940",
+                    "expires_at": 0,
+                    "expires_in": 0,
+                    "scope": "photos,video",
+                    "token_type": "vk_api_user",
+                }
+                legacy_profile = verify_vk_api_user_token(legacy_tokens)
+                st.session_state["social_connector_vk_api_user_tokens"] = legacy_tokens
+                st.session_state["social_connector_vk_api_user_profile"] = legacy_profile
+                persistence_status = "not_configured"
+                if is_vk_token_persistence_configured():
+                    try:
+                        save_persisted_vk_api_user_tokens(
+                            legacy_profile["account_id"], legacy_tokens, legacy_profile
+                        )
+                        persistence_status = "saved"
+                    except Exception:
+                        persistence_status = "error"
+                st.session_state["social_connector_vk_api_user_persistence_status"] = persistence_status
+                st.success(
+                    "Существующий токен подтверждён как пользовательский токен нужного VK-профиля. "
+                    + ("Зашифрованно сохранён в Neon." if persistence_status == "saved"
+                       else "Подключён только в текущей сессии.")
+                )
+                if persistence_status == "error":
+                    st.warning("Токен подключён, но сохранить его в Neon не удалось.")
+            except VkAdapterError as exc:
+                st.error(f"Существующий токен не подходит для загрузки медиа: {exc}")
     if not is_vk_api_oauth_configured():
         st.warning(
             "Не настроен защищённый ключ VK API. Если приложение №54734622 поддерживает "
