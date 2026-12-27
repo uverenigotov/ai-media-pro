@@ -3091,7 +3091,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                         # A duplicate upload may resolve to an already-registered
                         # canonical media record. Keep the temporary copy until
                         # after a possible video conversion has consumed it.
-                        if source_media_records and source_media_key != source_media["media_key"]:
+                        if source_media_key != source_media["media_key"]:
                             discard_media(source_media)
 
                 job_ids = create_jobs(
@@ -3119,6 +3119,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 else "direct_upload"
                             ),
                             "output_format": output_format,
+                            "carousel_media_keys": (
+                                carousel_media_keys
+                                if len(carousel_media_keys) > 1
+                                and name in {"Instagram", "TikTok"}
+                                else None
+                            ),
                         }
                         for name in selected_platforms
                     } if media_key else None,
