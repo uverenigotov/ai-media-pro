@@ -2996,10 +2996,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         preview_media_name = ""
         preview_media_type = ""
         try:
-            if uploaded_media is not None:
-                preview_media_bytes = uploaded_media.getvalue()
-                preview_media_name = uploaded_media.name
-                preview_media_type = uploaded_media.type or ""
+            if uploaded_media_files:
+                first_upload = uploaded_media_files[0]
+                preview_media_bytes = first_upload.getvalue()
+                preview_media_name = first_upload.name
+                preview_media_type = first_upload.type or ""
             elif selected_yandex_item:
                 preview_record = import_remote_media(str(selected_yandex_item["path"]))
                 with materialize_media(media_dir, preview_record) as preview_path:
@@ -3027,6 +3028,16 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             timezone_name=timezone_name,
         )
         render_publication_preview(preview_model, preview_media_bytes)
+        if uploaded_media_files and len(uploaded_media_files) > 1:
+            for index, upload in enumerate(uploaded_media_files[1:], start=2):
+                try:
+                    st.image(
+                        upload.getvalue(),
+                        caption=f"Фото {index}: {upload.name}",
+                        use_container_width=True,
+                    )
+                except Exception:
+                    st.caption(f"Фото {index} выбрано: {upload.name}")
 
     if submitted:
         if not title.strip() and not caption.strip():
