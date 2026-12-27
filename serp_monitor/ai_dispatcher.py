@@ -129,6 +129,43 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                              "title":"Собственные сайты слабо видны в органике",
                              "detail":f"Средняя позиция собственных сайтов по измеренным снимкам: {own_average}.",
                              "action":"Проверить посадочные страницы и релевантность запросу; не смешивать эти данные с позициями конкурентов."})
+    visibility_strategy = None
+    if not context.site_id:
+        from .seo_strategy import build_owned_visibility_strategy
+        visibility_strategy = build_owned_visibility_strategy(serp)
+        strategy_metrics = visibility_strategy["metrics"]
+        metrics_strategy_note = (
+            f"Проверено целей: {strategy_metrics['queries_analyzed']}; "
+            f"минимум два собственных сайта в ТОП-10: {strategy_metrics['queries_with_two_owned_sites_top10']}; "
+            f"цель позиций 2 и 3 достигнута: {strategy_metrics['queries_with_preferred_positions_2_3']}."
+        )
+        if strategy_metrics["queries_without_owned_sites_top10"]:
+            findings.append({
+                "code": "owned_visibility_goal_missing",
+                "severity": "high",
+                "title": "Собственные сайты отсутствуют в ТОП-10 по части запросов",
+                "detail": metrics_strategy_note,
+                "action": "По каждому такому запросу проверить индексирование и релевантную страницу, сравнить её с фактическими страницами конкурентов и подготовить конкретный план улучшения.",
+            })
+        if strategy_metrics["queries_with_one_owned_site_top10"]:
+            findings.append({
+                "code": "owned_visibility_second_result_needed",
+                "severity": "medium",
+                "title": "Нужно усилить вторую собственную страницу в ТОП-10",
+                "detail": metrics_strategy_note,
+                "action": "Проверить наличие второй самостоятельной страницы проекта, отвечающей отдельному интенту; не создавать дубли и не ухудшать уже более высокую позицию.",
+            })
+        if strategy_metrics["queries_with_two_owned_sites_top10"] and strategy_metrics["queries_with_preferred_positions_2_3"] < strategy_metrics["queries_with_two_owned_sites_top10"]:
+            findings.append({
+                "code": "owned_visibility_positions_2_3_opportunity",
+                "severity": "medium",
+                "title": "Есть потенциал приблизить два собственных результата к позициям 2 и 3",
+                "detail": metrics_strategy_note,
+                "action": "Сопоставить страницы и конкурентов между ними; улучшать полезность, техническое состояние и внутреннюю перелинковку. Не перемещать результат с позиции №1 вниз ради формальной цели.",
+            })
+    else:
+        metrics_strategy_note = "Стратегическая цель двух собственных результатов рассчитывается только в представлении всего проекта, без фильтра по одному сайту."
+
     if assisted:
         findings.append({"code":"assisted_serp_not_comparable","severity":"info","title":"Вспомогательные снимки выдачи",
                          "detail":f"Исключено из расчёта точной позиции: {assisted} наблюдений ChatGPT-assisted.",
@@ -264,24 +301,123 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
         })
 
     explanations: list[dict[str, Any]] = []
+    explanation_event_types = {
+        "owned_site_left_top10", "owned_site_entered_top10",
+        "owned_site_position_declined", "owned_site_position_improved",
+        "new_competitor", "competitor_disappeared",
+        "competitor_position_improved", "competitor_position_declined",
+    }
     for event in serp_events:
-        if event.get("event_type") not in {"owned_site_left_top10", "owned_site_position_declined"}:
+        event_type = str(event.get("event_type") or "")
+        if event_type not in explanation_event_types:
             continue
         domain = _domain(str(event.get("subject") or ""))
-        matching = next(
-            (page for page in owned_pages if domain and domain in _domain(str(page.get("url") or page.get("page_url") or ""))),
+        is_owned_event = event_type.startswith("owned_site_")
+        matching_owned_page = next(
+            (
+                page for page in owned_pages
+                if domain and (
+                    _domain(str(page.get("url") or page.get("page_url") or "")) == domain
+                    or _domain(str(page.get("url") or page.get("page_url") or "")).endswith("." + domain)
+                )
+            ),
             None,
-        )
-        health = (matching or {}).get("page_health") or {}
-        issues = list(health.get("issues") or [])
-        if issues:
-            explanation = "Возможные on-page факторы: " + "; ".join(map(str, issues[:5])) + "."
-        else:
-            explanation = "В сохранённом аудите нет достаточных сигналов, чтобы объяснить падение; нужны проверки индексации, изменений страницы, скорости и ссылочного профиля."
+        ) if is_owned_event else None
+        own_health = (matching_owned_page or {}).get("page_health") or {}
+        own_issues = [str(item) for item in (own_health.get("issues") or [])[:5]]
+
+        matching_competitor_pages = []
+        for page in competitor_pages:
+            if str(page.get("status") or "").lower() != "ok":
+                continue
+            page_domain = _domain(str(page.get("competitor_domain") or page.get("page_url") or ""))
+            if not domain or not (
+                page_domain == domain or page_domain.endswith("." + domain)
+                or (is_owned_event and page_domain)
+            ):
+                continue
+            if context.keyword and page.get("keyword") and str(page.get("keyword")) != str(context.keyword):
+                continue
+            report = page.get("report") if isinstance(page.get("report"), Mapping) else {}
+            analysis = report.get("analysis") if isinstance(report.get("analysis"), Mapping) else {}
+            score = _number(analysis.get("score", page.get("relevance_score")))
+            if score is None:
+                continue
+            matching_competitor_pages.append({
+                "domain": str(page.get("competitor_domain") or page_domain),
+                "url": str(page.get("page_url") or report.get("url") or ""),
+                "score": score,
+                "matched_terms": list(analysis.get("matched_terms") or [])[:8],
+            })
+        matching_competitor_pages.sort(key=lambda item: item["score"], reverse=True)
+        competitor_evidence = matching_competitor_pages[:5]
+        factors = []
+        if own_issues:
+            factors.append("В аудите собственной страницы обнаружено: " + "; ".join(own_issues) + ".")
+        if own_health.get("score") is not None:
+            factors.append(f"Оценка сохранённого аудита собственной страницы: {own_health.get('score')}/100.")
+        if competitor_evidence:
+            domains_text = ", ".join(
+                f"{item['domain']} (on-page {int(item['score'])})"
+                for item in competitor_evidence[:3]
+            )
+            factors.append(
+                "В сохранённом анализе страниц конкурентов есть сигналы: " + domains_text
+                + ". Это материал для сравнения, а не доказательство причины изменения позиции."
+            )
+        if event_type == "new_competitor":
+            factors.append(
+                "Домен впервые появился в зафиксированной верхней части выдачи; это не доказывает, "
+                "что сайт новый или что он останется в выдаче."
+            )
+        elif event_type == "competitor_disappeared":
+            factors.append(
+                "Домен отсутствует в новом снимке верхней части выдачи; это не доказывает "
+                "исчезновение сайта из поиска целиком."
+            )
+        elif event_type == "owned_site_entered_top10":
+            factors.append("Собственный сайт вошёл в ТОП-10; зафиксируйте страницу и продолжайте наблюдение.")
+        elif event_type == "owned_site_position_improved":
+            factors.append("Зафиксирован рост позиции собственного сайта; причина роста пока не доказана.")
+        elif event_type == "owned_site_left_top10":
+            factors.append("Собственный сайт вышел из ТОП-10; проверьте страницу и качество новых снимков.")
+        elif event_type == "owned_site_position_declined":
+            factors.append("Зафиксировано снижение позиции собственного сайта; требуется проверка страницы и конкурентов.")
+        elif event_type == "competitor_position_improved":
+            factors.append("Конкурент поднялся выше в выдаче; сравните его страницу с нашей по этому запросу.")
+        elif event_type == "competitor_position_declined":
+            factors.append("Конкурент потерял позиции; это потенциальная возможность, но не гарантия роста нашего сайта.")
+        if collection_issues:
+            factors.append(
+                "В периоде есть неполные или ошибочные сборы SERP; часть наблюдаемой динамики "
+                "может быть неполной и требует повторного успешного снимка."
+            )
+        if not factors:
+            factors.append(
+                "В сохранённых данных недостаточно подтверждённых сигналов. "
+                "Нужно проверить индексацию, изменения страницы, техническое состояние и ссылочный профиль."
+            )
         explanations.append({
-            "subject": event.get("subject") or "", "event_type": event.get("event_type"),
-            "possible_factors": explanation, "confidence": "гипотеза, не доказанная причина",
-            "note": "Совпадение падения и технического замечания не доказывает причинно-следственную связь.",
+            "subject": event.get("subject") or "",
+            "event_type": event_type,
+            "old_position": event.get("old_position"),
+            "new_position": event.get("new_position"),
+            "possible_factors": " ".join(factors),
+            "confidence": "гипотеза, не доказанная причина",
+            "note": "Сопутствующие изменения и замечания не доказывают причинно-следственную связь.",
+            "evidence": {
+                "subject_domain": domain,
+                "owned_page_url": str((matching_owned_page or {}).get("url") or (matching_owned_page or {}).get("page_url") or ""),
+                "owned_page_health_score": own_health.get("score"),
+                "owned_page_issues": own_issues,
+                "competitor_pages": competitor_evidence,
+                "collection_issues": [
+                    str(item.get("event_type") or item.get("title") or "collection_issue")
+                    for item in collection_issues[:5]
+                ],
+                "older_snapshot_id": event.get("older_snapshot_id"),
+                "newer_snapshot_id": event.get("newer_snapshot_id"),
+            },
         })
 
     priority_map = {"critical": "P1", "high": "P1", "medium": "P2", "info": "P3"}
@@ -320,7 +456,16 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                "weak_owned_pages":sum(1 for row in owned_pages if str((row.get("page_health") or {}).get("level") or "") in {"critical","weak","attention"}),
                "audited_competitor_pages":len(competitor_pages),
                "strong_competitor_pages":len(strong_competitors),
-               "new_query_suggestions":len(query_suggestions)}
+               "new_query_suggestions":len(query_suggestions),
+               "owned_visibility_queries_analyzed": (
+                   visibility_strategy["metrics"]["queries_analyzed"] if visibility_strategy else None
+               ),
+               "owned_visibility_two_sites_top10": (
+                   visibility_strategy["metrics"]["queries_with_two_owned_sites_top10"] if visibility_strategy else None
+               ),
+               "owned_visibility_positions_2_3": (
+                   visibility_strategy["metrics"]["queries_with_preferred_positions_2_3"] if visibility_strategy else None
+               )}
     quality = {"has_serp":bool(serp),"has_measured_serp":bool(positions),"has_direct":bool(direct),
                "has_audit":bool(audits),"has_competitors":bool(competitors),
                "limitations":["Отсутствующие данные не считаются нулевыми.",
@@ -340,6 +485,8 @@ def analyze_dataset(*, context: AnalysisContext, serp_rows: Iterable[Mapping[str
                             {"mode":"deterministic_local","model":None,"external_api_called":False,"paid_route_used":False})
     result.action_plan = action_plan
     result.explanations = explanations
+    if visibility_strategy is not None:
+        result.dispatcher["owned_visibility_strategy"] = visibility_strategy
     return result
 
 class AIDispatcher:

@@ -593,6 +593,12 @@ def render_seo_specialist(st: Any, db_path: str) -> None:
     else:
         st.info("Выберите поисковую фразу, чтобы сравнить страницу с конкурентами из той же выдачи.")
 
+    from .seo_task_manager import render_seo_task_manager
+    render_seo_task_manager(
+        st, db_path, business=business, site=site, target=target,
+        brief=brief, content_plan=content_plan,
+    )
+
     st.markdown("#### Полный черновик текста через Gemini")
     try:
         gemini_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()

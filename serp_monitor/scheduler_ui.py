@@ -1,7 +1,12 @@
-"""Read-only UI for reports produced by the scheduled Zmeelov worker."""
+"""Zmeelov reports, editorial calendar and confirmed manual publishing UI."""
 from __future__ import annotations
 
 import json
+import os
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +41,214 @@ def load_scheduler_reports(db_path: str | Path, limit: int = 10) -> list[dict[st
     return reports
 
 
+def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any] | None:
+    """Display a dynamic forecast without changing the approved execution budget."""
+    from .budget_planner import calculate_monitoring_plan
+    from .business_registry import list_business_sites
+    from .query_registry import list_query_targets
+    from .site_management import list_site_query_assignments
+    from .scheduler import scheduler_settings
+
+    try:
+        targets = list_query_targets(db_path, include_inactive=False)
+        sites = list_business_sites(db_path, include_inactive=True)
+        assignments = list_site_query_assignments(db_path)
+        settings = scheduler_settings()
+        plan = calculate_monitoring_plan(
+            targets, sites, assignments,
+            checks_per_day=settings["checks_per_day"],
+            yandex_cost_per_1000_rub=settings["xmlstock_cost_per_1000_rub"],
+            google_cost_per_1000_rub=settings["xmlstock_google_cost_per_1000_rub"],
+            approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+        )
+    except Exception as exc:
+        st.caption(f"Прогноз покрытия временно недоступен: {type(exc).__name__}.")
+        return None
+
+    st.markdown("#### План покрытия и прогноз расходов")
+    columns = st.columns(4)
+    columns[0].metric("Активных сайтов", plan["active_sites"])
+    columns[1].metric("Целей в плане", plan["active_targets_in_plan"])
+    columns[2].metric("Запросов в сутки", plan["daily_requests_full_coverage"])
+    columns[3].metric("Полный прогноз в месяц", f"{plan['monthly_cost_rub']:.2f} ₽")
+    st.caption(
+        f"Полный охват: {plan['checks_per_day']} проверки в сутки для каждой цели · "
+        f"Google: {plan['google_targets']} · Яндекс: {plan['yandex_targets']} · "
+        f"Прогноз в день: {plan['daily_cost_rub']:.3f} ₽."
+    )
+    if plan["unassigned_active_targets"]:
+        st.warning(
+            f"Активных целей без привязки к активному сайту: {plan['unassigned_active_targets']}. "
+            "Их нужно проверить в реестре до включения в полный охват."
+        )
+    if not plan["full_coverage_within_approved_budget"]:
+        st.warning(
+            f"Текущий разрешённый предел: {plan['approved_daily_budget_rub']:.3f} ₽/сутки. "
+            f"Для полного охвата требуется примерно {plan['daily_cost_rub']:.3f} ₽/сутки; "
+            f"разница — {plan['daily_budget_gap_rub']:.3f} ₽/сутки. "
+            f"При текущем пределе расчётное покрытие — {plan['coverage_within_approved_budget_percent']:.1f}%."
+        )
+    st.caption(
+        "Это прогноз, а не запуск запросов. Лимит расходов не увеличивается, расписание и настройки провайдера не меняются. "
+        + plan["assumption"]
+    )
+    if plan["per_business"]:
+        st.dataframe(
+            [
+                {
+                    "Проект": row["business"],
+                    "Активных целей": row["active_targets"],
+                    "Google": row["google_targets"],
+                    "Яндекс": row["yandex_targets"],
+                    "Запросов/сутки": row["daily_requests"],
+                    "Прогноз ₽/сутки": round(row["daily_cost_rub"], 3),
+                }
+                for row in plan["per_business"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    return plan
+
+
+def _streamlit_secret(st: Any, key: str) -> str:
+    try:
+        value = st.secrets.get(key)
+    except Exception:
+        value = None
+    return str(value or os.environ.get(key) or "").strip()
+
+
+def render_editorial_publishing(st: Any) -> None:
+    """Show the editorial calendar and an explicitly confirmed manual publish action."""
+    from .seo_editorial import (
+        ARTICLE_LIBRARY, NEWS_URL, DEFAULT_INTERVAL_DAYS,
+        _latest_publication, _parse_feed,
+    )
+
+    st.markdown("#### Новости Армавиртелеремонта")
+    st.caption(
+        "Плановая публикация — один материал раз в 14 дней. "
+        "Ручной запуск доступен отдельно; после публикации следующий 14-дневный срок отсчитывается от фактической даты выхода материала."
+    )
+    feed_loaded = True
+    try:
+        request = urllib.request.Request(
+            NEWS_URL + "feed.json",
+            headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-Editorial/1.0"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            feed_items = _parse_feed(response.read(1_000_000).decode("utf-8", errors="replace"))
+    except Exception as exc:
+        feed_items = []
+        feed_loaded = False
+        st.warning(
+            "Не удалось прочитать публичную ленту новостей. "
+            f"Статус календаря временно недоступен ({type(exc).__name__}); ручная публикация заблокирована."
+        )
+
+    if not feed_loaded:
+        return
+
+    last_date = _latest_publication(feed_items)
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    next_due = last_date + timedelta(days=DEFAULT_INTERVAL_DAYS) if last_date else None
+    metrics = st.columns(3)
+    metrics[0].metric("Интервал", "14 дней")
+    metrics[1].metric("Последняя публикация", last_date.strftime("%d.%m.%Y") if last_date else "Нет данных")
+    metrics[2].metric("Следующая плановая дата", next_due.strftime("%d.%m.%Y") if next_due else "—")
+
+    published_slugs = {
+        str(item.get("url") or "").rsplit("/", 1)[-1].removesuffix(".html")
+        for item in feed_items
+    }
+    article = next((item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None)
+    if article is None:
+        st.info("Подготовленная редакционная очередь исчерпана. Нужна новая проверенная партия материалов.")
+        return
+
+    st.markdown("**Следующий материал в очереди**")
+    st.write(article["title"])
+    st.caption(f"Тема: {article['keyword']} · {article['excerpt']}")
+    with st.expander("Предпросмотр материала перед публикацией"):
+        st.markdown(article["lead"])
+        for heading, paragraphs in article["sections"]:
+            st.markdown(f"**{heading}**")
+            for paragraph in paragraphs:
+                st.write(paragraph)
+        st.info(article["note"])
+
+    publish_url = _streamlit_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
+    publish_key = _streamlit_secret(st, "ZMELOV_MANUAL_PUBLISH_KEY")
+    if not publish_url or not publish_key:
+        st.info(
+            "Ручная публикация пока не подключена. Для кнопки нужны два секрета приложения: "
+            "ZMELOV_MANUAL_PUBLISH_URL и ZMELOV_MANUAL_PUBLISH_KEY. "
+            "GitHub-токен остаётся только в секретах Yandex Cloud Function."
+        )
+        return
+
+    confirmed = st.checkbox(
+        "Я просмотрел материал и подтверждаю его немедленную публикацию на сайте.",
+        key="zmeelov_manual_news_confirm",
+    )
+    if st.button(
+        "Опубликовать материал сейчас",
+        type="primary",
+        disabled=not confirmed,
+        key="zmeelov_manual_news_publish",
+    ):
+        payload = json.dumps({
+            "action": "news_publish_now",
+            "manual_key": publish_key,
+            "expected_slug": article["slug"],
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            publish_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                result = json.loads(response.read(1_000_000).decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            try:
+                result = json.loads(exc.read(1_000_000).decode("utf-8", errors="replace"))
+            except Exception:
+                result = {"status": "error", "reason": f"http_{exc.code}"}
+        except Exception as exc:
+            result = {"status": "error", "reason": type(exc).__name__}
+
+        if isinstance(result, dict) and isinstance(result.get("body"), str):
+            try:
+                result = json.loads(result["body"])
+            except (TypeError, ValueError):
+                pass
+        status = str(result.get("status") or "error") if isinstance(result, dict) else "error"
+        if status == "published":
+            st.success("Материал опубликован и проверен на сайте.")
+            if result.get("article_url"):
+                st.markdown(f"[Открыть публикацию]({result['article_url']})")
+            st.caption(f"Следующая плановая дата: {result.get('next_due_date', '—')}.")
+        elif status == "verification_pending":
+            st.warning("Коммит создан, но публичная страница ещё не прошла проверку. Повторно не публикуйте материал.")
+            if result.get("article_url"):
+                st.markdown(f"[Проверить публикацию]({result['article_url']})")
+        elif status == "preview_changed":
+            st.warning("Очередь на сайте изменилась после загрузки предпросмотра. Обновите страницу и проверьте новый материал.")
+        elif status == "queue_exhausted":
+            st.info("Очередь подготовленных материалов исчерпана.")
+        else:
+            st.error(
+                "Публикация не подтверждена: "
+                + str(result.get("reason") or result.get("status") or "неизвестная ошибка")
+            )
+
+
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
+    render_monitoring_budget_plan(st, db_path)
+    render_editorial_publishing(st)
     st.markdown("#### Автоматические отчёты SERP")
     reports = load_scheduler_reports(db_path, limit=limit)
     if not reports:

@@ -496,6 +496,8 @@ def render_query_registry(st, db_path: str | Path) -> None:
         "Каждая запись привязана к бизнесу, региону/стране и поисковой системе. "
         "СНГ задаётся отдельными странами, чтобы не смешивать разные геозоны."
     )
+    from .query_audit import render_query_registry_audit
+    render_query_registry_audit(st, db_path)
     businesses = [item for item in list_businesses(db_path, include_inactive=False)]
     if not businesses:
         st.info("Сначала добавьте активный бизнес.")
