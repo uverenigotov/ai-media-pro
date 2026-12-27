@@ -230,10 +230,10 @@ class MetricoolMCPClient:
         if access_token:
             detail = detail.replace(access_token, "[REDACTED]")
         import re
-        detail = re.sub(r"(?i)(bearer\\s+)[^\\s,;]+", r"\\1[REDACTED]", detail)
+        detail = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", detail)
         detail = re.sub(
-            r"(?i)(access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)(\\s*[:=]\\s*)[^\\s,;]+",
-            r"\\1\\2[REDACTED]",
+            r"(?i)(access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)(\s*[:=]\s*)[^\s,;]+",
+            r"\1\2[REDACTED]",
             detail,
         )
         detail = " ".join(detail.split())
