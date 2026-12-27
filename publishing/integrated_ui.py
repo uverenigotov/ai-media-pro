@@ -1470,25 +1470,64 @@ def render_metricool_instagram_job_controls(
         st.caption("Для отправки в Instagram сначала сохраните задание как запланированное.")
         return
 
-    media_record = None
-    if job.get("media_key"):
-        media_record = next(
-            (
-                item for item in list_media(db_path)
-                if str(item.get("media_key")) == str(job.get("media_key"))
-            ),
-            None,
-        )
-    if not media_record:
+    all_media = list_media(db_path)
+    media_by_key = {
+        str(item.get("media_key")): item
+        for item in all_media if item.get("media_key")
+    }
+    primary = media_by_key.get(str(job.get("media_key") or ""))
+    if not primary:
         st.warning("Для публикации Instagram добавьте изображение или видео.")
         return
 
-    media_mime = str(media_record.get("mime_type") or "").lower()
-    media_size = int(media_record.get("size_bytes") or 0)
-    if media_size <= 0 or media_size > 100 * 1024 * 1024:
-        st.warning("Файл Instagram должен быть ненулевого размера и не превышать 100 МБ.")
+    primary_mime = str(primary.get("mime_type") or "").lower()
+    if primary_mime.startswith("image/"):
+        image_records = [
+            item for item in all_media
+            if str(item.get("mime_type") or "").lower()
+            in {"image/jpeg", "image/png", "image/webp"}
+            and 0 < int(item.get("size_bytes") or 0) <= 100 * 1024 * 1024
+        ]
+        options = [str(item["media_key"]) for item in image_records]
+        saved_group_keys = _job_carousel_media_keys(job)
+        default_keys = [
+            key for key in (saved_group_keys or [str(primary["media_key"])])
+            if key in media_by_key and key in options
+        ]
+        if not default_keys:
+            default_keys = [str(primary["media_key"])]
+        labels = {
+            str(item["media_key"]): (
+                f"{item.get('original_name') or 'Изображение'} · "
+                f"{int(item.get('size_bytes') or 0) / (1024 * 1024):.1f} МБ"
+            )
+            for item in image_records
+        }
+        selected_keys = st.multiselect(
+            "Фотографии для публикации Instagram (порядок можно менять)",
+            options=options,
+            default=default_keys,
+            format_func=lambda key: labels.get(key, key),
+            max_selections=10,
+            key=f"metricool_instagram_media_{job_id}",
+            help="До 10 JPG, PNG или WEBP. Порядок выбранных файлов соответствует порядку слайдов карусели.",
+        )
+        if not selected_keys:
+            st.warning("Выберите хотя бы одно изображение для публикации Instagram.")
+            return
+        selected_media = [media_by_key[key] for key in selected_keys if key in media_by_key]
+    else:
+        selected_media = [primary]
+
+    media_mimes = [str(item.get("mime_type") or "").lower() for item in selected_media]
+    media_sizes = [int(item.get("size_bytes") or 0) for item in selected_media]
+    if any(size <= 0 or size > 100 * 1024 * 1024 for size in media_sizes):
+        st.warning("Каждый файл Instagram должен быть ненулевого размера и не превышать 100 МБ.")
         return
-    if media_mime not in {"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"}:
+    if len(selected_media) > 1 and any(not mime.startswith("image/") for mime in media_mimes):
+        st.warning("Карусель Instagram в Publisher сейчас поддерживает несколько изображений. Видео публикуется отдельно как Reel.")
+        return
+    if any(mime not in {"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"} for mime in media_mimes):
         st.warning("Для Instagram поддерживаются JPG, PNG, WEBP, MP4 и MOV.")
         return
 
