@@ -3103,6 +3103,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
                 render_metricool_instagram_job_controls(db_path, job, default_zone, media_dir)
                 render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
+                render_metricool_tiktok_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
                     external_gbp = (
