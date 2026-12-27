@@ -9,7 +9,7 @@ from social_connector.vk import create_vk_id_authorization
 
 
 class VkIdAuthorizationTests(unittest.TestCase):
-    def test_default_authorization_requests_profile_and_media_scopes_together(self):
+    def test_default_authorization_requests_only_vk_id_profile_scope(self):
         with patch.dict(os.environ, {
             "SOCIAL_CONNECTOR_VK_SCOPE": "",
             "SOCIAL_CONNECTOR_VK_CLIENT_ID": "54734622",
@@ -18,7 +18,7 @@ class VkIdAuthorizationTests(unittest.TestCase):
             auth = create_vk_id_authorization()
 
         scopes = set(parse_qs(urlparse(auth["authorization_url"]).query)["scope"][0].split())
-        self.assertTrue({"vkid.personal_info", "photos", "videos"}.issubset(scopes))
+        self.assertEqual(scopes, {"vkid.personal_info"})
         self.assertEqual(set(auth["scope"].split()), scopes)
         self.assertTrue(auth["state"])
         self.assertTrue(auth["code_verifier"])
