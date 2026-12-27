@@ -1571,24 +1571,31 @@ def render_metricool_instagram_job_controls(
         return
 
     st.caption(
-        "Будет создана только одна публикация Instagram. Facebook отдельно не отправляется: "
-        "при включённом кросспостинге Meta он получит копию из Instagram."
+        "Будет создана одна публикация Instagram. Несколько выбранных изображений "
+        "пойдут в одну карусель; одиночное видео публикуется как Reel."
     )
     with st.expander("Предпросмотр Instagram", expanded=True):
         st.text(post_text or "Без подписи")
         st.caption(
-            f"{'Видео (Reel)' if media_mime.startswith('video/') else 'Изображение (публикация ленты)'}: "
-            f"{media_record.get('original_name') or 'медиа'} · {media_mime} · "
-            f"{media_size / (1024 * 1024):.2f} МБ"
+            f"{'Карусель' if len(selected_media) > 1 else 'Видео (Reel)' if media_mimes[0].startswith('video/') else 'Изображение'} · "
+            f"{len(selected_media)} файл(ов)"
         )
-        try:
-            with materialize_media(media_dir, media_record) as preview_path:
-                if media_mime.startswith("video/"):
-                    st.video(str(preview_path))
-                else:
-                    st.image(str(preview_path), use_container_width=True)
-        except (OSError, StorageAdapterError):
-            st.caption("Предпросмотр файла сейчас недоступен.")
+        for media_record in selected_media:
+            media_mime = str(media_record.get("mime_type") or "").lower()
+            try:
+                with materialize_media(media_dir, media_record) as preview_path:
+                    if media_mime.startswith("video/"):
+                        st.video(str(preview_path))
+                    else:
+                        st.image(
+                            str(preview_path),
+                            caption=str(media_record.get("original_name") or "Фото"),
+                            use_container_width=True,
+                        )
+            except (OSError, StorageAdapterError):
+                st.caption(
+                    f"Предпросмотр недоступен: {media_record.get('original_name') or 'медиа'}"
+                )
         st.caption(
             f"Время UTC: {scheduled_at_utc} · часовой пояс задания: "
             f"{job.get('timezone_name') or default_timezone}"
@@ -1610,17 +1617,23 @@ def render_metricool_instagram_job_controls(
             timezone_name = str(job.get("timezone_name") or default_timezone)
             validate_instagram_brand_timezone(brand, timezone_name)
             schedule_tool = find_scheduling_tool(client.list_tools())
-            with materialize_media(media_dir, media_record) as media_path:
-                media_bytes = media_path.read_bytes()
-            media_kind = validate_instagram_media(media_bytes, media_mime)
-            media_url = get_metricool_media_url(media_dir, media_record)
+            media_bytes: list[tuple[bytes, str]] = []
+            media_urls: list[str] = []
+            for item in selected_media:
+                with materialize_media(media_dir, item) as media_path:
+                    media_bytes.append((
+                        media_path.read_bytes(),
+                        str(item.get("mime_type") or "").lower(),
+                    ))
+                media_urls.append(get_metricool_media_url(media_dir, item))
+            media_kind = validate_instagram_media_set(media_bytes)
             arguments = build_instagram_schedule_arguments(
                 schedule_tool,
                 brand,
                 scheduled_at_utc=scheduled_at_utc,
                 timezone_name=timezone_name,
                 text=post_text,
-                media_url=media_url,
+                media_url=media_urls,
                 media_kind=media_kind,
             )
             fingerprint = request_fingerprint(
@@ -1628,7 +1641,7 @@ def render_metricool_instagram_job_controls(
                 brand_identifier(brand),
                 scheduled_at_utc,
                 post_text,
-                str(media_record.get("sha256") or ""),
+                "|".join(str(item.get("sha256") or "") for item in selected_media),
             )
             scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
             if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
