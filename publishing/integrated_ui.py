@@ -1495,7 +1495,14 @@ def render_metricool_instagram_job_controls(
             if key in media_by_key and key in options
         ][:10]
         if not default_keys:
-            default_keys = [str(primary["media_key"])]
+            default_keys = (
+                [str(primary["media_key"])]
+                if str(primary["media_key"]) in options
+                else options[:1]
+            )
+        if not default_keys:
+            st.warning("Для Instagram выберите JPG, PNG или WEBP.")
+            return
         labels = {
             str(item["media_key"]): (
                 f"{item.get('original_name') or 'Изображение'} · "
