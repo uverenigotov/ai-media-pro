@@ -165,11 +165,14 @@ def test_custom_article_rejects_non_latin_or_invalid_slug():
 def test_article_html_includes_cover_and_social_image_metadata():
     article = _normalize_custom_article(_custom_article_payload())
     image_url = "https://armavirteleremont.github.io/remontledtv/news/images/uhod-za-televizorom.jpg"
-    html = render_article_html(article, date(2026, 12, 28), image_url=image_url)
+    inline_url = "https://armavirteleremont.github.io/remontledtv/news/images/uhod-za-televizorom-2.png"
+    html = render_article_html(article, date(2026, 12, 28), image_url=image_url, inline_image_urls=[inline_url])
     assert f'<img src="{image_url}"' in html
     assert f'<meta property="og:image" content="{image_url}">' in html
     assert f'<meta name="twitter:image" content="{image_url}">' in html
     assert image_url in html
+    assert inline_url in html
+    assert '"image":["' + image_url in html
 
 
 def test_custom_article_with_existing_feed_slug_is_rejected_as_duplicate():
@@ -210,3 +213,11 @@ def test_custom_article_rejects_image_with_mismatched_file_signature():
             image_extension="jpg",
         )
     assert result["status"] == "invalid_image"
+
+
+
+def test_news_feed_records_the_cover_image_url():
+    article = _normalize_custom_article(_custom_article_payload())
+    image_url = "https://armavirteleremont.github.io/remontledtv/news/images/uhod-za-televizorom.jpg"
+    feed = json.loads(_build_feed([], article, date(2026, 12, 28), image_url=image_url))
+    assert feed[0]["image"] == image_url
