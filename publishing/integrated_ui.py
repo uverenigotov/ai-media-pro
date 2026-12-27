@@ -1931,8 +1931,14 @@ def render_metricool_youtube_job_controls(
         key=f"metricool_youtube_ai_{job_id}",
         help="Включайте отметку, когда для этого ролика требуется раскрытие реалистичного изменённого или синтетического контента.",
     )
-    description = _clean_text(job.get("caption"))
-    st.caption("Описание видео берётся из текста задания. Публикация создаётся в календаре Metricool с выбранной датой.")
+    description = st.text_area(
+        "Описание YouTube",
+        value=_clean_text(job.get("caption")),
+        key=f"metricool_youtube_description_{job_id}",
+        height=120,
+        help="Описание ролика, которое будет передано YouTube.",
+    ).strip()
+    st.caption("Публикация создаётся в календаре Metricool с выбранной датой.")
     scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
     if not scheduled_at_utc:
         st.caption("У задания не указаны дата и время публикации.")
@@ -1981,6 +1987,9 @@ def render_metricool_youtube_job_controls(
 
     if not video_title:
         st.warning("Укажите заголовок видео перед планированием.")
+        return
+    if not description:
+        st.warning("Добавьте описание видео перед планированием.")
         return
     if kids_label == "— обязательно выберите —":
         st.warning("Укажите, предназначено ли видео для детей. Это обязательное поле YouTube.")
