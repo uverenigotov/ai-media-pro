@@ -194,3 +194,19 @@ def test_custom_article_with_existing_feed_slug_is_rejected_as_duplicate():
             article_payload=payload,
         )
     assert result["status"] == "duplicate"
+
+
+
+def test_custom_article_rejects_image_with_mismatched_file_signature():
+    from unittest.mock import patch
+
+    with patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=("[]", None)):
+        result = maybe_publish_due_article(
+            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
+            force=True,
+            expected_slug="uhod-za-televizorom",
+            article_payload=_custom_article_payload(),
+            image_bytes=b"not-a-jpeg-file",
+            image_extension="jpg",
+        )
+    assert result["status"] == "invalid_image"
