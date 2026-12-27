@@ -69,7 +69,7 @@ def create_vk_api_authorization() -> dict[str, str]:
         )
     if not config["redirect_uri"].startswith("https://"):
         raise VkAdapterError("Для авторизации VK API требуется HTTPS redirect URI.")
-    state = secrets.token_urlsafe(32)
+    state = "vkapi_" + secrets.token_urlsafe(32)
     params = {
         "client_id": config["client_id"],
         "display": "page",
