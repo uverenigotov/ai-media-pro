@@ -171,6 +171,16 @@ def exchange_vk_api_code(
     }
 
 
+
+def get_legacy_vk_api_access_token() -> str:
+    """Return the pre-existing VK API user token from Secrets, if configured."""
+    return _secret_value("SOCIAL_CONNECTOR_VK_ACCESS_TOKEN")
+
+
+def is_legacy_vk_api_access_token_configured() -> bool:
+    return bool(get_legacy_vk_api_access_token())
+
+
 def verify_vk_api_user_token(
     tokens: dict[str, Any],
     *,
