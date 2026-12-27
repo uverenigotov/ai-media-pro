@@ -912,33 +912,99 @@ def run_scheduled_cycle(
                 if weekly:
                     periodic_reports.append(weekly)
 
-        # Editorial publishing is independently gated by a dedicated flag and
-        # repository-scoped token. Missing configuration never blocks SERP scans.
+            # Editorial publishing is intentionally manual-only.
+        # The SERP scheduler must never trigger website publication.
+        editorial_publication = {"status": "manual_only"}
+
         try:
-            from .seo_editorial import maybe_publish_due_article
-            editorial_publication = maybe_publish_due_article(source, now=current)
-        except Exception as editorial_exc:
-            editorial_publication = {
+            gmail_delivery = send_gmail_digest(
+                db_path, env=source, extra_lines=extra_lines
+            )
+        except Exception as delivery_exc:
+            gmail_delivery = {
                 "status": "error",
-                "error_type": type(editorial_exc).__name__,
-                "message": "Автопубликация новости не выполнена; SERP-цикл продолжен.",
+                "error_type": type(delivery_exc).__name__,
             }
 
-        extra_lines: list[str] = []
-        for periodic in periodic_reports:
-            extra_lines.extend(periodic_report_lines(periodic))
-        if editorial_publication.get("status") == "published" or (
-            editorial_publication.get("status") == "verification_pending"
-            and editorial_publication.get("title")
-        ):
-            extra_lines.append(
-                "Новости Армавиртелеремонта: "
-                + str(editorial_publication.get("status"))
-                + " · " + str(editorial_publication.get("title") or editorial_publication.get("article_url") or "")
-            )
-        elif editorial_publication.get("status") == "error":
-            extra_lines.append("Автопубликация новости завершилась ошибкой; SERP-мониторинг продолжен.")
+        # Telegram is the fallback when Gmail is not configured or delivery fails.
+        if gmail_delivery.get("status") not in {"sent", "nothing_to_send"}:
+            try:
+                telegram_delivery = send_telegram_digest(
+                    db_path, env=source, extra_lines=extra_lines
+                )
+            except Exception as delivery_exc:
+                telegram_delivery = {
+                    "status": "error",
+                    "error_type": type(delivery_exc).__name__,
+                }
+        else:
+            telegram_delivery = {
+                "status": "skipped",
+                "reason": "gmail_primary",
+            }
+
+        # Refresh report payloads after email/Telegram delivery status has been updated.
+        if run_id.endswith("-21"):
+            daily = try_build_periodic_report("daily")
+            if daily:
+                periodic_reports = [item for item in periodic_reports if item.get("report_type") != "daily"]
+                periodic_reports.append(daily)
+            if local_now.weekday() == 0:
+                weekly = try_build_periodic_report("weekly")
+                if weekly:
+                    periodic_reports = [item for item in periodic_reports if item.get("report_type") != "weekly"]
+                    periodic_reports.append(weekly)
+
+        report["periodic_reports"] = [
+            {"report_id": item["report_id"], "report_type": item["report_type"]}
+            for item in periodic_reports
+        ]
+        report["gmail_delivery"] = gmail_delivery
+        report["telegram_delivery"] = telegram_delivery
+        report["periodic_report_errors"] = periodic_report_errors
+        report["editorial_publication"] = editorial_publication
+        encoded = json.dumps(report, ensure_ascii=False, default=str)
+        from publishing.store import connect
         try:
+            with connect(db_path) as conn:
+                conn.execute(
+                    "UPDATE zmeelov_serp_scheduler_runs SET report_json=? WHERE run_id=?",
+                    (encoded, run_id),
+                )
+                conn.execute(
+                    "UPDATE zmeelov_serp_scheduler_reports SET report_json=? WHERE report_id=?",
+                    (encoded, run_id),
+                )
+        except Exception as metadata_exc:
+            # The core run record was already persisted by _finish_run.
+            # A secondary metadata update must not turn a successful scan into an error.
+            report["report_metadata_persistence_error"] = type(metadata_exc).__name__
+        return report
+    except Exception as exc:
+        from publishing.store import connect
+        with connect(db_path) as conn:
+            conn.execute("""
+                UPDATE zmeelov_serp_scheduler_runs
+                SET status='error', finished_at=?, report_json=?
+                WHERE run_id=?
+            """, (
+                _now_iso(),
+                json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:240]}"}, ensure_ascii=False),
+                run_id,
+            ))
+        raise
+
+
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+    """Yandex Cloud Function entry point for a Timer trigger."""
+    import os
+    with tempfile.TemporaryDirectory(prefix="zmeelov-serp-") as temp_dir:
+        db_path = Path(temp_dir) / "zmeelov-worker.sqlite3"
+        result = run_scheduled_cycle(db_path, secrets=os.environ)
+    return {
+        "statusCode": 200,
+        "body": json.dumps(result, ensure_ascii=False, default=str),
+    }        try:
             gmail_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
             )
