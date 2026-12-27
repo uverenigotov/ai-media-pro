@@ -2060,10 +2060,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     )
     if not is_vk_api_oauth_configured():
         st.warning(
-            "Не настроены реквизиты OAuth-приложения VK API. Добавьте в Streamlit Secrets "
-            "SOCIAL_CONNECTOR_VK_API_CLIENT_ID и SOCIAL_CONNECTOR_VK_API_CLIENT_SECRET. "
-            "Приложение должно поддерживать пользовательский VK API Authorization Code Flow "
-            "и иметь разрешения photos и video. Redirect URI: "
+            "Не настроен защищённый ключ VK API. Если приложение №54734622 поддерживает "
+            "пользовательский VK API Authorization Code Flow, добавьте его ключ как "
+            "SOCIAL_CONNECTOR_VK_API_CLIENT_SECRET. Если используется отдельное OAuth-приложение, "
+            "добавьте также SOCIAL_CONNECTOR_VK_API_CLIENT_ID. Приложение должно иметь разрешения "
+            "photos и video. Redirect URI: "
             "https://ai-media-pro-integrated-publishing.streamlit.app/"
         )
     if st.button(
