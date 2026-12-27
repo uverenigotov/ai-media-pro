@@ -912,32 +912,14 @@ def run_scheduled_cycle(
                 if weekly:
                     periodic_reports.append(weekly)
 
-        # Editorial publishing is independently gated by a dedicated flag and
-        # repository-scoped token. Missing configuration never blocks SERP scans.
-        try:
-            from .seo_editorial import maybe_publish_due_article
-            editorial_publication = maybe_publish_due_article(source, now=current)
-        except Exception as editorial_exc:
-            editorial_publication = {
-                "status": "error",
-                "error_type": type(editorial_exc).__name__,
-                "message": "Автопубликация новости не выполнена; SERP-цикл продолжен.",
-            }
+        # Editorial publishing is intentionally manual-only.
+        # The SERP scheduler must never trigger website publication.
+        editorial_publication = {"status": "manual_only"}
 
         extra_lines: list[str] = []
         for periodic in periodic_reports:
             extra_lines.extend(periodic_report_lines(periodic))
-        if editorial_publication.get("status") == "published" or (
-            editorial_publication.get("status") == "verification_pending"
-            and editorial_publication.get("title")
-        ):
-            extra_lines.append(
-                "Новости Армавиртелеремонта: "
-                + str(editorial_publication.get("status"))
-                + " · " + str(editorial_publication.get("title") or editorial_publication.get("article_url") or "")
-            )
-        elif editorial_publication.get("status") == "error":
-            extra_lines.append("Автопубликация новости завершилась ошибкой; SERP-мониторинг продолжен.")
+
         try:
             gmail_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
