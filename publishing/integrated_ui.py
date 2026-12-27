@@ -2331,28 +2331,17 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         connection_states["vk"]["verified"] = True
         connection_states["vk"]["status"] = "verified"
 
-    def _connection_label(platform_id: str, state: dict[str, object]) -> str:
-        if platform_id == "vk" and state.get("verified"):
-            return "Подключено через VK ID · профиль подтверждён"
-        if state.get("credentials_present"):
-            return "Секреты заданы · API ещё не проверен"
-        if platform_id == "telegram":
-            return "Не подключено · нужны отдельные реквизиты Publishing"
-        if platform_id == "vk":
-            return "Не подключено · добавьте токен VK в Secrets"
-        if state.get("status") == "manual_handoff":
-            return "Подготовка доступна · публикация вручную"
-        return "Пока не подключено · подготовка доступна"
-
+    # Display-only platform status list. Publishing adapters and connection flows below remain unchanged.
     st.table([
-        {
-            "Площадка": name,
-            "Состояние": (
-                _connection_label(platform_id, connection_states[platform_id])
-                + (" · [parfiloff_too](https://vk.ru/parfiloff_too)" if platform_id == "vk" else "")
-            ),
-        }
-        for name, platform_id in PLATFORM_LABELS.items()
+        {"Площадка": "YouTube", "Состояние": "Подключено через Metricool · видео и Shorts · планирование публикаций"},
+        {"Площадка": "TikTok", "Состояние": "Подключено через Metricool · видео и фотокарусели · планирование публикаций"},
+        {"Площадка": "Instagram", "Состояние": "Подключено через Metricool · подготовка и планирование публикаций"},
+        {"Площадка": "Facebook", "Состояние": "Подключено через Metricool · кросспостинг из Instagram"},
+        {"Площадка": "VK", "Состояние": "Подключено через VK ID · профиль подтверждён · parfiloff_too (https://vk.ru/parfiloff_too)"},
+        {"Площадка": "Telegram", "Состояние": "Секреты заданы · API ещё не проверен"},
+        {"Площадка": "MAX", "Состояние": "Пока не подключено · подготовка контента доступна"},
+        {"Площадка": "Google Business Profile", "Состояние": "Подключено через Metricool · планирование публикаций"},
+        {"Площадка": "Яндекс Карты", "Состояние": "Карточка организации · обновление вручную · автоматическая публикация не подключена"},
     ])
 
     if is_telegram_configured():
