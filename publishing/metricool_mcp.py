@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -195,7 +196,6 @@ class MetricoolMCPClient:
         self._tools_cached_at = now
         return list(tools)
 
-
     @staticmethod
     def _tool_error_detail(result: Mapping[str, Any], access_token: str = "") -> str:
         """Extract a useful provider error while keeping credentials out of UI."""
@@ -229,7 +229,6 @@ class MetricoolMCPClient:
         # MCP servers sometimes echo authorization headers or credentials in errors.
         if access_token:
             detail = detail.replace(access_token, "[REDACTED]")
-        import re
         detail = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", detail)
         detail = re.sub(
             r"(?i)(access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)(\s*[:=]\s*)[^\s,;]+",
