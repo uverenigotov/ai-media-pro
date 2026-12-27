@@ -1,8 +1,10 @@
 """Zmeelov reports, editorial calendar and confirmed manual publishing UI."""
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -120,34 +122,29 @@ def _streamlit_secret(st: Any, key: str) -> str:
 
 
 def render_editorial_publishing(st: Any) -> None:
-    """Show the editorial calendar and an explicitly confirmed manual publish action."""
+    """Editorial calendar with a reviewed custom-article and image publishing path."""
     from .seo_editorial import (
         ARTICLE_LIBRARY, NEWS_URL, DEFAULT_INTERVAL_DAYS,
-        _latest_publication, _parse_feed,
+        _latest_publication, _parse_feed, _seo_title, _seo_description,
     )
 
     st.markdown("#### Новости Армавиртелеремонта")
     st.caption(
-        "Плановая публикация — один материал раз в 14 дней. "
-        "Ручной запуск доступен отдельно; после публикации следующий 14-дневный срок отсчитывается от фактической даты выхода материала."
+        "Материалы публикуются только после ручного подтверждения. "
+        "Плановый интервал для очереди — 14 дней; собственную статью можно выпустить вручную."
     )
-    feed_loaded = True
     try:
         request = urllib.request.Request(
             NEWS_URL + "feed.json",
-            headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-Editorial/1.0"},
+            headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-Editorial/2.0"},
         )
         with urllib.request.urlopen(request, timeout=10) as response:
             feed_items = _parse_feed(response.read(1_000_000).decode("utf-8", errors="replace"))
     except Exception as exc:
-        feed_items = []
-        feed_loaded = False
         st.warning(
             "Не удалось прочитать публичную ленту новостей. "
-            f"Статус календаря временно недоступен ({type(exc).__name__}); ручная публикация заблокирована."
+            f"Календарь и публикация временно заблокированы ({type(exc).__name__})."
         )
-
-    if not feed_loaded:
         return
 
     last_date = _latest_publication(feed_items)
@@ -158,55 +155,154 @@ def render_editorial_publishing(st: Any) -> None:
     metrics[1].metric("Последняя публикация", last_date.strftime("%d.%m.%Y") if last_date else "Нет данных")
     metrics[2].metric("Следующая плановая дата", next_due.strftime("%d.%m.%Y") if next_due else "—")
 
-    published_slugs = {
-        str(item.get("url") or "").rsplit("/", 1)[-1].removesuffix(".html")
-        for item in feed_items
-    }
-    article = next((item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None)
-    if article is None:
-        st.info("Подготовленная редакционная очередь исчерпана. Нужна новая проверенная партия материалов.")
-        return
+    mode = st.radio(
+        "Источник материала",
+        ["Моя статья", "Очередь Змеелова"],
+        horizontal=True,
+        key="zmeelov_editorial_source",
+    )
+    article_payload = None
+    image_bytes = None
+    image_extension = ""
+    image_url = ""
+    valid_for_publish = True
 
-    st.markdown("**Следующий материал в очереди**")
-    st.write(article["title"])
-    st.caption(f"Тема: {article['keyword']} · {article['excerpt']}")
-    with st.expander("Предпросмотр материала перед публикацией"):
-        st.markdown(article["lead"])
-        for heading, paragraphs in article["sections"]:
-            st.markdown(f"**{heading}**")
-            for paragraph in paragraphs:
+    if mode == "Моя статья":
+        st.markdown("**Новый материал**")
+        title = st.text_input("Заголовок статьи", key="zmeelov_custom_title", max_chars=140)
+        slug = st.text_input(
+            "Адрес статьи (латиницей, через дефис)",
+            key="zmeelov_custom_slug",
+            placeholder="primer-poleznoy-stati",
+            max_chars=90,
+        )
+        keyword = st.text_input("Основной поисковый запрос", key="zmeelov_custom_keyword")
+        description = st.text_area(
+            "SEO-описание (для поисковой выдачи и соцсетей)",
+            key="zmeelov_custom_description",
+            max_chars=300,
+            height=90,
+        )
+        body = st.text_area(
+            "Текст статьи",
+            key="zmeelov_custom_body",
+            height=280,
+            placeholder="Первый абзац — краткое вступление.\n\nСледующий абзац — основная часть.\n\nРазделяй абзацы пустой строкой.",
+        )
+        note = st.text_input(
+            "Примечание в конце статьи (необязательно)",
+            key="zmeelov_custom_note",
+        )
+        upload = st.file_uploader(
+            "Обложка статьи (JPG, PNG или WebP, до 1 МБ)",
+            type=["jpg", "jpeg", "png", "webp"],
+            key="zmeelov_custom_cover",
+        )
+        if upload is not None:
+            image_bytes = upload.getvalue()
+            suffix = str(getattr(upload, "name", "")).rsplit(".", 1)[-1].lower()
+            image_extension = "jpg" if suffix in {"jpg", "jpeg"} else suffix
+            if len(image_bytes) > 1_000_000:
+                st.error("Файл больше 1 МБ. Уменьши изображение перед загрузкой.")
+                valid_for_publish = False
+                image_bytes = None
+            else:
+                st.image(image_bytes, caption="Предпросмотр обложки", use_container_width=True)
+                image_url = NEWS_URL + "images/" + slug.strip().lower() + "." + image_extension
+        paragraphs = [" ".join(part.split()) for part in body.split("\n\n") if part.strip()]
+        article_payload = {
+            "title": title.strip(),
+            "slug": slug.strip().lower(),
+            "keyword": keyword.strip(),
+            "description": description.strip(),
+            "body": body,
+            "note": note.strip(),
+            "image_alt": title.strip(),
+            "image_caption": title.strip(),
+        }
+        st.markdown("**Предпросмотр перед публикацией**")
+        if title.strip():
+            st.markdown("# " + title.strip())
+        if description.strip():
+            st.caption("SEO: " + description.strip())
+        if image_bytes:
+            st.image(image_bytes, use_container_width=True)
+        if paragraphs:
+            st.markdown(paragraphs[0])
+            for paragraph in paragraphs[1:]:
                 st.write(paragraph)
-        st.info(article["note"])
+        if not title.strip() or not slug.strip() or len(paragraphs) < 2 or len(description.strip()) < 40:
+            st.info("Для публикации заполни заголовок, URL, SEO-описание (от 40 символов) и минимум два абзаца.")
+            valid_for_publish = False
+        if slug.strip() and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug.strip().lower()):
+            st.warning("В URL допустимы только латинские буквы, цифры и дефисы.")
+            valid_for_publish = False
+        if image_bytes is not None and image_extension not in {"jpg", "png", "webp"}:
+            st.warning("Формат обложки не поддерживается.")
+            valid_for_publish = False
+    else:
+        published_slugs = {
+            str(item.get("url") or "").rsplit("/", 1)[-1].removesuffix(".html")
+            for item in feed_items
+        }
+        article = next((item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None)
+        if article is None:
+            st.info("Подготовленная очередь исчерпана. Выбери «Моя статья», чтобы добавить собственный материал.")
+            valid_for_publish = False
+        else:
+            article_payload = None
+            st.markdown("**Следующий материал в очереди**")
+            st.write(article["title"])
+            st.caption(f"Тема: {article['keyword']} · {article['excerpt']}")
+            with st.expander("Предпросмотр материала перед публикацией", expanded=True):
+                st.markdown(article["lead"])
+                for heading, paragraphs in article["sections"]:
+                    st.markdown(f"**{heading}**")
+                    for paragraph in paragraphs:
+                        st.write(paragraph)
+                st.info(article["note"])
 
     publish_url = _streamlit_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
     publish_key = _streamlit_secret(st, "ZMELOV_MANUAL_PUBLISH_KEY")
-    if not publish_url or not publish_key:
+    invoke_key = _streamlit_secret(st, "ZMELOV_YC_INVOKE_API_KEY")
+    if not publish_url or not publish_key or not invoke_key:
         st.info(
-            "Ручная публикация пока не подключена. Для кнопки нужны два секрета приложения: "
-            "ZMELOV_MANUAL_PUBLISH_URL и ZMELOV_MANUAL_PUBLISH_KEY. "
-            "GitHub-токен остаётся только в секретах Yandex Cloud Function."
+            "Ручной вызов не подключён. В Streamlit Secrets нужны "
+            "ZMELOV_MANUAL_PUBLISH_URL, ZMELOV_MANUAL_PUBLISH_KEY и "
+            "ZMELOV_YC_INVOKE_API_KEY. GitHub-токен остаётся только в Yandex Cloud Function."
         )
         return
 
     confirmed = st.checkbox(
-        "Я просмотрел материал и подтверждаю его немедленную публикацию на сайте.",
+        "Я проверил текст, обложку и SEO-данные и подтверждаю публикацию на сайте.",
         key="zmeelov_manual_news_confirm",
     )
     if st.button(
         "Опубликовать материал сейчас",
         type="primary",
-        disabled=not confirmed,
+        disabled=not (confirmed and valid_for_publish),
         key="zmeelov_manual_news_publish",
     ):
-        payload = json.dumps({
+        expected_slug = (
+            article_payload["slug"] if article_payload
+            else article["slug"]
+        )
+        payload_data = {
             "action": "news_publish_now",
             "manual_key": publish_key,
-            "expected_slug": article["slug"],
-        }).encode("utf-8")
+            "expected_slug": expected_slug,
+            "article": article_payload,
+            "image_base64": base64.b64encode(image_bytes).decode("ascii") if image_bytes else "",
+            "image_extension": image_extension,
+        }
+        payload = json.dumps(payload_data, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
             publish_url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Api-Key " + invoke_key,
+            },
             method="POST",
         )
         try:
@@ -227,24 +323,32 @@ def render_editorial_publishing(st: Any) -> None:
                 pass
         status = str(result.get("status") or "error") if isinstance(result, dict) else "error"
         if status == "published":
-            st.success("Материал опубликован и проверен на сайте.")
+            st.success("Материал опубликован. Проверки текста, изображения и ленты пройдены.")
             if result.get("article_url"):
                 st.markdown(f"[Открыть публикацию]({result['article_url']})")
+            if result.get("image_url"):
+                st.markdown(f"[Открыть изображение]({result['image_url']})")
             st.caption(f"Следующая плановая дата: {result.get('next_due_date', '—')}.")
         elif status == "verification_pending":
-            st.warning("Коммит создан, но публичная страница ещё не прошла проверку. Повторно не публикуйте материал.")
+            st.warning("Коммит создан, но не все проверки сайта завершены. Не запускай публикацию повторно.")
+            st.write({
+                "Текст": result.get("text_verified"),
+                "Изображение": result.get("image_verified"),
+                "Лента": result.get("feed_verified"),
+            })
             if result.get("article_url"):
                 st.markdown(f"[Проверить публикацию]({result['article_url']})")
         elif status == "preview_changed":
-            st.warning("Очередь на сайте изменилась после загрузки предпросмотра. Обновите страницу и проверьте новый материал.")
-        elif status == "queue_exhausted":
-            st.info("Очередь подготовленных материалов исчерпана.")
+            st.warning("Очередь изменилась после предпросмотра. Обнови страницу и проверь материал заново.")
+        elif status == "duplicate":
+            st.warning("Материал с таким URL уже есть в ленте. Повторная публикация остановлена.")
+        elif status == "invalid_image":
+            st.error("Изображение не прошло проверку: " + str(result.get("reason")))
         else:
             st.error(
                 "Публикация не подтверждена: "
                 + str(result.get("reason") or result.get("status") or "неизвестная ошибка")
             )
-
 
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
     render_monitoring_budget_plan(st, db_path)
