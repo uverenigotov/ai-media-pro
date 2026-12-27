@@ -65,7 +65,7 @@ class VkApiOAuthTests(unittest.TestCase):
         self.assertEqual(result["user_id"], "69001940")
         self.assertEqual(result["expires_at"], 0)
         self.assertEqual(len(calls), 1)
-        self.assertNotIn("client-secret", calls[0].full_url)
+        self.assertEqual(parse_qs(urlparse(calls[0].full_url).query)["client_secret"], ["client-secret"])
 
     def test_exchange_rejects_mismatched_state_before_network(self):
         with self.assertRaisesRegex(VkAdapterError, "state"):
