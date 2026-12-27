@@ -82,8 +82,9 @@ class MetricoolTikTokTests(unittest.TestCase):
             **common, media_urls=["https://example.com/video.mp4"], media_kind="video"
         )
         info = json.loads(video["info"])
-        self.assertEqual(info["providers"][0]["network"], "tiktok")
-        self.assertEqual(info["providers"][0]["tiktokData"]["title"], "Заголовок TikTok")
+        self.assertEqual(info["providers"], [{"network": "tiktok"}])
+        self.assertEqual(info["tiktokData"]["title"], "Заголовок TikTok")
+        self.assertNotIn("tiktokData", info["providers"][0])
         self.assertEqual(info["text"], "Тест TikTok")
         self.assertTrue(info["autoPublish"])
         self.assertEqual(info["media"], ["https://example.com/video.mp4"])
