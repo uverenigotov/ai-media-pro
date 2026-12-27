@@ -2851,40 +2851,52 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             except Exception:
                 st.caption("Файл выбран, но его предпросмотр сейчас недоступен.")
     uploaded_media = st.file_uploader(
-        "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
+        "Или загрузить фотографии с компьютера (можно выбрать сразу несколько JPG/PNG/WEBP)",
         type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
+        accept_multiple_files=True,
         key=f"pub_upload_{post_key}",
-        help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
+        help="Выберите сразу несколько фотографий — они сохранятся отдельными файлами и войдут в одну карусель Instagram/TikTok. Для одиночного видео сохраняется прежний сценарий.",
     )
+    uploaded_media_files = list(uploaded_media or [])
+    if uploaded_media_files:
+        if len(uploaded_media_files) > 35:
+            st.error("За один раз можно загрузить не более 35 файлов.")
+        elif len(uploaded_media_files) > 1 and any(
+            not (
+                _clean_text(getattr(item, "type", "")).lower().startswith("image/")
+                or Path(item.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+            )
+            for item in uploaded_media_files
+        ):
+            st.error("Для карусели выберите только изображения. Видео загружается отдельно.")
+        st.info(f"Выбрано файлов: **{len(uploaded_media_files)}**. Порядок в списке — порядок первоначальной загрузки.")
+        for index, upload in enumerate(uploaded_media_files, start=1):
+            upload_size = int(getattr(upload, "size", 0) or len(upload.getvalue()))
+            upload_mime = _clean_text(getattr(upload, "type", "")).lower()
+            st.caption(
+                f"{index}. {upload.name} · {upload_size / (1024 * 1024):.2f} МБ"
+            )
+            if upload_mime.startswith("image/") or Path(upload.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+                try:
+                    st.image(upload.getvalue(), caption=f"Фото {index}: {upload.name}", use_container_width=True)
+                except Exception:
+                    st.caption(f"Фото {index} выбрано; предпросмотр пока недоступен.")
+            elif upload_mime.startswith("video/") or Path(upload.name).suffix.lower() in {".mp4", ".mov", ".avi"}:
+                try:
+                    import tempfile
 
-    if uploaded_media is not None:
-        upload_size = int(getattr(uploaded_media, "size", 0) or len(uploaded_media.getvalue()))
-        upload_mime = _clean_text(getattr(uploaded_media, "type", "")).lower()
-        st.info(
-            f"Файл выбран и готов к сохранению: **{uploaded_media.name}** · "
-            f"{upload_size / (1024 * 1024):.2f} МБ"
-        )
-        if upload_mime.startswith("video/") or Path(uploaded_media.name).suffix.lower() in {".mp4", ".mov", ".avi"}:
-            try:
-                import tempfile
-
-                with tempfile.TemporaryDirectory(prefix="aimp-upload-preview-") as preview_dir:
-                    source_preview = Path(preview_dir) / Path(uploaded_media.name).name
-                    poster_preview = Path(preview_dir) / "video-poster.jpg"
-                    source_preview.write_bytes(uploaded_media.getvalue())
-                    extract_video_thumbnail(source_preview, poster_preview)
-                    st.image(
-                        poster_preview.read_bytes(),
-                        caption="Кадр из выбранного видео · файл будет сохранён целиком",
-                        use_container_width=True,
-                    )
-            except Exception as exc:
-                st.caption(f"Видео выбрано ({upload_size / (1024 * 1024):.2f} МБ); кадр предпросмотра пока недоступен: {exc}")
-        elif upload_mime.startswith("image/") or Path(uploaded_media.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
-            try:
-                st.image(uploaded_media.getvalue(), caption="Выбранное изображение", use_container_width=True)
-            except Exception:
-                st.caption("Изображение выбрано; его предпросмотр пока недоступен.")
+                    with tempfile.TemporaryDirectory(prefix="aimp-upload-preview-") as preview_dir:
+                        source_preview = Path(preview_dir) / Path(upload.name).name
+                        poster_preview = Path(preview_dir) / "video-poster.jpg"
+                        source_preview.write_bytes(upload.getvalue())
+                        extract_video_thumbnail(source_preview, poster_preview)
+                        st.image(
+                            poster_preview.read_bytes(),
+                            caption=f"Кадр из видео {index}: {upload.name}",
+                            use_container_width=True,
+                        )
+                except Exception as exc:
+                    st.caption(f"Видео выбрано; кадр предпросмотра пока недоступен: {exc}")
 
     yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
     for item in yandex_media_files:
