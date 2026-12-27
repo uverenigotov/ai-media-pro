@@ -13,7 +13,7 @@ def calculate_monitoring_plan(
     checks_per_day: int = 2,
     yandex_cost_per_1000_rub: float = 25.0,
     google_cost_per_1000_rub: float = 25.0,
-    approved_daily_budget_rub: float = 0.55,
+    approved_daily_budget_rub: float | None = None,
     days_per_month: int = 30,
     assignments_available: bool = True,
 ) -> dict[str, Any]:
@@ -25,7 +25,8 @@ def calculate_monitoring_plan(
     """
     checks = max(1, int(checks_per_day))
     days = max(1, int(days_per_month))
-    budget = max(0.0, float(approved_daily_budget_rub))
+    budget_is_unlimited = approved_daily_budget_rub is None
+    budget = 0.0 if budget_is_unlimited else max(0.0, float(approved_daily_budget_rub))
     yandex_rate = max(0.0, float(yandex_cost_per_1000_rub)) / 1000.0
     google_rate = max(0.0, float(google_cost_per_1000_rub)) / 1000.0
 
@@ -99,11 +100,15 @@ def calculate_monitoring_plan(
     daily_requests = len(eligible_targets) * checks
     monthly_requests = daily_requests * days
     monthly_cost = daily_cost * days
-    coverage_percent = 100.0 if daily_cost <= 0 else min(100.0, budget / daily_cost * 100.0)
-    gap = max(0.0, daily_cost - budget)
+    coverage_percent = (
+        100.0 if budget_is_unlimited or daily_cost <= 0
+        else min(100.0, budget / daily_cost * 100.0)
+    )
+    gap = 0.0 if budget_is_unlimited else max(0.0, daily_cost - budget)
     average_cost = daily_cost / daily_requests if daily_requests else 0.0
     affordable_requests = (
-        daily_requests if average_cost <= 0 else min(daily_requests, math.floor((budget + 1e-9) / average_cost))
+        daily_requests if budget_is_unlimited or average_cost <= 0
+        else min(daily_requests, math.floor((budget + 1e-9) / average_cost))
     )
 
     return {
@@ -120,11 +125,11 @@ def calculate_monitoring_plan(
         "monthly_requests_full_coverage": monthly_requests,
         "daily_cost_rub": round(daily_cost, 6),
         "monthly_cost_rub": round(monthly_cost, 4),
-        "approved_daily_budget_rub": round(budget, 6),
+        "approved_daily_budget_rub": None if budget_is_unlimited else round(budget, 6),
         "daily_budget_gap_rub": round(gap, 6),
         "coverage_within_approved_budget_percent": round(coverage_percent, 1),
         "affordable_requests_per_day_estimate": affordable_requests,
-        "full_coverage_within_approved_budget": daily_cost <= budget + 1e-9,
+        "full_coverage_within_approved_budget": budget_is_unlimited or daily_cost <= budget + 1e-9,
         "per_business": sorted(per_business.values(), key=lambda row: row["business_slug"]),
         "assumption": (
             "Одна проверка поисковой цели может обнаружить несколько собственных сайтов; "

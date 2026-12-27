@@ -1,4 +1,4 @@
-"""Scheduled Google/Yandex SERP collection with a conservative XMLstock budget."""
+"""Scheduled Google/Yandex SERP collection with provider-side balance enforcement."""
 from __future__ import annotations
 
 import json
@@ -16,13 +16,11 @@ from .scheduler_registry import build_scheduler_registry, load_scheduler_registr
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-# Deprecated compatibility constants; runtime limits are calculated from budget and active targets.
+# Deprecated compatibility constants; XMLstock is no longer capped by an internal budget.
 DEFAULT_MAX_REQUESTS_PER_CYCLE = 0
 DEFAULT_MAX_REQUESTS_PER_DAY = 0
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
 DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB = 25.0
-# Shared conservative ceiling for combined Google XML + Yandex Live XMLstock usage.
-DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB = 0.55
 DEFAULT_SERPER_TOTAL_REQUEST_LIMIT = 0
 DEFAULT_SERPAPI_MONTHLY_REQUEST_LIMIT = 250
 
@@ -76,18 +74,6 @@ def xmlstock_stop_reason(exc: Exception) -> str | None:
 def scheduler_settings(env: Any = None) -> dict[str, Any]:
     source = env if env is not None else os.environ
     getter = source.get
-    requested_budget = _nonnegative_float(
-        getter("ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB"),
-        DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
-    )
-    allow_budget_increase = str(
-        getter("ZMELOV_ALLOW_HIGHER_XMLSTOCK_BUDGET") or ""
-    ).strip().lower() in {"1", "true", "yes"}
-    approved_budget = (
-        requested_budget
-        if allow_budget_increase
-        else min(requested_budget, DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB)
-    )
     return {
         "checks_per_day": _positive_int(getter("ZMELOV_CHECKS_PER_DAY"), 2),
         "xmlstock_cost_per_1000_rub": max(
@@ -104,7 +90,6 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
                 DEFAULT_XMLSTOCK_GOOGLE_COST_PER_1000_RUB,
             ),
         ),
-        "xmlstock_daily_budget_rub": approved_budget,
         "competitor_alert_min_shift": _positive_int(
             getter("ZMELOV_COMPETITOR_ALERT_MIN_SHIFT"), 3
         ),
@@ -120,7 +105,7 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
 
 
 def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
-    """Apply provider-specific free-tier limits to a dynamically calculated cycle budget."""
+    """Apply only the existing provider-specific request pacing limit."""
     from .serp_providers import get_google_provider_name
 
     limit = max(0, int(configured_limit))
@@ -136,48 +121,8 @@ def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
 def budget_limited_cycle_request_limit(
     targets: list[dict[str, Any]], settings: dict[str, Any], env: Any
 ) -> int:
-    """Calculate the cycle cap from active goals, provider price, frequency and approved spend."""
-    from .serp_providers import get_google_provider_name, get_yandex_provider_name
-
-    if not targets:
-        return 0
-    checks_per_day = max(1, int(settings.get("checks_per_day") or 2))
-    daily_budget = max(0.0, float(settings.get("xmlstock_daily_budget_rub") or 0.0))
-    yandex_provider = get_yandex_provider_name(env)
-    google_provider = get_google_provider_name(env)
-    allow_yandex_search_api = str(
-        env.get("ZMELOV_ALLOW_YANDEX_SEARCH_API") or ""
-    ).strip().lower() in {"1", "true", "yes"}
-    if yandex_provider == "yandex_search_api" and not allow_yandex_search_api:
-        yandex_provider = "xmlstock"
-    request_costs = []
-    for target in targets:
-        engine = str(target.get("search_engine") or "").lower()
-        provider = google_provider if engine == "google" else yandex_provider
-        if provider == "xmlstock":
-            price = (
-                float(settings.get("xmlstock_google_cost_per_1000_rub") or 0.0)
-                if engine == "google"
-                else float(settings.get("xmlstock_cost_per_1000_rub") or 0.0)
-            )
-            request_costs.append(max(0.0, price) / 1000.0)
-        else:
-            request_costs.append(0.0)
-    average_unit_cost = (
-        sum(request_costs) / len(request_costs) if request_costs else 0.0
-    )
-    if average_unit_cost <= 0:
-        calculated_limit = len(targets)
-    else:
-        cycle_budget = daily_budget / checks_per_day
-        # This is a fair planning estimate across the configured target mix.
-        # The per-request daily reservation below remains the hard spend guard,
-        # so a more expensive-than-average selected target can never overspend.
-        calculated_limit = min(
-            len(targets),
-            int((cycle_budget + 1e-9) / average_unit_cost),
-        )
-    return effective_cycle_request_limit(calculated_limit, env)
+    """Return all eligible targets; XMLstock balance is enforced by the provider."""
+    return effective_cycle_request_limit(len(targets), env)
 
 
 def estimate_xmlstock_cost(request_count: int, cost_per_1000_rub: float) -> float:
@@ -359,7 +304,6 @@ def _reserve_request(
     usage_date: str,
     is_xmlstock: bool,
     cost_per_request: float,
-    xmlstock_daily_budget_rub: float,
     google_provider: str | None = None,
     google_usage_period: str | None = None,
     google_request_limit: int = 0,
@@ -375,12 +319,10 @@ def _reserve_request(
             VALUES (?, 0, 0, 0)
             ON CONFLICT(usage_date) DO NOTHING
         """, (usage_date,))
-        row = conn.execute("""
-            SELECT requests_total, xmlstock_requests, estimated_cost_rub
-            FROM zmeelov_serp_scheduler_usage WHERE usage_date=? FOR UPDATE
+        conn.execute("""
+            SELECT usage_date FROM zmeelov_serp_scheduler_usage
+            WHERE usage_date=? FOR UPDATE
         """, (usage_date,)).fetchone()
-        requests_total = int(row["requests_total"] or 0)
-        spent = float(row["estimated_cost_rub"] or 0)
         if google_provider == "serpapi" and google_daily_request_limit > 0:
             daily_provider = f"{google_provider}_daily"
             conn.execute("""
@@ -408,8 +350,6 @@ def _reserve_request(
             """, (google_provider, google_usage_period)).fetchone()
             if int(google_row["requests_total"] or 0) >= google_request_limit:
                 return False, "google_provider_limit"
-        if is_xmlstock and spent + cost_per_request > xmlstock_daily_budget_rub + 1e-9:
-            return False, "xmlstock_daily_budget"
         conn.execute("""
             UPDATE zmeelov_serp_scheduler_usage
             SET requests_total=requests_total+1,
@@ -591,7 +531,6 @@ def run_scheduled_cycle(
         xmlstock_requests = 0
         estimated_cost = 0.0
         xmlstock_block_reason: str | None = None
-        xmlstock_budget_blocked = False
         google_blocked_providers: set[str] = set()
         notifications_created: list[dict[str, Any]] = []
 
@@ -699,17 +638,7 @@ def run_scheduled_cycle(
                     google_usage_period = usage_date[:7]
                     google_request_limit = settings["serpapi_monthly_request_limit"]
                     google_daily_request_limit = 8
-                # XMLstock is governed by the shared XMLstock daily budget below.
-            if is_xmlstock and xmlstock_budget_blocked:
-                results.append({
-                    "attempted": False,
-                    "status": "paused_by_limit",
-                    "reason": "xmlstock_daily_budget",
-                    "target_id": target["target_id"],
-                    "keyword": target["keyword"],
-                    "search_engine": engine,
-                })
-                continue
+                # XMLstock request availability is determined by the provider response.
             if is_xmlstock and xmlstock_block_reason:
                 results.append({
                     "attempted": False,
@@ -731,7 +660,6 @@ def run_scheduled_cycle(
                 usage_date=usage_date,
                 is_xmlstock=is_xmlstock,
                 cost_per_request=cost_per_request,
-                xmlstock_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
                 google_provider=google_provider,
                 google_usage_period=google_usage_period,
                 google_request_limit=google_request_limit,
@@ -782,15 +710,6 @@ def run_scheduled_cycle(
                         "event_id": event_id,
                         "event_type": cap_event_type,
                     })
-                if reason == "xmlstock_daily_budget":
-                    xmlstock_budget_blocked = True
-                    event_id = record_scheduler_notification(
-                        db_path, run_id=run_id, event_type="xmlstock_budget_reached",
-                        severity="warning",
-                        message="Достигнут дневной лимит расходов XMLstock; оставшиеся запросы Google и Яндекса приостановлены.",
-                        payload={"usage_date": usage_date, "daily_budget_rub": settings["xmlstock_daily_budget_rub"]},
-                    )
-                    notifications_created.append({"event_id": event_id, "event_type": "xmlstock_budget_reached"})
                 continue
 
             if is_xmlstock:
@@ -949,7 +868,7 @@ def run_scheduled_cycle(
         report["targets_selected"] = len(due)
         report["max_requests_per_cycle_effective"] = cycle_request_limit
         report["daily_limit_reached"] = False
-        report["xmlstock_budget_reached"] = xmlstock_budget_blocked
+        report["xmlstock_budget_reached"] = False  # Legacy report field; no internal XMLstock budget cap.
         report["checks_per_day"] = settings["checks_per_day"]
         from .budget_planner import calculate_monitoring_plan
         yandex_xmlstock_rate = (
@@ -964,7 +883,7 @@ def run_scheduled_cycle(
             targets, [], [], checks_per_day=settings["checks_per_day"],
             yandex_cost_per_1000_rub=yandex_xmlstock_rate,
             google_cost_per_1000_rub=google_xmlstock_rate,
-            approved_daily_budget_rub=settings["xmlstock_daily_budget_rub"],
+            approved_daily_budget_rub=None,
             assignments_available=False,
         )
         report["notifications_created"] = sum(1 for item in notifications_created if item.get("event_id"))
