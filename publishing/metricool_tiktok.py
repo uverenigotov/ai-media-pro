@@ -127,6 +127,7 @@ def build_tiktok_schedule_arguments(
     scheduled_at_utc: str,
     timezone_name: str,
     text: str,
+    title: str | None = None,
     media_urls: list[str],
     media_kind: str,
     auto_publish: bool = True,
@@ -140,6 +141,8 @@ def build_tiktok_schedule_arguments(
         raise MetricoolMCPError("Найденный инструмент Metricool не распознан как планирование публикаций.")
     if media_kind not in {"image", "video"} or not media_urls:
         raise ValueError("Не определён формат медиа для TikTok.")
+    if not str(title or text or "").strip():
+        raise ValueError("Для TikTok укажите заголовок или текст подписи.")
     if media_kind == "video" and len(media_urls) != 1:
         raise ValueError("В одной публикации TikTok разрешено только одно видео.")
     if media_kind == "image" and not 1 <= len(media_urls) <= MAX_TIKTOK_PHOTOS:
@@ -172,7 +175,7 @@ def build_tiktok_schedule_arguments(
                 "privacyOption": "PUBLIC_TO_EVERYONE",
                 "commercialContentThirdParty": False,
                 "commercialContentOwnBrand": False,
-                "title": "",
+                "title": str(title or text or "").strip(),
                 "autoAddMusic": False,
                 "photoCoverIndex": 0,
                 "isAigc": False,
