@@ -73,19 +73,43 @@ def handler(event, context):
         ))
         if authorized:
             from serp_monitor.seo_editorial import maybe_publish_due_article
-            result = maybe_publish_due_article(
-                os.environ,
-                force=True,
-                expected_slug=str(event.get("expected_slug") or "").strip() or None,
-            )
+            article_payload = event.get("article")
+            if article_payload is not None and not isinstance(article_payload, dict):
+                result = {"status": "invalid_request", "reason": "article_must_be_an_object"}
+            else:
+                encoded_image = str(event.get("image_base64") or "")
+                image_extension = str(event.get("image_extension") or "").lower()
+                try:
+                    if len(encoded_image) > 1_333_336:
+                        raise ValueError("image_payload_too_large")
+                    image_bytes = base64.b64decode(encoded_image, validate=True) if encoded_image else None
+                except (ValueError, TypeError):
+                    image_bytes = None
+                    result = {"status": "invalid_image", "reason": "invalid_base64_payload"}
+                else:
+                    try:
+                        result = maybe_publish_due_article(
+                            os.environ,
+                            force=True,
+                            expected_slug=str(event.get("expected_slug") or "").strip() or None,
+                            article_payload=article_payload,
+                            image_bytes=image_bytes,
+                            image_extension=image_extension,
+                        )
+                    except ValueError as exc:
+                        result = {"status": "invalid_article", "reason": str(exc)}
         else:
             result = {"status": "unauthorized", "reason": "manual_publish_not_authorized"}
 
         if raw_mode:
             return json.dumps(result, ensure_ascii=False)
 
-        status_code = 200 if result.get("status") in {"published", "verification_pending"} else (
-            401 if result.get("status") == "unauthorized" else 409
+        status_code = 200 if result.get("status") == "published" else (
+            202 if result.get("status") == "verification_pending" else (
+                401 if result.get("status") == "unauthorized" else (
+                    400 if result.get("status") in {"invalid_request", "invalid_article", "invalid_image"} else 409
+                )
+            )
         )
         return {
             "statusCode": status_code,
