@@ -624,6 +624,13 @@ def maybe_publish_due_article(
             return {"status": "invalid_image", "reason": "image_must_be_under_1mb"}
         if image_extension not in {"jpg", "png", "webp"}:
             return {"status": "invalid_image", "reason": "unsupported_image_type"}
+        signatures = {
+            "jpg": image_bytes.startswith(b"\\xff\\xd8\\xff"),
+            "png": image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+            "webp": image_bytes.startswith(b"RIFF") and image_bytes[8:12] == b"WEBP",
+        }
+        if not signatures.get(image_extension):
+            return {"status": "invalid_image", "reason": "file_signature_does_not_match_extension"}
     if article is None:
         return {"status": "queue_exhausted", "published_count": len(published_slugs)}
     if expected_slug and str(article["slug"]) != str(expected_slug):
@@ -702,7 +709,7 @@ def maybe_publish_due_article(
         if verified else False
     )
     return {
-        "status": "published" if verified and public_verified else "verification_pending",
+        "status": "published" if verified and public_verified and github_image_verified and public_image_verified else "verification_pending",
         "title": str(article["title"]),
         "keyword": str(article["keyword"]),
         "article_url": _article_url(str(article["slug"])),
