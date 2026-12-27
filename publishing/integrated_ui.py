@@ -41,6 +41,9 @@ from social_connector.vk_token_store import (
     is_vk_token_persistence_configured,
     load_vk_tokens as load_persisted_vk_tokens,
     save_vk_tokens as save_persisted_vk_tokens,
+    delete_vk_api_user_tokens as delete_persisted_vk_api_user_tokens,
+    load_vk_api_user_tokens as load_persisted_vk_api_user_tokens,
+    save_vk_api_user_tokens as save_persisted_vk_api_user_tokens,
 )
 from social_connector.vk import (
     clear_vk_id_tokens,
@@ -59,6 +62,14 @@ from social_connector.vk import (
     store_vk_id_pending_auth,
     store_vk_id_tokens,
     vk_id_user_info,
+)
+from social_connector.vk_api_oauth import (
+    consume_vk_api_pending_auth,
+    create_vk_api_authorization,
+    exchange_vk_api_code,
+    is_vk_api_oauth_configured,
+    store_vk_api_pending_auth,
+    verify_vk_api_user_token,
 )
 from publishing.video_transform import VIDEO_FORMATS, extract_video_thumbnail, transform_video
 from publishing.metricool_mcp import MetricoolMCPClient, MetricoolMCPError
@@ -204,26 +215,31 @@ def _vk_media_token_available(tokens: Any) -> bool:
 
 
 def _current_vk_media_access_token() -> str:
-    """Return a current VK ID media token, refreshing and persisting it when needed."""
-    token_key = "social_connector_vk_id_tokens"
-    profile_key = "social_connector_vk_id_profile"
-    active_tokens = st.session_state.get(token_key) or get_vk_id_tokens()
+    """Return the separately authorized VK API user token used by photo/video upload."""
+    token_key = "social_connector_vk_api_user_tokens"
+    profile_key = "social_connector_vk_api_user_profile"
+    active_tokens = st.session_state.get(token_key)
+    profile = st.session_state.get(profile_key)
+    if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
+        try:
+            persisted = load_persisted_vk_api_user_tokens("69001940")
+        except Exception as exc:
+            raise VkAdapterError(
+                "Не удалось загрузить пользовательскую авторизацию VK API из Neon. "
+                "Проверьте соединение и ключ шифрования."
+            ) from exc
+        if persisted:
+            active_tokens, profile = persisted
+            st.session_state[token_key] = active_tokens
+            st.session_state[profile_key] = profile
+            st.session_state["social_connector_vk_api_user_persistence_status"] = "loaded"
     if not isinstance(active_tokens, dict) or not active_tokens.get("access_token"):
         return ""
-    if float(active_tokens.get("expires_at") or 0) <= _time.time() + 120:
-        previous_scope = str(active_tokens.get("requested_scope") or active_tokens.get("scope") or "")
-        active_tokens = refresh_vk_id_tokens(
-            refresh_token=str(active_tokens.get("refresh_token") or ""),
-            device_id=str(active_tokens.get("device_id") or ""),
-            client_id=str(active_tokens.get("client_id") or ""),
-            redirect_uri=str(active_tokens.get("redirect_uri") or ""),
+    expires_at = float(active_tokens.get("expires_at") or 0)
+    if expires_at and expires_at <= _time.time() + 120:
+        raise VkAdapterError(
+            "Пользовательская авторизация VK API истекла. Переподключите VK API для загрузки фото и видео."
         )
-        active_tokens["requested_scope"] = previous_scope
-        profile = st.session_state.get(profile_key) or get_vk_id_cached_profile() or {}
-        store_vk_id_tokens(active_tokens, profile)
-        st.session_state[token_key] = active_tokens
-        if profile and is_vk_token_persistence_configured():
-            save_persisted_vk_tokens(profile["account_id"], active_tokens, profile)
     return str(active_tokens.get("access_token") or "")
 
 
@@ -1696,8 +1712,48 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
     vk_persistence_key = "social_connector_vk_id_persistence_status"
     callback_code = str(st.query_params.get("code") or "")
     callback_error = str(st.query_params.get("error") or "")
-    if callback_code or callback_error:
-        returned_state = str(st.query_params.get("state") or "")
+    returned_state = str(st.query_params.get("state") or "")
+    vk_api_callback = returned_state.startswith("vkapi_")
+    api_pending = consume_vk_api_pending_auth(returned_state) if (callback_code or callback_error) and vk_api_callback else None
+    if vk_api_callback and (callback_code or callback_error):
+        try:
+            if callback_error:
+                raise VkAdapterError("Авторизация VK API отменена или отклонена. Можно начать подключение заново.")
+            if not isinstance(api_pending, dict):
+                raise VkAdapterError("Запрос авторизации VK API истёк или уже использован. Начните подключение заново.")
+            api_tokens = exchange_vk_api_code(
+                code=callback_code,
+                state=returned_state,
+                expected_state=str(api_pending.get("state") or ""),
+                client_id=str(api_pending.get("client_id") or ""),
+                client_secret=str(api_pending.get("client_secret") or ""),
+                redirect_uri=str(api_pending.get("redirect_uri") or ""),
+            )
+            api_profile = verify_vk_api_user_token(api_tokens)
+            st.session_state["social_connector_vk_api_user_tokens"] = api_tokens
+            st.session_state["social_connector_vk_api_user_profile"] = api_profile
+            persistence_status = "not_configured"
+            if is_vk_token_persistence_configured():
+                try:
+                    save_persisted_vk_api_user_tokens(api_profile["account_id"], api_tokens, api_profile)
+                    persistence_status = "saved"
+                except Exception:
+                    persistence_status = "error"
+            st.session_state["social_connector_vk_api_user_persistence_status"] = persistence_status
+            st.success(
+                f"Пользовательский VK API подключён: {api_profile['account_name']} · ID {api_profile['account_id']}. "
+                + ("Токен зашифрованно сохранён в Neon." if persistence_status == "saved"
+                   else "Токен доступен в текущей сессии, но постоянное сохранение не подтверждено.")
+            )
+            if persistence_status == "error":
+                st.warning("VK API подключён, но сохранить токен в Neon не удалось. После перезапуска потребуется повторный вход.")
+        except VkAdapterError as exc:
+            st.session_state.pop("social_connector_vk_api_user_tokens", None)
+            st.session_state.pop("social_connector_vk_api_user_profile", None)
+            st.error(str(exc))
+        finally:
+            st.query_params.clear()
+    if (callback_code or callback_error) and not vk_api_callback:
         pending = consume_vk_id_pending_auth(returned_state)
         try:
             if callback_error:
@@ -1853,9 +1909,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
     st.markdown("#### Личный профиль VK")
     st.caption(
-        "Одна авторизация VK ID для профиля и загрузки фото/видео. "
-        "Запрашиваются только vkid.personal_info, photos и videos. "
-        "Публикация записи на стене сообщества по-прежнему выполняется отдельным токеном сообщества."
+        "VK ID подтверждает личный профиль. Для загрузки фото и видео используется отдельная "
+        "пользовательская авторизация VK API с правами photos и video. Публикация записи на стене "
+        "сообщества по-прежнему выполняется отдельным токеном сообщества."
     )
     if st.button("🔐 Подключить / переподключить VK ID", key="publishing_vk_id_start"):
         try:
@@ -1866,16 +1922,28 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             }
         except VkAdapterError as exc:
             st.error(str(exc))
-    active_media_tokens = st.session_state.get(vk_oauth_key) or get_vk_id_tokens()
+    active_media_tokens = st.session_state.get("social_connector_vk_api_user_tokens")
+    if not active_media_tokens:
+        try:
+            persisted_api_tokens = load_persisted_vk_api_user_tokens("69001940")
+            if persisted_api_tokens:
+                active_media_tokens, api_profile = persisted_api_tokens
+                st.session_state["social_connector_vk_api_user_tokens"] = active_media_tokens
+                st.session_state["social_connector_vk_api_user_profile"] = api_profile
+                st.session_state["social_connector_vk_api_user_persistence_status"] = "loaded"
+        except Exception as exc:
+            st.warning(f"Пользовательская авторизация VK API не загружена из Neon: {exc}")
     if _vk_media_token_available(active_media_tokens):
-        st.info("VK ID подключён. " + _vk_media_scope_status(active_media_tokens))
+        api_profile = st.session_state.get("social_connector_vk_api_user_profile") or {}
+        st.success(
+            f"VK API для медиа подключён: {api_profile.get('account_name') or 'профиль VK'} "
+            f"· ID {api_profile.get('account_id') or active_media_tokens.get('user_id') or '—'}."
+        )
         if st.button(
             "🧪 Проверить доступ VK к загрузке фото (без публикации)",
             key="publishing_vk_media_permission_check",
         ):
             try:
-                if not isinstance(active_media_tokens, dict) or not active_media_tokens.get("access_token"):
-                    raise VkAdapterError("Сначала подключите личный профиль VK ID.")
                 check_vk_wall_photo_upload_permission(
                     group_id=get_vk_community_id(),
                     user_token=str(active_media_tokens.get("access_token") or ""),
@@ -1887,7 +1955,10 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             except (VkAdapterError, ValueError) as exc:
                 st.error(f"Проверка загрузки фото не пройдена: {exc}")
     else:
-        st.caption("VK ID пока не подключён с необходимыми правами. Используйте одну кнопку выше.")
+        st.warning(
+            "VK ID сам по себе не подтверждает права на загрузку медиа. "
+            "Подключите отдельный пользовательский токен VK API ниже."
+        )
 
     pending_vk_auth = st.session_state.get(vk_pending_key)
     if isinstance(pending_vk_auth, dict) and pending_vk_auth.get("authorization_url"):
@@ -1977,6 +2048,61 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             "(точно, со слешем в конце). Токен вручную искать и вставлять не потребуется. "
             "Токен сообщества AI VK MEDIA настраивается отдельно."
         )
+
+    st.markdown("#### Пользовательская авторизация VK API · фото и видео")
+    st.caption(
+        "Это отдельный вход от имени вашего личного профиля VK. Он нужен методам photos.getWallUploadServer "
+        "и video.save. Токен сообщества здесь не используется; пароль VK приложение не запрашивает."
+    )
+    if not is_vk_api_oauth_configured():
+        st.warning(
+            "Не настроены реквизиты OAuth-приложения VK API. Добавьте в Streamlit Secrets "
+            "SOCIAL_CONNECTOR_VK_API_CLIENT_ID и SOCIAL_CONNECTOR_VK_API_CLIENT_SECRET. "
+            "Приложение должно поддерживать пользовательский VK API Authorization Code Flow "
+            "и иметь разрешения photos и video. Redirect URI: "
+            "https://ai-media-pro-integrated-publishing.streamlit.app/"
+        )
+    if st.button(
+        "🔐 Подключить VK API для загрузки фото и видео",
+        key="publishing_vk_api_user_start",
+        disabled=not is_vk_api_oauth_configured(),
+    ):
+        try:
+            api_auth_request = create_vk_api_authorization()
+            store_vk_api_pending_auth(api_auth_request)
+            st.session_state["social_connector_vk_api_pending"] = {
+                "authorization_url": api_auth_request["authorization_url"]
+            }
+        except VkAdapterError as exc:
+            st.error(str(exc))
+    api_pending_ui = st.session_state.get("social_connector_vk_api_pending")
+    if isinstance(api_pending_ui, dict) and api_pending_ui.get("authorization_url"):
+        st.link_button(
+            "Открыть VK и разрешить доступ к фото/видео",
+            str(api_pending_ui["authorization_url"]),
+            key="publishing_vk_api_user_authorize_link",
+        )
+        st.caption("После подтверждения VK вернёт вас в Publisher; токен будет проверен и сохранён в Neon.")
+    api_user_tokens = st.session_state.get("social_connector_vk_api_user_tokens")
+    api_user_profile = st.session_state.get("social_connector_vk_api_user_profile") or {}
+    if isinstance(api_user_tokens, dict) and api_user_tokens.get("access_token"):
+        st.success(
+            f"Пользовательский API-токен активен: {api_user_profile.get('account_name') or 'профиль VK'} "
+            f"· ID {api_user_profile.get('account_id') or api_user_tokens.get('user_id') or '—'}."
+        )
+        api_persistence = st.session_state.get("social_connector_vk_api_user_persistence_status", "memory")
+        if api_persistence in {"saved", "loaded"}:
+            st.caption("Зашифрованное хранение пользовательского API-токена в Neon подтверждено.")
+        elif api_persistence == "error":
+            st.warning("Токен работает только в текущей сессии: сохранение в Neon завершилось ошибкой.")
+        else:
+            st.info("Токен пока доступен только в текущей сессии.")
+        if st.button("Отключить пользовательскую авторизацию VK API", key="publishing_vk_api_user_disconnect"):
+            st.session_state.pop("social_connector_vk_api_user_tokens", None)
+            st.session_state.pop("social_connector_vk_api_user_profile", None)
+            st.session_state.pop("social_connector_vk_api_user_persistence_status", None)
+            delete_persisted_vk_api_user_tokens("69001940")
+            st.rerun()
 
     st.markdown("#### Права токена сообщества AI VK MEDIA")
     st.caption(
