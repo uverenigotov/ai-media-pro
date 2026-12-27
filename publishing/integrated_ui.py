@@ -94,6 +94,7 @@ from publishing.metricool_youtube import (
 from publishing.metricool_instagram import (
     build_instagram_schedule_arguments, find_instagram_brand,
     validate_instagram_brand_timezone, validate_instagram_media,
+    validate_instagram_media_set,
 )
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
@@ -282,6 +283,22 @@ def _clean_text(value: Any) -> str:
     if text.lower() in {"nan", "nat", "<na>"}:
         return ""
     return text
+
+
+def _job_carousel_media_keys(job: dict[str, Any]) -> list[str]:
+    """Read the ordered media group saved for Instagram/TikTok, preserving legacy jobs."""
+    payload = job.get("platform_payload") or {}
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = {}
+    if not isinstance(payload, dict):
+        return []
+    keys = payload.get("carousel_media_keys") or []
+    if not isinstance(keys, list):
+        return []
+    return [str(key) for key in keys if str(key or "").strip()]
 
 
 def _today_in_timezone(timezone_name: str, now: datetime | None = None) -> date:
@@ -1696,7 +1713,13 @@ def render_metricool_tiktok_job_controls(
             )
             for item in image_records
         }
-        default_keys = [str(primary["media_key"])]
+        saved_group_keys = _job_carousel_media_keys(job)
+        default_keys = [
+            key for key in (saved_group_keys or [str(primary["media_key"])])
+            if key in media_by_key and key in options
+        ]
+        if not default_keys:
+            default_keys = [str(primary["media_key"])]
         selected_keys = st.multiselect(
             "Фотографии для карусели TikTok (порядок можно менять)",
             options=options,
