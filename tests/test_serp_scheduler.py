@@ -4,14 +4,12 @@ import unittest
 from datetime import datetime, timezone
 
 from serp_monitor.scheduler import (
-    DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB,
     _slot_key,
-    estimate_xmlstock_cost,
     budget_limited_cycle_request_limit,
+    effective_cycle_request_limit,
     scheduler_settings,
     select_due_targets,
     select_due_target_groups,
-    effective_cycle_request_limit,
     xmlstock_stop_reason,
 )
 from serp_monitor.neon_history import _target_key
@@ -26,75 +24,35 @@ class SerpSchedulerTests(unittest.TestCase):
         self.assertEqual(morning_key, "2026-12-24-09")
         self.assertEqual(evening_key, "2026-12-24-21")
 
-    def test_default_settings_keep_two_daily_checks_and_existing_approved_budget(self):
+    def test_default_settings_keep_two_daily_checks_and_provider_limits(self):
         settings = scheduler_settings({})
         self.assertEqual(settings["checks_per_day"], 2)
         self.assertEqual(settings["serper_total_request_limit"], 0)
         self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
-        self.assertEqual(settings["xmlstock_daily_budget_rub"], DEFAULT_XMLSTOCK_DAILY_BUDGET_RUB)
+        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
+        self.assertEqual(settings["xmlstock_google_cost_per_1000_rub"], 25.0)
+        self.assertNotIn("xmlstock_daily_budget_rub", settings)
         self.assertNotIn("max_requests_per_day", settings)
         self.assertNotIn("max_requests_per_cycle", settings)
 
-    def test_cycle_limit_is_calculated_from_active_goals_and_budget(self):
+    def test_xmlstock_cost_estimates_are_informational_and_do_not_create_a_budget_cap(self):
+        targets = [
+            {"search_engine": "yandex" if index % 2 == 0 else "google"}
+            for index in range(24)
+        ]
         settings = scheduler_settings({
             "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
             "XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "20",
         })
-        targets = [
-            {"search_engine": "yandex" if index % 2 == 0 else "google"}
-            for index in range(24)
-        ]
-        self.assertEqual(settings["xmlstock_daily_budget_rub"], 0.10)
+        # XMLstock enforces balance and provider limits itself; scheduler does not
+        # throttle the cycle using a locally configured ruble budget.
+        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, {}), 24)
         self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
-        # Google defaults to a non-XMLstock provider here; only the Yandex half
-        # consumes XMLstock budget, while the paired target still occupies a cycle slot.
-        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, {}), 4)
-        higher_price = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "50"})
-        self.assertEqual(higher_price["xmlstock_cost_per_1000_rub"], 50.0)
 
-    def test_cycle_budget_changes_with_configured_check_frequency(self):
-        targets = [{"search_engine": "yandex"} for _ in range(24)]
-        twice_daily = scheduler_settings({
-            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
-            "ZMELOV_CHECKS_PER_DAY": "2",
-        })
-        once_daily = scheduler_settings({
-            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "0.10",
-            "ZMELOV_CHECKS_PER_DAY": "1",
-        })
-        self.assertEqual(budget_limited_cycle_request_limit(targets, twice_daily, {}), 2)
-        self.assertEqual(budget_limited_cycle_request_limit(targets, once_daily, {}), 4)
-
-    def test_cycle_budget_uses_target_mix_without_assuming_every_request_is_most_expensive(self):
-        targets = (
-            [{"search_engine": "yandex"} for _ in range(10)]
-            + [{"search_engine": "google"} for _ in range(10)]
-        )
-        settings = {
-            "checks_per_day": 1,
-            "xmlstock_daily_budget_rub": 0.10,
-            "xmlstock_cost_per_1000_rub": 25.0,
-            "xmlstock_google_cost_per_1000_rub": 0.0,
-        }
-        env = {
-            "YANDEX_SERP_PROVIDER": "xmlstock",
-            "GOOGLE_SERP_PROVIDER": "xmlstock",
-        }
-        self.assertEqual(budget_limited_cycle_request_limit(targets, settings, env), 8)
-
-    def test_budget_increase_requires_explicit_opt_in(self):
-        blocked = scheduler_settings({"ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "100"})
-        approved = scheduler_settings({
-            "ZMELOV_XMLSTOCK_DAILY_BUDGET_RUB": "1.20",
-            "ZMELOV_ALLOW_HIGHER_XMLSTOCK_BUDGET": "true",
-        })
-        self.assertEqual(blocked["xmlstock_daily_budget_rub"], 0.55)
-        self.assertEqual(approved["xmlstock_daily_budget_rub"], 1.20)
-        targets = [
-            {"search_engine": "yandex" if index % 2 == 0 else "google"}
-            for index in range(24)
-        ]
-        self.assertEqual(budget_limited_cycle_request_limit(targets, approved, {}), 24)
+    def test_cycle_limit_uses_serpapi_free_plan_pacing_only(self):
+        self.assertEqual(effective_cycle_request_limit(11, {"SERPAPI_API_KEY": "test"}), 8)
+        self.assertEqual(effective_cycle_request_limit(11, {"SERPER_API_KEY": "test"}), 11)
+        self.assertEqual(effective_cycle_request_limit(11, {}), 11)
 
     def test_competitor_alert_shift_threshold_is_configurable(self):
         self.assertEqual(scheduler_settings({})["competitor_alert_min_shift"], 3)
@@ -102,11 +60,6 @@ class SerpSchedulerTests(unittest.TestCase):
             scheduler_settings({"ZMELOV_COMPETITOR_ALERT_MIN_SHIFT": "1"})["competitor_alert_min_shift"],
             1,
         )
-
-    def test_serpapi_free_plan_uses_four_pairs_per_cycle(self):
-        self.assertEqual(effective_cycle_request_limit(11, {"SERPAPI_API_KEY": "test"}), 8)
-        self.assertEqual(effective_cycle_request_limit(11, {"SERPER_API_KEY": "test"}), 11)
-        self.assertEqual(effective_cycle_request_limit(11, {}), 11)
 
     def test_xmlstock_provider_errors_stop_remaining_yandex_requests(self):
         class XmlstockError(Exception):
@@ -126,14 +79,6 @@ class SerpSchedulerTests(unittest.TestCase):
         })
         self.assertEqual(settings["serper_total_request_limit"], 120)
         self.assertEqual(settings["serpapi_monthly_request_limit"], 250)
-
-    def test_cost_estimate_uses_cost_per_thousand(self):
-        self.assertEqual(estimate_xmlstock_cost(22, 25.0), 0.55)
-        self.assertEqual(estimate_xmlstock_cost(10, 25.0), 0.25)
-
-    def test_zero_unit_price_does_not_disable_cost_guard(self):
-        settings = scheduler_settings({"XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB": "0"})
-        self.assertEqual(settings["xmlstock_cost_per_1000_rub"], 25.0)
 
     def test_oldest_or_never_checked_targets_are_selected_first(self):
         targets = [
