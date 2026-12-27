@@ -3012,6 +3012,65 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 preview_media_type = str(selected_yandex_item.get("resolved_mime_type") or "")
             else:
                 selected_asset_id = asset_options.get(selected_asset_label)
+                if selected_asset_id:
+                    preview_asset = get_media_asset(main_db_file, selected_asset_id)
+                    if preview_asset:
+                        preview_media_bytes = read_media_asset(root, preview_asset)
+                        preview_media_name = str(preview_asset.get("original_name") or "")
+                        preview_media_type = _asset_media_type(preview_asset)
+        except (OSError, ValueError):
+            st.warning("Не удалось загрузить файл для предпросмотра. Остальные данные доступны.")
+        preview_model = build_publication_preview(
+            title=title,
+            caption=caption,
+            description=description,
+            platforms=selected_platforms,
+            media_name=preview_media_name,
+            media_type=preview_media_type,
+            scheduled_at=planned_at or "",
+            timezone_name=timezone_name,
+        )
+        render_publication_preview(preview_model, preview_media_bytes)
+        if uploaded_media_files and len(uploaded_media_files) > 1:
+            for index, upload in enumerate(uploaded_media_files[1:], start=2):
+                try:
+                    st.image(
+                        upload.getvalue(),
+                        caption=f"Фото {index}: {upload.name}",
+                        use_container_width=True,
+                    )
+                except Exception:
+                    st.caption(f"Фото {index} выбрано: {upload.name}")
+
+    if submitted:
+        if not title.strip() and not caption.strip():
+            st.error("Добавьте заголовок или текст публикации.")
+        elif not selected_platforms:
+            st.error("Выберите хотя бы одну площадку.")
+        elif len(uploaded_media_files) > 35:
+            st.error("За один раз можно загрузить не более 35 файлов.")
+        elif len(uploaded_media_files) > 1 and any(
+            Path(item.name).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+            or not _clean_text(getattr(item, "type", "")).lower().startswith("image/")
+            for item in uploaded_media_files
+        ):
+            st.error("Для карусели выберите только JPG, PNG или WEBP. Видео загружается отдельно.")
+        elif schedule_mode == "Запланировать" and not planned_at:
+            st.error("Проверьте часовой пояс, дату и время.")
+        elif (
+            schedule_mode == "Запланировать"
+            and datetime.fromisoformat(planned_at) <= datetime.now(timezone.utc)
+        ):
+            st.error("Дата и время публикации должны быть в будущем.")
+        else:
+            media_key = None
+            media = None
+            source_media = None
+            asset_id = None
+            source_media_key = None
+            output_format = None
+            try:
+                selected_asset_id = asset_options.get(selected_asset_label)
                 source_media_records: list[dict[str, Any]] = []
                 carousel_media_keys: list[str] = []
                 if uploaded_media_files:
