@@ -1751,13 +1751,23 @@ def render_metricool_tiktok_job_controls(
     if primary_mime.startswith("video/"):
         selected_media = [primary]
         st.caption("Формат TikTok: одно видео.")
-    elif primary_mime in {"image/jpeg", "image/webp"}:
+    elif primary_mime.startswith("image/"):
         image_records = [
             item for item in all_media
             if str(item.get("mime_type") or "").lower() in {"image/jpeg", "image/webp"}
             and int(item.get("size_bytes") or 0) <= 20 * 1024 * 1024
         ]
         options = [str(item["media_key"]) for item in image_records]
+        if not options:
+            st.warning("Для фотокарусели TikTok нужны JPG или WEBP до 20 МБ. Добавьте совместимые изображения.")
+            return
+        saved_group_keys = _job_carousel_media_keys(job)
+        default_keys = [
+            key for key in (saved_group_keys or [str(primary["media_key"])])
+            if key in options
+        ][:35]
+        if not default_keys:
+            default_keys = [str(primary["media_key"])] if str(primary["media_key"]) in options else [options[0]]
         labels = {
             str(item["media_key"]): (
                 f"{item.get('original_name') or 'Изображение'} · "
@@ -1771,8 +1781,7 @@ def render_metricool_tiktok_job_controls(
             if key in media_by_key and key in options
         ]
         if not default_keys:
-            default_keys = [str(primary["media_key"])]
-        selected_keys = st.multiselect(
+            selected_keys = st.multiselect(
             "Фотографии для карусели TikTok (порядок можно менять)",
             options=options,
             default=default_keys,
