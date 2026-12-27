@@ -162,8 +162,7 @@ def render_editorial_publishing(st: Any) -> None:
         key="zmeelov_editorial_source",
     )
     article_payload = None
-    image_bytes = None
-    image_extension = ""
+    image_assets: list[dict[str, Any]] = []
     image_url = ""
     valid_for_publish = True
 
@@ -193,22 +192,30 @@ def render_editorial_publishing(st: Any) -> None:
             "Примечание в конце статьи (необязательно)",
             key="zmeelov_custom_note",
         )
-        upload = st.file_uploader(
-            "Обложка статьи (JPG, PNG или WebP, до 1 МБ)",
+        uploads = st.file_uploader(
+            "Обложка и изображения в статье (до 3 файлов, общий размер до 1 МБ)",
             type=["jpg", "jpeg", "png", "webp"],
+            accept_multiple_files=True,
             key="zmeelov_custom_cover",
         )
-        if upload is not None:
-            image_bytes = upload.getvalue()
+        if len(uploads or []) > 3:
+            st.error("Можно загрузить не более трёх изображений: обложку и два изображения в статье.")
+            valid_for_publish = False
+        total_size = 0
+        for index, upload in enumerate((uploads or [])[:3], start=1):
+            raw_image = upload.getvalue()
+            total_size += len(raw_image)
             suffix = str(getattr(upload, "name", "")).rsplit(".", 1)[-1].lower()
-            image_extension = "jpg" if suffix in {"jpg", "jpeg"} else suffix
-            if len(image_bytes) > 1_000_000:
-                st.error("Файл больше 1 МБ. Уменьши изображение перед загрузкой.")
-                valid_for_publish = False
-                image_bytes = None
-            else:
-                st.image(image_bytes, caption="Предпросмотр обложки", use_container_width=True)
-                image_url = NEWS_URL + "images/" + slug.strip().lower() + "." + image_extension
+            extension = "jpg" if suffix in {"jpg", "jpeg"} else suffix
+            image_assets.append({"bytes": raw_image, "extension": extension})
+            st.image(raw_image, caption="Обложка" if index == 1 else f"Изображение в статье {index - 1}", use_container_width=True)
+        if total_size > 1_000_000:
+            st.error("Общий размер изображений превышает 1 МБ. Уменьши файлы перед загрузкой.")
+            valid_for_publish = False
+            image_assets = []
+        if image_assets and slug.strip():
+            first = image_assets[0]
+            image_url = NEWS_URL + "images/" + slug.strip().lower() + "." + first["extension"]
         paragraphs = [" ".join(part.split()) for part in body.split("\n\n") if part.strip()]
         article_payload = {
             "title": title.strip(),
@@ -228,8 +235,6 @@ def render_editorial_publishing(st: Any) -> None:
             st.caption("SEO-описание: " + _seo_description({"description": description.strip()}))
         if slug.strip():
             st.caption("SEO-адрес: " + NEWS_URL + slug.strip().lower() + ".html")
-        if image_bytes:
-            st.image(image_bytes, use_container_width=True)
         if paragraphs:
             st.markdown(paragraphs[0])
             for paragraph in paragraphs[1:]:
@@ -239,9 +244,6 @@ def render_editorial_publishing(st: Any) -> None:
             valid_for_publish = False
         if slug.strip() and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug.strip().lower()):
             st.warning("В URL допустимы только латинские буквы, цифры и дефисы.")
-            valid_for_publish = False
-        if image_bytes is not None and image_extension not in {"jpg", "png", "webp"}:
-            st.warning("Формат обложки не поддерживается.")
             valid_for_publish = False
     else:
         published_slugs = {
@@ -295,8 +297,10 @@ def render_editorial_publishing(st: Any) -> None:
             "manual_key": publish_key,
             "expected_slug": expected_slug,
             "article": article_payload,
-            "image_base64": base64.b64encode(image_bytes).decode("ascii") if image_bytes else "",
-            "image_extension": image_extension,
+            "images_base64": [
+                {"content": base64.b64encode(item["bytes"]).decode("ascii"), "extension": item["extension"]}
+                for item in image_assets
+            ],
         }
         payload = json.dumps(payload_data, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
