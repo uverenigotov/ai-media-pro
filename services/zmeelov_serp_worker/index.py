@@ -77,14 +77,24 @@ def handler(event, context):
             if article_payload is not None and not isinstance(article_payload, dict):
                 result = {"status": "invalid_request", "reason": "article_must_be_an_object"}
             else:
-                encoded_image = str(event.get("image_base64") or "")
-                image_extension = str(event.get("image_extension") or "").lower()
+                encoded_images = event.get("images_base64") or []
                 try:
-                    if len(encoded_image) > 1_333_336:
+                    if not isinstance(encoded_images, list) or len(encoded_images) > 3:
+                        raise ValueError("invalid_image_list")
+                    if sum(len(str(item.get("content") or "")) for item in encoded_images if isinstance(item, dict)) > 1_333_336:
                         raise ValueError("image_payload_too_large")
-                    image_bytes = base64.b64decode(encoded_image, validate=True) if encoded_image else None
+                    image_assets = []
+                    for item in encoded_images:
+                        if not isinstance(item, dict):
+                            raise ValueError("invalid_image_item")
+                        encoded = str(item.get("content") or "")
+                        raw = base64.b64decode(encoded, validate=True)
+                        image_assets.append({
+                            "bytes": raw,
+                            "extension": str(item.get("extension") or "").lower(),
+                        })
                 except (ValueError, TypeError):
-                    image_bytes = None
+                    image_assets = None
                     result = {"status": "invalid_image", "reason": "invalid_base64_payload"}
                 else:
                     try:
@@ -93,11 +103,11 @@ def handler(event, context):
                             force=True,
                             expected_slug=str(event.get("expected_slug") or "").strip() or None,
                             article_payload=article_payload,
-                            image_bytes=image_bytes,
-                            image_extension=image_extension,
+                            image_assets=image_assets,
                         )
                     except ValueError as exc:
                         result = {"status": "invalid_article", "reason": str(exc)}
+
         else:
             result = {"status": "unauthorized", "reason": "manual_publish_not_authorized"}
 
