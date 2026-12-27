@@ -7,6 +7,7 @@ from publishing.metricool_instagram import (
     find_instagram_brand,
     validate_instagram_brand_timezone,
     validate_instagram_media,
+    validate_instagram_media_set,
 )
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
@@ -72,6 +73,49 @@ class MetricoolInstagramTests(unittest.TestCase):
             "dateTime": "2026-12-13T03:35:00",
             "timezone": "Europe/Moscow",
         })
+
+    def test_builds_instagram_carousel_with_ordered_media_urls(self):
+        urls = [
+            "https://media.example.com/first.jpg",
+            "https://media.example.com/second.jpg",
+            "https://media.example.com/third.jpg",
+        ]
+        args = build_instagram_schedule_arguments(
+            self.tool, self.brand,
+            scheduled_at_utc="2026-12-13T00:35:00+00:00",
+            timezone_name="Europe/Moscow",
+            text="Карусель для Instagram",
+            media_url=urls,
+            media_kind="image",
+        )
+        info = json.loads(args["info"])
+        self.assertEqual(info["media"], urls)
+        self.assertEqual(info["providers"][0]["instagramData"]["type"], "POST")
+
+    def test_instagram_media_set_accepts_multiple_images_and_rejects_video_carousel(self):
+        from io import BytesIO
+        from PIL import Image
+
+        images = []
+        for color in ((10, 20, 30), (40, 50, 60), (70, 80, 90)):
+            stream = BytesIO()
+            Image.new("RGB", (320, 320), color).save(stream, format="JPEG")
+            images.append((stream.getvalue(), "image/jpeg"))
+        self.assertEqual(validate_instagram_media_set(images), "image")
+        with self.assertRaisesRegex(ValueError, "несколько изображений"):
+            validate_instagram_media_set(images[:2] + [(bytes.fromhex("0000001866747970"), "video/mp4")])
+
+    def test_instagram_carousel_rejects_more_than_ten_urls(self):
+        urls = [f"https://media.example.com/{index}.jpg" for index in range(11)]
+        with self.assertRaisesRegex(ValueError, "не более 10"):
+            build_instagram_schedule_arguments(
+                self.tool, self.brand,
+                scheduled_at_utc="2026-12-13T00:35:00+00:00",
+                timezone_name="Europe/Moscow",
+                text="Тест",
+                media_url=urls,
+                media_kind="image",
+            )
 
     def test_video_is_scheduled_as_reel_not_facebook_post(self):
         args = build_instagram_schedule_arguments(

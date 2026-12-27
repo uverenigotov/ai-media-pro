@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from publishing.metricool_mcp import MCPTool, MetricoolMCPError
 
+MAX_INSTAGRAM_CAROUSEL_ITEMS = 10
+
 
 def _normal(value: str) -> str:
     return "".join(ch for ch in str(value).casefold() if ch.isalnum())
@@ -108,6 +110,20 @@ def validate_instagram_media(data: bytes, mime_type: str) -> str:
     raise ValueError("Для Instagram поддерживаются JPG, PNG, WEBP, MP4 и MOV.")
 
 
+def validate_instagram_media_set(media_items: list[tuple[bytes, str]]) -> str:
+    """Validate a single image/video or an image-only carousel of up to ten items."""
+    if not media_items:
+        raise ValueError("Для публикации Instagram добавьте изображение или видео.")
+    if len(media_items) > MAX_INSTAGRAM_CAROUSEL_ITEMS:
+        raise ValueError("Карусель Instagram может содержать не более 10 изображений или видео.")
+    kinds = [validate_instagram_media(data, mime_type) for data, mime_type in media_items]
+    if len(kinds) > 1 and any(kind != "image" for kind in kinds):
+        raise ValueError("В этой версии карусель Instagram поддерживает несколько изображений; видео оставлено отдельной публикацией Reel.")
+    if len(set(kinds)) != 1:
+        raise ValueError("Не удалось определить единый формат вложений Instagram.")
+    return kinds[0]
+
+
 def _local_datetime(scheduled_at_utc: str, timezone_name: str) -> str:
     try:
         zone = ZoneInfo(timezone_name)
@@ -126,7 +142,7 @@ def build_instagram_schedule_arguments(
     scheduled_at_utc: str,
     timezone_name: str,
     text: str,
-    media_url: str,
+    media_url: str | list[str],
     media_kind: str,
 ) -> dict[str, Any]:
     """Build the current Metricool MCP createScheduledPost info payload safely."""
@@ -139,10 +155,18 @@ def build_instagram_schedule_arguments(
     kind = str(media_kind or "").casefold()
     if kind not in {"image", "video"}:
         raise ValueError("Для Instagram неизвестный тип медиа.")
-    url = str(media_url or "").strip()
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
+    raw_urls = [media_url] if isinstance(media_url, str) else list(media_url or [])
+    urls = [str(item or "").strip() for item in raw_urls]
+    if not urls:
+        raise ValueError("Для Instagram не переданы ссылки на вложения.")
+    if kind == "video" and len(urls) != 1:
+        raise ValueError("Видео Instagram публикуется отдельным Reel; несколько видео в одной публикации не поддерживаются.")
+    if kind == "image" and len(urls) > MAX_INSTAGRAM_CAROUSEL_ITEMS:
+        raise ValueError("Карусель Instagram может содержать не более 10 изображений.")
+    for url in urls:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Для Metricool разрешены только прямые HTTPS-ссылки на вложения.")
     brand_id = _brand_id(brand)
     local_date = _local_datetime(scheduled_at_utc, timezone_name)
     local_publication_time = datetime.fromisoformat(local_date).replace(tzinfo=None)
@@ -151,7 +175,7 @@ def build_instagram_schedule_arguments(
         "descendants": [],
         "draft": False,
         "hasNotReadNotes": False,
-        "media": [url],
+        "media": urls,
         "providers": [{
             "network": "instagram",
             "instagramData": {

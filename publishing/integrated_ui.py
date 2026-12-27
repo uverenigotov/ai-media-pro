@@ -94,6 +94,7 @@ from publishing.metricool_youtube import (
 from publishing.metricool_instagram import (
     build_instagram_schedule_arguments, find_instagram_brand,
     validate_instagram_brand_timezone, validate_instagram_media,
+    validate_instagram_media_set,
 )
 from publishing.metricool_store import (
     MetricoolStoreError, complete_gbp_schedule, get_gbp_schedule,
@@ -282,6 +283,22 @@ def _clean_text(value: Any) -> str:
     if text.lower() in {"nan", "nat", "<na>"}:
         return ""
     return text
+
+
+def _job_carousel_media_keys(job: dict[str, Any]) -> list[str]:
+    """Read the ordered media group saved for Instagram/TikTok, preserving legacy jobs."""
+    payload = job.get("platform_payload") or {}
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = {}
+    if not isinstance(payload, dict):
+        return []
+    keys = payload.get("carousel_media_keys") or []
+    if not isinstance(keys, list):
+        return []
+    return [str(key) for key in keys if str(key or "").strip()]
 
 
 def _today_in_timezone(timezone_name: str, now: datetime | None = None) -> date:
@@ -1453,25 +1470,71 @@ def render_metricool_instagram_job_controls(
         st.caption("Для отправки в Instagram сначала сохраните задание как запланированное.")
         return
 
-    media_record = None
-    if job.get("media_key"):
-        media_record = next(
-            (
-                item for item in list_media(db_path)
-                if str(item.get("media_key")) == str(job.get("media_key"))
-            ),
-            None,
-        )
-    if not media_record:
+    all_media = list_media(db_path)
+    media_by_key = {
+        str(item.get("media_key")): item
+        for item in all_media if item.get("media_key")
+    }
+    primary = media_by_key.get(str(job.get("media_key") or ""))
+    if not primary:
         st.warning("Для публикации Instagram добавьте изображение или видео.")
         return
 
-    media_mime = str(media_record.get("mime_type") or "").lower()
-    media_size = int(media_record.get("size_bytes") or 0)
-    if media_size <= 0 or media_size > 100 * 1024 * 1024:
-        st.warning("Файл Instagram должен быть ненулевого размера и не превышать 100 МБ.")
+    primary_mime = str(primary.get("mime_type") or "").lower()
+    if primary_mime.startswith("image/"):
+        image_records = [
+            item for item in all_media
+            if str(item.get("mime_type") or "").lower()
+            in {"image/jpeg", "image/png", "image/webp"}
+            and 0 < int(item.get("size_bytes") or 0) <= 100 * 1024 * 1024
+        ]
+        options = [str(item["media_key"]) for item in image_records]
+        saved_group_keys = _job_carousel_media_keys(job)
+        default_keys = [
+            key for key in (saved_group_keys or [str(primary["media_key"])])
+            if key in media_by_key and key in options
+        ][:10]
+        if not default_keys:
+            default_keys = (
+                [str(primary["media_key"])]
+                if str(primary["media_key"]) in options
+                else options[:1]
+            )
+        if not default_keys:
+            st.warning("Для Instagram выберите JPG, PNG или WEBP.")
+            return
+        labels = {
+            str(item["media_key"]): (
+                f"{item.get('original_name') or 'Изображение'} · "
+                f"{int(item.get('size_bytes') or 0) / (1024 * 1024):.1f} МБ"
+            )
+            for item in image_records
+        }
+        selected_keys = st.multiselect(
+            "Фотографии для публикации Instagram (порядок можно менять)",
+            options=options,
+            default=default_keys,
+            format_func=lambda key: labels.get(key, key),
+            max_selections=10,
+            key=f"metricool_instagram_media_{job_id}",
+            help="До 10 JPG, PNG или WEBP. Порядок выбранных файлов соответствует порядку слайдов карусели.",
+        )
+        if not selected_keys:
+            st.warning("Выберите хотя бы одно изображение для публикации Instagram.")
+            return
+        selected_media = [media_by_key[key] for key in selected_keys if key in media_by_key]
+    else:
+        selected_media = [primary]
+
+    media_mimes = [str(item.get("mime_type") or "").lower() for item in selected_media]
+    media_sizes = [int(item.get("size_bytes") or 0) for item in selected_media]
+    if any(size <= 0 or size > 100 * 1024 * 1024 for size in media_sizes):
+        st.warning("Каждый файл Instagram должен быть ненулевого размера и не превышать 100 МБ.")
         return
-    if media_mime not in {"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"}:
+    if len(selected_media) > 1 and any(not mime.startswith("image/") for mime in media_mimes):
+        st.warning("Карусель Instagram в Publisher сейчас поддерживает несколько изображений. Видео публикуется отдельно как Reel.")
+        return
+    if any(mime not in {"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"} for mime in media_mimes):
         st.warning("Для Instagram поддерживаются JPG, PNG, WEBP, MP4 и MOV.")
         return
 
@@ -1515,24 +1578,31 @@ def render_metricool_instagram_job_controls(
         return
 
     st.caption(
-        "Будет создана только одна публикация Instagram. Facebook отдельно не отправляется: "
-        "при включённом кросспостинге Meta он получит копию из Instagram."
+        "Будет создана одна публикация Instagram. Несколько выбранных изображений "
+        "пойдут в одну карусель; одиночное видео публикуется как Reel."
     )
     with st.expander("Предпросмотр Instagram", expanded=True):
         st.text(post_text or "Без подписи")
         st.caption(
-            f"{'Видео (Reel)' if media_mime.startswith('video/') else 'Изображение (публикация ленты)'}: "
-            f"{media_record.get('original_name') or 'медиа'} · {media_mime} · "
-            f"{media_size / (1024 * 1024):.2f} МБ"
+            f"{'Карусель' if len(selected_media) > 1 else 'Видео (Reel)' if media_mimes[0].startswith('video/') else 'Изображение'} · "
+            f"{len(selected_media)} файл(ов)"
         )
-        try:
-            with materialize_media(media_dir, media_record) as preview_path:
-                if media_mime.startswith("video/"):
-                    st.video(str(preview_path))
-                else:
-                    st.image(str(preview_path), use_container_width=True)
-        except (OSError, StorageAdapterError):
-            st.caption("Предпросмотр файла сейчас недоступен.")
+        for media_record in selected_media:
+            media_mime = str(media_record.get("mime_type") or "").lower()
+            try:
+                with materialize_media(media_dir, media_record) as preview_path:
+                    if media_mime.startswith("video/"):
+                        st.video(str(preview_path))
+                    else:
+                        st.image(
+                            str(preview_path),
+                            caption=str(media_record.get("original_name") or "Фото"),
+                            use_container_width=True,
+                        )
+            except (OSError, StorageAdapterError):
+                st.caption(
+                    f"Предпросмотр недоступен: {media_record.get('original_name') or 'медиа'}"
+                )
         st.caption(
             f"Время UTC: {scheduled_at_utc} · часовой пояс задания: "
             f"{job.get('timezone_name') or default_timezone}"
@@ -1554,17 +1624,23 @@ def render_metricool_instagram_job_controls(
             timezone_name = str(job.get("timezone_name") or default_timezone)
             validate_instagram_brand_timezone(brand, timezone_name)
             schedule_tool = find_scheduling_tool(client.list_tools())
-            with materialize_media(media_dir, media_record) as media_path:
-                media_bytes = media_path.read_bytes()
-            media_kind = validate_instagram_media(media_bytes, media_mime)
-            media_url = get_metricool_media_url(media_dir, media_record)
+            media_bytes: list[tuple[bytes, str]] = []
+            media_urls: list[str] = []
+            for item in selected_media:
+                with materialize_media(media_dir, item) as media_path:
+                    media_bytes.append((
+                        media_path.read_bytes(),
+                        str(item.get("mime_type") or "").lower(),
+                    ))
+                media_urls.append(get_metricool_media_url(media_dir, item))
+            media_kind = validate_instagram_media_set(media_bytes)
             arguments = build_instagram_schedule_arguments(
                 schedule_tool,
                 brand,
                 scheduled_at_utc=scheduled_at_utc,
                 timezone_name=timezone_name,
                 text=post_text,
-                media_url=media_url,
+                media_url=media_urls,
                 media_kind=media_kind,
             )
             fingerprint = request_fingerprint(
@@ -1572,7 +1648,7 @@ def render_metricool_instagram_job_controls(
                 brand_identifier(brand),
                 scheduled_at_utc,
                 post_text,
-                str(media_record.get("sha256") or ""),
+                "|".join(str(item.get("sha256") or "") for item in selected_media),
             )
             scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
             if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
@@ -1682,13 +1758,23 @@ def render_metricool_tiktok_job_controls(
     if primary_mime.startswith("video/"):
         selected_media = [primary]
         st.caption("Формат TikTok: одно видео.")
-    elif primary_mime in {"image/jpeg", "image/webp"}:
+    elif primary_mime.startswith("image/"):
         image_records = [
             item for item in all_media
             if str(item.get("mime_type") or "").lower() in {"image/jpeg", "image/webp"}
             and int(item.get("size_bytes") or 0) <= 20 * 1024 * 1024
         ]
         options = [str(item["media_key"]) for item in image_records]
+        if not options:
+            st.warning("Для фотокарусели TikTok нужны JPG или WEBP до 20 МБ. Добавьте совместимые изображения.")
+            return
+        saved_group_keys = _job_carousel_media_keys(job)
+        default_keys = [
+            key for key in (saved_group_keys or [str(primary["media_key"])])
+            if key in options
+        ][:35]
+        if not default_keys:
+            default_keys = [str(primary["media_key"])] if str(primary["media_key"]) in options else [options[0]]
         labels = {
             str(item["media_key"]): (
                 f"{item.get('original_name') or 'Изображение'} · "
@@ -1696,7 +1782,6 @@ def render_metricool_tiktok_job_controls(
             )
             for item in image_records
         }
-        default_keys = [str(primary["media_key"])]
         selected_keys = st.multiselect(
             "Фотографии для карусели TikTok (порядок можно менять)",
             options=options,
@@ -2776,40 +2861,52 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             except Exception:
                 st.caption("Файл выбран, но его предпросмотр сейчас недоступен.")
     uploaded_media = st.file_uploader(
-        "Или загрузить файл с компьютера (JPG, PNG, WEBP, GIF, MP4, MOV, AVI)",
+        "Или загрузить фотографии с компьютера (можно выбрать сразу несколько JPG/PNG/WEBP)",
         type=["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "avi"],
+        accept_multiple_files=True,
         key=f"pub_upload_{post_key}",
-        help="Файл с компьютера будет сохранён в медиатеке Publisher. Для Google Business доступны JPG/PNG и короткие MP4/MOV/GIF; локальный файл при подтверждении копируется в приватную папку Яндекс.Диска для передачи в Metricool.",
+        help="Выберите сразу несколько фотографий — они сохранятся отдельными файлами и войдут в одну карусель Instagram/TikTok. Для одиночного видео сохраняется прежний сценарий.",
     )
+    uploaded_media_files = list(uploaded_media or [])
+    if uploaded_media_files:
+        if len(uploaded_media_files) > 35:
+            st.error("За один раз можно загрузить не более 35 файлов.")
+        elif len(uploaded_media_files) > 1 and any(
+            not (
+                _clean_text(getattr(item, "type", "")).lower().startswith("image/")
+                or Path(item.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+            )
+            for item in uploaded_media_files
+        ):
+            st.error("Для карусели выберите только изображения. Видео загружается отдельно.")
+        st.info(f"Выбрано файлов: **{len(uploaded_media_files)}**. Порядок в списке — порядок первоначальной загрузки.")
+        for index, upload in enumerate(uploaded_media_files, start=1):
+            upload_size = int(getattr(upload, "size", 0) or len(upload.getvalue()))
+            upload_mime = _clean_text(getattr(upload, "type", "")).lower()
+            st.caption(
+                f"{index}. {upload.name} · {upload_size / (1024 * 1024):.2f} МБ"
+            )
+            if upload_mime.startswith("image/") or Path(upload.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+                try:
+                    st.image(upload.getvalue(), caption=f"Фото {index}: {upload.name}", use_container_width=True)
+                except Exception:
+                    st.caption(f"Фото {index} выбрано; предпросмотр пока недоступен.")
+            elif upload_mime.startswith("video/") or Path(upload.name).suffix.lower() in {".mp4", ".mov", ".avi"}:
+                try:
+                    import tempfile
 
-    if uploaded_media is not None:
-        upload_size = int(getattr(uploaded_media, "size", 0) or len(uploaded_media.getvalue()))
-        upload_mime = _clean_text(getattr(uploaded_media, "type", "")).lower()
-        st.info(
-            f"Файл выбран и готов к сохранению: **{uploaded_media.name}** · "
-            f"{upload_size / (1024 * 1024):.2f} МБ"
-        )
-        if upload_mime.startswith("video/") or Path(uploaded_media.name).suffix.lower() in {".mp4", ".mov", ".avi"}:
-            try:
-                import tempfile
-
-                with tempfile.TemporaryDirectory(prefix="aimp-upload-preview-") as preview_dir:
-                    source_preview = Path(preview_dir) / Path(uploaded_media.name).name
-                    poster_preview = Path(preview_dir) / "video-poster.jpg"
-                    source_preview.write_bytes(uploaded_media.getvalue())
-                    extract_video_thumbnail(source_preview, poster_preview)
-                    st.image(
-                        poster_preview.read_bytes(),
-                        caption="Кадр из выбранного видео · файл будет сохранён целиком",
-                        use_container_width=True,
-                    )
-            except Exception as exc:
-                st.caption(f"Видео выбрано ({upload_size / (1024 * 1024):.2f} МБ); кадр предпросмотра пока недоступен: {exc}")
-        elif upload_mime.startswith("image/") or Path(uploaded_media.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
-            try:
-                st.image(uploaded_media.getvalue(), caption="Выбранное изображение", use_container_width=True)
-            except Exception:
-                st.caption("Изображение выбрано; его предпросмотр пока недоступен.")
+                    with tempfile.TemporaryDirectory(prefix="aimp-upload-preview-") as preview_dir:
+                        source_preview = Path(preview_dir) / Path(upload.name).name
+                        poster_preview = Path(preview_dir) / "video-poster.jpg"
+                        source_preview.write_bytes(upload.getvalue())
+                        extract_video_thumbnail(source_preview, poster_preview)
+                        st.image(
+                            poster_preview.read_bytes(),
+                            caption=f"Кадр из видео {index}: {upload.name}",
+                            use_container_width=True,
+                        )
+                except Exception as exc:
+                    st.caption(f"Видео выбрано; кадр предпросмотра пока недоступен: {exc}")
 
     yandex_options: dict[str, dict[str, Any] | None] = {"— Не выбирать файл с Яндекс.Диска —": None}
     for item in yandex_media_files:
@@ -2909,10 +3006,11 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
         preview_media_name = ""
         preview_media_type = ""
         try:
-            if uploaded_media is not None:
-                preview_media_bytes = uploaded_media.getvalue()
-                preview_media_name = uploaded_media.name
-                preview_media_type = uploaded_media.type or ""
+            if uploaded_media_files:
+                first_upload = uploaded_media_files[0]
+                preview_media_bytes = first_upload.getvalue()
+                preview_media_name = first_upload.name
+                preview_media_type = first_upload.type or ""
             elif selected_yandex_item:
                 preview_record = import_remote_media(str(selected_yandex_item["path"]))
                 with materialize_media(media_dir, preview_record) as preview_path:
@@ -2940,12 +3038,30 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             timezone_name=timezone_name,
         )
         render_publication_preview(preview_model, preview_media_bytes)
+        if uploaded_media_files and len(uploaded_media_files) > 1:
+            for index, upload in enumerate(uploaded_media_files[1:], start=2):
+                try:
+                    st.image(
+                        upload.getvalue(),
+                        caption=f"Фото {index}: {upload.name}",
+                        use_container_width=True,
+                    )
+                except Exception:
+                    st.caption(f"Фото {index} выбрано: {upload.name}")
 
     if submitted:
         if not title.strip() and not caption.strip():
             st.error("Добавьте заголовок или текст публикации.")
         elif not selected_platforms:
             st.error("Выберите хотя бы одну площадку.")
+        elif len(uploaded_media_files) > 35:
+            st.error("За один раз можно загрузить не более 35 файлов.")
+        elif len(uploaded_media_files) > 1 and any(
+            Path(item.name).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+            or not _clean_text(getattr(item, "type", "")).lower().startswith("image/")
+            for item in uploaded_media_files
+        ):
+            st.error("Для карусели выберите только JPG, PNG или WEBP. Видео загружается отдельно.")
         elif schedule_mode == "Запланировать" and not planned_at:
             st.error("Проверьте часовой пояс, дату и время.")
         elif (
@@ -2962,8 +3078,32 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             output_format = None
             try:
                 selected_asset_id = asset_options.get(selected_asset_label)
-                if uploaded_media is not None:
-                    source_media = save_upload(uploaded_media, uploaded_media.name, media_dir)
+                source_media_records: list[dict[str, Any]] = []
+                carousel_media_keys: list[str] = []
+                if uploaded_media_files:
+                    for upload in uploaded_media_files:
+                        saved_media = save_upload(upload, upload.name, media_dir)
+                        canonical_key = register_media(db_path, saved_media)
+                        if canonical_key == saved_media["media_key"]:
+                            canonical_record = saved_media
+                        else:
+                            discard_media(saved_media)
+                            canonical_record = next(
+                                (
+                                    item for item in list_media(db_path)
+                                    if str(item.get("media_key")) == str(canonical_key)
+                                ),
+                                None,
+                            )
+                            if not canonical_record:
+                                raise ValueError("Загруженный файл зарегистрирован, но не найден в медиатеке Publisher.")
+                        source_media_records.append(canonical_record)
+                    source_media = source_media_records[0]
+                    source_media_key = str(source_media["media_key"])
+                    if len(source_media_records) > 1:
+                        carousel_media_keys = list(dict.fromkeys(
+                            str(item["media_key"]) for item in source_media_records
+                        ))
                 elif selected_yandex_item:
                     source_media = import_remote_media(str(selected_yandex_item["path"]))
                 elif selected_asset_id:
@@ -2980,41 +3120,48 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
                 media = source_media
                 if source_media:
-                    source_media_key = register_media(db_path, source_media)
+                    if not source_media_key:
+                        source_media_key = register_media(db_path, source_media)
 
-                    source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
-                    if source_is_video and not selected_yandex_item:
-                        import tempfile
-
-                        preset = VIDEO_FORMATS[video_format_label]
-                        with materialize_media(media_dir, source_media) as source_path:
-                            with tempfile.TemporaryDirectory(prefix="aimp-video-export-") as temp_dir:
-                                output_path = Path(temp_dir) / "publishing-export.mp4"
-                                transform_video(source_path, output_path, preset)
-                                with output_path.open("rb") as output_stream:
-                                    media = save_upload(
-                                        output_stream,
-                                        f"{Path(str(source_media.get('original_name') or 'video')).stem}_{preset['slug']}.mp4",
-                                        media_dir,
-                                    )
-                        media_key = register_media(db_path, media)
-                        if media_key != media["media_key"]:
-                            discard_media(media)
-                        output_format = {
-                            "preset": video_format_label,
-                            "width": preset["width"],
-                            "height": preset["height"],
-                            "fit": "contain_with_blurred_background",
-                        }
-                    else:
+                    if len(source_media_records) > 1:
+                        # Keep every selected image as its own media record; the first
+                        # item remains the legacy primary attachment for older adapters.
                         media = source_media
                         media_key = source_media_key
+                    else:
+                        source_is_video = str(source_media.get("mime_type") or "").startswith("video/")
+                        if source_is_video and not selected_yandex_item:
+                            import tempfile
 
-                    # A duplicate upload may resolve to an already-registered
-                    # canonical media record. Keep the temporary copy until
-                    # after a possible video conversion has consumed it.
-                    if source_media_key != source_media["media_key"]:
-                        discard_media(source_media)
+                            preset = VIDEO_FORMATS[video_format_label]
+                            with materialize_media(media_dir, source_media) as source_path:
+                                with tempfile.TemporaryDirectory(prefix="aimp-video-export-") as temp_dir:
+                                    output_path = Path(temp_dir) / "publishing-export.mp4"
+                                    transform_video(source_path, output_path, preset)
+                                    with output_path.open("rb") as output_stream:
+                                        media = save_upload(
+                                            output_stream,
+                                            f"{Path(str(source_media.get('original_name') or 'video')).stem}_{preset['slug']}.mp4",
+                                            media_dir,
+                                        )
+                            media_key = register_media(db_path, media)
+                            if media_key != media["media_key"]:
+                                discard_media(media)
+                            output_format = {
+                                "preset": video_format_label,
+                                "width": preset["width"],
+                                "height": preset["height"],
+                                "fit": "contain_with_blurred_background",
+                            }
+                        else:
+                            media = source_media
+                            media_key = source_media_key
+
+                        # A duplicate upload may resolve to an already-registered
+                        # canonical media record. Keep the temporary copy until
+                        # after a possible video conversion has consumed it.
+                        if source_media_key != source_media["media_key"]:
+                            discard_media(source_media)
 
                 job_ids = create_jobs(
                     db_path,
@@ -3041,6 +3188,12 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                                 else "direct_upload"
                             ),
                             "output_format": output_format,
+                            "carousel_media_keys": (
+                                carousel_media_keys
+                                if len(carousel_media_keys) > 1
+                                and name in {"Instagram", "TikTok"}
+                                else None
+                            ),
                         }
                         for name in selected_platforms
                     } if media_key else None,
