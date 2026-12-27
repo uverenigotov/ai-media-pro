@@ -276,7 +276,9 @@ def _seo_description(article: Mapping[str, Any]) -> str:
     return shortened or description[:160]
 
 
-def render_article_html(article: Mapping[str, Any], published: date) -> str:
+def render_article_html(
+    article: Mapping[str, Any], published: date, *, image_url: str = ""
+) -> str:
     slug = str(article["slug"])
     title = str(article["title"])
     seo_title = _seo_title(article)
@@ -293,10 +295,17 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
         "author": {"@type": "Organization", "name": "Армавиртелеремонт"},
         "publisher": {"@type": "Organization", "name": "Армавиртелеремонт"},
         "mainEntityOfPage": canonical,
+        **({"image": [image_url]} if image_url else {}),
     }
-    body: list[str] = [
-        f'<p class="lead">{escape(str(article["lead"]))}</p>'
-    ]
+    body: list[str] = []
+    if image_url:
+        body.append(
+            '<figure class="article-cover"><img src="' + escape(image_url, quote=True)
+            + '" alt="' + escape(str(article.get("image_alt") or title), quote=True)
+            + '" loading="eager" decoding="async"><figcaption>'
+            + escape(str(article.get("image_caption") or title)) + '</figcaption></figure>'
+        )
+    body.append(f'<p class="lead">{escape(str(article["lead"]))}</p>')
     for heading, paragraphs in article.get("sections", []):
         body.append(f"<h2>{escape(str(heading))}</h2>")
         body.extend(f"<p>{escape(str(paragraph))}</p>" for paragraph in paragraphs)
@@ -314,6 +323,7 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
 <link rel="canonical" href="{escape(canonical, quote=True)}">
 <meta name="robots" content="index,follow">
 <meta property="og:type" content="article"><meta property="og:title" content="{escape(title, quote=True)}"><meta property="og:description" content="{escape(description, quote=True)}">
+{(f'<meta property="og:image" content="{escape(image_url, quote=True)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{escape(image_url, quote=True)}">' if image_url else "")}
 <script type="application/ld+json">{json.dumps(schema, ensure_ascii=False, separators=(",", ":"))}</script>
 <style>
 :root{{--accent:#ff6600;--bg:#f8fafc;--ink:#1e293b;--muted:#64748b;--line:#e2e8f0}}
@@ -322,7 +332,7 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
 .back{{color:var(--accent);font-weight:800;text-decoration:none}}.eyebrow{{margin:34px 0 8px;color:var(--accent);font-size:.8rem;font-weight:800;letter-spacing:.07em}}
 h1{{font-size:clamp(1.9rem,5vw,3rem);line-height:1.2;margin:10px 0 16px}}.meta{{color:var(--muted);font-size:.9rem}}
 .lead{{font-size:1.15rem;color:#475569}}.article-body{{padding:34px 0 60px}}.article-body h2{{font-size:1.35rem;line-height:1.35;margin:34px 0 10px}}
-.article-body p{{color:#334155}}.note{{border-left:4px solid var(--accent);background:#fff;padding:16px 20px;margin:24px 0}}
+.article-body p{{color:#334155}}.article-cover{{margin:0 0 28px}}.article-cover img{{display:block;width:100%;height:auto;max-height:620px;object-fit:cover;border-radius:16px}}.article-cover figcaption{{color:var(--muted);font-size:.85rem;margin-top:8px}}.note{{border-left:4px solid var(--accent);background:#fff;padding:16px 20px;margin:24px 0}}
 a{{color:#c2410c}}footer{{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:.9rem}}
 </style></head><body>
 <header><div class="wrap"><a class="back" href="./">← Ко всем материалам</a><p class="eyebrow">СОВЕТЫ МАСТЕРА</p>
@@ -431,6 +441,7 @@ def _api_url(owner: str, repo: str, suffix: str) -> str:
 def _atomic_commit(
     *, owner: str, repo: str, branch: str, token: str,
     files: Mapping[str, str], message: str,
+    binary_files: Mapping[str, bytes] | None = None,
 ) -> str:
     from .seo_change_workflow import _github_request
 
@@ -443,10 +454,19 @@ def _atomic_commit(
     if not base_tree:
         raise RuntimeError("GitHub не вернул базовое дерево сайта.")
     tree_items = []
-    for path, content in files.items():
+    blob_sources: list[tuple[str, dict[str, str]]] = [
+        (path, {"content": content, "encoding": "utf-8"})
+        for path, content in files.items()
+    ]
+    for path, content in (binary_files or {}).items():
+        blob_sources.append((path, {
+            "content": base64.b64encode(content).decode("ascii"),
+            "encoding": "base64",
+        }))
+    for path, blob_payload in blob_sources:
         blob = _github_request(
             _api_url(owner, repo, "git/blobs"), token=token, method="POST",
-            payload={"content": content, "encoding": "utf-8"},
+            payload=blob_payload,
         )
         blob_sha = str(blob.get("sha") or "")
         if not blob_sha:
