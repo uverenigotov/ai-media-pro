@@ -213,7 +213,7 @@ class MetricoolMCPClient:
                 else:
                     collect(decoded)
             elif isinstance(value, Mapping):
-                for key in ("message", "error", "detail", "description", "reason"):
+                for key in ("message", "error", "detail", "description", "reason", "text"):
                     if key in value:
                         collect(value[key])
             elif isinstance(value, list):
