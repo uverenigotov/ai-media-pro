@@ -1775,13 +1775,7 @@ def render_metricool_tiktok_job_controls(
             )
             for item in image_records
         }
-        saved_group_keys = _job_carousel_media_keys(job)
-        default_keys = [
-            key for key in (saved_group_keys or [str(primary["media_key"])])
-            if key in media_by_key and key in options
-        ]
-        if not default_keys:
-            selected_keys = st.multiselect(
+        selected_keys = st.multiselect(
             "Фотографии для карусели TikTok (порядок можно менять)",
             options=options,
             default=default_keys,
