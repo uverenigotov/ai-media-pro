@@ -638,7 +638,7 @@ def run_scheduled_cycle(
                     google_usage_period = usage_date[:7]
                     google_request_limit = settings["serpapi_monthly_request_limit"]
                     google_daily_request_limit = 8
-                # XMLstock is governed by the shared XMLstock daily budget below.
+                # XMLstock request availability is determined by the provider response.
             if is_xmlstock and xmlstock_block_reason:
                 results.append({
                     "attempted": False,
