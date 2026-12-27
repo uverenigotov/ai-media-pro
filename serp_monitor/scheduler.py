@@ -912,10 +912,13 @@ def run_scheduled_cycle(
                 if weekly:
                     periodic_reports.append(weekly)
 
-            # Editorial publishing is intentionally manual-only.
+        # Editorial publishing is intentionally manual-only.
         # The SERP scheduler must never trigger website publication.
         editorial_publication = {"status": "manual_only"}
 
+        extra_lines: list[str] = []
+        for periodic in periodic_reports:
+            extra_lines.extend(periodic_report_lines(periodic))
         try:
             gmail_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
