@@ -1348,6 +1348,7 @@ def render_metricool_gbp_job_controls(
                 scheduled_at_utc=scheduled_at_utc,
                 timezone_name=timezone_name,
                 text=post_text,
+                title=_clean_text(job.get("title")) or post_text,
                 media_urls=media_urls,
                 media_kind=media_kind if media_record else "image",
             )
