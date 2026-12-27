@@ -277,7 +277,7 @@ def _seo_description(article: Mapping[str, Any]) -> str:
 
 
 def render_article_html(
-    article: Mapping[str, Any], published: date, *, image_url: str = ""
+    article: Mapping[str, Any], published: date, *, image_url: str = "", inline_image_urls: list[str] | None = None
 ) -> str:
     slug = str(article["slug"])
     title = str(article["title"])
@@ -295,7 +295,7 @@ def render_article_html(
         "author": {"@type": "Organization", "name": "Армавиртелеремонт"},
         "publisher": {"@type": "Organization", "name": "Армавиртелеремонт"},
         "mainEntityOfPage": canonical,
-        **({"image": [image_url]} if image_url else {}),
+        **({"image": [image_url] + list(inline_image_urls or [])} if image_url else {}),
     }
     body: list[str] = []
     if image_url:
@@ -309,6 +309,12 @@ def render_article_html(
     for heading, paragraphs in article.get("sections", []):
         body.append(f"<h2>{escape(str(heading))}</h2>")
         body.extend(f"<p>{escape(str(paragraph))}</p>" for paragraph in paragraphs)
+    for extra_url in inline_image_urls or []:
+        body.append(
+            '<figure class="article-inline-image"><img src="' + escape(extra_url, quote=True)
+            + '" alt="' + escape(str(article.get("image_alt") or title), quote=True)
+            + '" loading="lazy" decoding="async"></figure>'
+        )
     body.extend([
         f'<div class="note"><strong>Важно:</strong> {escape(str(article["note"]))}</div>',
         '<h2>Практический вывод</h2>',
@@ -332,7 +338,7 @@ def render_article_html(
 .back{{color:var(--accent);font-weight:800;text-decoration:none}}.eyebrow{{margin:34px 0 8px;color:var(--accent);font-size:.8rem;font-weight:800;letter-spacing:.07em}}
 h1{{font-size:clamp(1.9rem,5vw,3rem);line-height:1.2;margin:10px 0 16px}}.meta{{color:var(--muted);font-size:.9rem}}
 .lead{{font-size:1.15rem;color:#475569}}.article-body{{padding:34px 0 60px}}.article-body h2{{font-size:1.35rem;line-height:1.35;margin:34px 0 10px}}
-.article-body p{{color:#334155}}.article-cover{{margin:0 0 28px}}.article-cover img{{display:block;width:100%;height:auto;max-height:620px;object-fit:cover;border-radius:16px}}.article-cover figcaption{{color:var(--muted);font-size:.85rem;margin-top:8px}}.note{{border-left:4px solid var(--accent);background:#fff;padding:16px 20px;margin:24px 0}}
+.article-body p{{color:#334155}}.article-cover{{margin:0 0 28px}}.article-cover img,.article-inline-image img{{display:block;width:100%;height:auto;max-height:620px;object-fit:contain;border-radius:16px}}.article-inline-image{{margin:26px 0}}.article-cover figcaption{{color:var(--muted);font-size:.85rem;margin-top:8px}}.note{{border-left:4px solid var(--accent);background:#fff;padding:16px 20px;margin:24px 0}}
 a{{color:#c2410c}}footer{{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:.9rem}}
 </style></head><body>
 <header><div class="wrap"><a class="back" href="./">← Ко всем материалам</a><p class="eyebrow">СОВЕТЫ МАСТЕРА</p>
@@ -554,6 +560,7 @@ def maybe_publish_due_article(
     article_payload: Mapping[str, Any] | None = None,
     image_bytes: bytes | None = None,
     image_extension: str = "",
+    image_assets: list[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Publish one prepared article on schedule, or on an explicit manual request.
 
@@ -623,18 +630,31 @@ def maybe_publish_due_article(
     )
     if article and article["slug"] in published_slugs:
         return {"status": "duplicate", "reason": "article_slug_already_published"}
+    assets = list(image_assets or [])
     if image_bytes is not None:
-        if not isinstance(image_bytes, bytes) or not image_bytes or len(image_bytes) > 1_000_000:
-            return {"status": "invalid_image", "reason": "image_must_be_under_1mb"}
-        if image_extension not in {"jpg", "png", "webp"}:
+        assets = [{"bytes": image_bytes, "extension": image_extension}]
+    if len(assets) > 3:
+        return {"status": "invalid_image", "reason": "maximum_three_images"}
+    total_image_bytes = 0
+    normalized_assets: list[dict[str, Any]] = []
+    for asset in assets:
+        raw = asset.get("bytes")
+        extension = str(asset.get("extension") or "").lower()
+        if not isinstance(raw, bytes) or not raw:
+            return {"status": "invalid_image", "reason": "empty_image"}
+        total_image_bytes += len(raw)
+        if extension not in {"jpg", "png", "webp"}:
             return {"status": "invalid_image", "reason": "unsupported_image_type"}
         signatures = {
-            "jpg": image_bytes.startswith(b"\xff\xd8\xff"),
-            "png": image_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
-            "webp": image_bytes.startswith(b"RIFF") and image_bytes[8:12] == b"WEBP",
+            "jpg": raw.startswith(b"\xff\xd8\xff"),
+            "png": raw.startswith(b"\x89PNG\r\n\x1a\n"),
+            "webp": raw.startswith(b"RIFF") and raw[8:12] == b"WEBP",
         }
-        if not signatures.get(image_extension):
+        if not signatures.get(extension):
             return {"status": "invalid_image", "reason": "file_signature_does_not_match_extension"}
+        normalized_assets.append({"bytes": raw, "extension": extension})
+    if total_image_bytes > 1_000_000:
+        return {"status": "invalid_image", "reason": "combined_images_must_be_under_1mb"}
     if article is None:
         return {"status": "queue_exhausted", "published_count": len(published_slugs)}
     if expected_slug and str(article["slug"]) != str(expected_slug):
@@ -646,8 +666,12 @@ def maybe_publish_due_article(
         }
 
     article_path = "news/" + str(article["slug"]) + ".html"
-    image_path = "news/images/" + str(article["slug"]) + "." + image_extension if image_bytes else ""
-    image_url = NEWS_URL + "images/" + str(article["slug"]) + "." + image_extension if image_bytes else ""
+    image_paths = [
+        "news/images/" + str(article["slug"]) + ("" if index == 1 else f"-{index}") + "." + item["extension"]
+        for index, item in enumerate(normalized_assets, start=1)
+    ]
+    image_urls = [NEWS_URL + path.removeprefix("news/") for path in image_paths]
+    image_url = image_urls[0] if image_urls else ""
     article_target = {"owner": owner, "repo": repo, "path": article_path, "branch": BRANCH}
     try:
         read_github_page_file(article_target, token=token)
@@ -663,7 +687,7 @@ def maybe_publish_due_article(
 
     rss_text, _ = read_github_page_file(targets["rss"], token=token)
     sitemap_text, _ = read_github_page_file(targets["sitemap"], token=token)
-    article_html = render_article_html(article, today, image_url=image_url)
+    article_html = render_article_html(article, today, image_url=image_url, inline_image_urls=image_urls[1:])
     files = {
         article_path: article_html,
         "news/feed.json": _build_feed(feed_items, article, today, image_url=image_url),
@@ -691,7 +715,7 @@ def maybe_publish_due_article(
     commit_sha = _atomic_commit(
         owner=owner, repo=repo, branch=BRANCH, token=token,
         files=files,
-        binary_files=({image_path: image_bytes} if image_bytes else None),
+        binary_files={path: item["bytes"] for path, item in zip(image_paths, normalized_assets)} or None,
         message="News: " + str(article["title"]),
     )
 
@@ -704,10 +728,11 @@ def maybe_publish_due_article(
         if actual != expected:
             verified = False
             break
-    github_image_verified = _verify_github_binary_file(
-        owner=owner, repo=repo, branch=BRANCH, path=image_path, token=token, expected=image_bytes
-    ) if image_bytes else True
-    public_image_verified = _verify_public_image(image_url) if image_bytes and github_image_verified else (not image_bytes)
+    github_image_verified = all(
+        _verify_github_binary_file(owner=owner, repo=repo, branch=BRANCH, path=path, token=token, expected=item["bytes"])
+        for path, item in zip(image_paths, normalized_assets)
+    )
+    public_image_verified = all(_verify_public_image(url) for url in image_urls)
     public_verified = (
         _verify_public_article(_article_url(str(article["slug"])), _seo_title(article), expected_image_url=image_url)
         if verified else False
@@ -727,6 +752,7 @@ def maybe_publish_due_article(
         "image_verified": github_image_verified and public_image_verified,
         "public_site_verified": public_verified and public_image_verified,
         "image_url": image_url,
+        "image_urls": image_urls,
         "generation_mode": "user_supplied_article" if article_payload else "curated_local_article_library",
         "generation_mode": "curated_local_article_library",
         "external_ai_api_called": False,
