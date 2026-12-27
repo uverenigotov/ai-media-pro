@@ -918,7 +918,9 @@ def run_scheduled_cycle(
 
         extra_lines: list[str] = []
         for periodic in periodic_reports:
-            extra_lines.extend(periodic_report_lines(periodic))        try:
+            extra_lines.extend(periodic_report_lines(periodic))
+
+        try:
             gmail_delivery = send_gmail_digest(
                 db_path, env=source, extra_lines=extra_lines
             )
