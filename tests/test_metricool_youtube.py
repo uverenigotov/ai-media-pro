@@ -91,7 +91,7 @@ class MetricoolYouTubeTests(unittest.TestCase):
             build_youtube_schedule_arguments(**{**common, "title": ""})
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             build_youtube_schedule_arguments(**{**common, "title": "Title", "media_url": "http://example.com/v.mp4"})
-        with self.assertRaisesRegex(ValueError, "made_for_kids"):
+        with self.assertRaisesRegex(ValueError, "Укажите"):
             build_youtube_schedule_arguments(**{**common, "title": "Title", "made_for_kids": None})
 
     def test_fingerprint_changes_with_privacy_and_audience(self):
