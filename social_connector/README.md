@@ -68,7 +68,7 @@ Social Connector не создаёт вторую очередь, планиро
 - VK API user OAuth выдаёт пользовательский ключ, необходимый для photos.getWallUploadServer, photos.saveWallPhoto и video.save.
 - Токен сообщества остаётся отдельным и используется только для wall.post.
 
-Для включения пользовательской авторизации VK API задайте в Streamlit Secrets:
+Если в Streamlit Secrets уже задан SOCIAL_CONNECTOR_VK_ACCESS_TOKEN, Publisher сначала позволяет проверить его как пользовательский токен ожидаемого профиля 69001940 и повторно использовать его для медиа. Если он не подходит или отсутствует, для нового входа задайте:
 - SOCIAL_CONNECTOR_VK_API_CLIENT_ID — ID приложения, которое поддерживает VK API user Authorization Code Flow. Если приложение то же самое, что и VK ID, его можно не дублировать, но обязательно проверьте поддержку старого API OAuth.
 - SOCIAL_CONNECTOR_VK_API_CLIENT_SECRET — защищённый ключ приложения.
 - SOCIAL_CONNECTOR_VK_API_REDIRECT_URI — необязательный отдельный redirect URI; по умолчанию общий адрес Publisher.
