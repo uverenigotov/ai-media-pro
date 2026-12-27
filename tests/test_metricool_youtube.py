@@ -69,7 +69,8 @@ class MetricoolYouTubeTests(unittest.TestCase):
         video = build_youtube_schedule_arguments(**common, video_type="video")
         info = json.loads(video["info"])
         self.assertEqual(info["providers"][0]["network"], "youtube")
-        data = info["providers"][0]["youtubeData"]
+        self.assertEqual(info["providers"], [{"network": "youtube"}])
+        data = info["youtubeData"]
         self.assertEqual(data["title"], "Проверка телевизора LG")
         self.assertEqual(data["type"], "video")
         self.assertEqual(data["privacy"], "unlisted")
