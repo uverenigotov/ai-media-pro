@@ -223,8 +223,11 @@ def render_editorial_publishing(st: Any) -> None:
         st.markdown("**Предпросмотр перед публикацией**")
         if title.strip():
             st.markdown("# " + title.strip())
+            st.caption("SEO-заголовок: " + _seo_title({"title": title.strip()}))
         if description.strip():
-            st.caption("SEO: " + description.strip())
+            st.caption("SEO-описание: " + _seo_description({"description": description.strip()}))
+        if slug.strip():
+            st.caption("SEO-адрес: " + NEWS_URL + slug.strip().lower() + ".html")
         if image_bytes:
             st.image(image_bytes, use_container_width=True)
         if paragraphs:
