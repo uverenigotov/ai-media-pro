@@ -561,7 +561,7 @@ def poll_vk_community_longpoll_once(
 
 DEFAULT_VK_ID_CLIENT_ID = "54734622"
 DEFAULT_VK_ID_REDIRECT_URI = "https://ai-media-pro-integrated-publishing.streamlit.app/"
-DEFAULT_VK_ID_SCOPE = "vkid.personal_info photos videos"
+DEFAULT_VK_ID_SCOPE = "vkid.personal_info"
 VK_ID_OAUTH_URL = "https://id.vk.ru/authorize"
 VK_ID_TOKEN_URL = "https://id.vk.ru/oauth2/auth"
 VK_ID_USER_INFO_URL = "https://id.vk.ru/oauth2/user_info"
@@ -649,7 +649,7 @@ def create_vk_id_authorization(*, scope: str | None = None) -> dict[str, str]:
     token is still tied to the verified user's VK ID account.
     """
     config = vk_id_client_config()
-    requested_scope = str(scope or " ".join(dict.fromkeys((config["scope"] + " photos videos").split()))).strip()
+    requested_scope = str(scope or config["scope"]).strip()
     redirect_uri = config["redirect_uri"]
     if not redirect_uri.startswith("https://"):
         raise VkAdapterError("Для VK ID требуется HTTPS redirect URI.")
