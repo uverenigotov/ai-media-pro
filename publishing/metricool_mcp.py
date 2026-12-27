@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -195,6 +196,48 @@ class MetricoolMCPClient:
         self._tools_cached_at = now
         return list(tools)
 
+    @staticmethod
+    def _tool_error_detail(result: Mapping[str, Any], access_token: str = "") -> str:
+        """Extract a useful provider error while keeping credentials out of UI."""
+        candidates: list[str] = []
+
+        def collect(value: Any) -> None:
+            if isinstance(value, str):
+                text = value.strip()
+                if not text:
+                    return
+                try:
+                    decoded = json.loads(text)
+                except (json.JSONDecodeError, TypeError):
+                    candidates.append(text)
+                else:
+                    collect(decoded)
+            elif isinstance(value, Mapping):
+                for key in ("message", "error", "detail", "description", "reason", "text"):
+                    if key in value:
+                        collect(value[key])
+            elif isinstance(value, list):
+                for item in value:
+                    collect(item)
+
+        collect(result.get("structuredContent"))
+        collect(result.get("content"))
+        if not candidates:
+            return ""
+
+        detail = next((item for item in candidates if item), "")
+        # MCP servers sometimes echo authorization headers or credentials in errors.
+        if access_token:
+            detail = detail.replace(access_token, "[REDACTED]")
+        detail = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", detail)
+        detail = re.sub(
+            r"(?i)(access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)(\s*[:=]\s*)[^\s,;]+",
+            r"\1\2[REDACTED]",
+            detail,
+        )
+        detail = " ".join(detail.split())
+        return detail[:600]
+
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if not name or not isinstance(arguments, Mapping):
             raise ValueError("A tool name and an argument object are required.")
@@ -208,7 +251,11 @@ class MetricoolMCPClient:
         if not isinstance(result, dict):
             raise MetricoolMCPError("Metricool MCP returned an unexpected tool result.")
         if result.get("isError"):
-            raise MetricoolMCPError(f"Metricool MCP tool '{name}' reported an error.")
+            detail = self._tool_error_detail(result, self.access_token)
+            message = f"Metricool MCP tool '{name}' reported an error."
+            if detail:
+                message = f"{message} {detail}"
+            raise MetricoolMCPError(message)
         return result
 
     def get_brands(self) -> dict[str, Any]:

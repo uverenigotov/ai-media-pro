@@ -86,6 +86,36 @@ class MetricoolMCPClientTests(unittest.TestCase):
         self.assertEqual(brands[0]["label"], "Армавиртелеремонт")
         self.assertTrue(MetricoolMCPClient.is_provider_connected(brands[0], "gmb"))
 
+    def test_tool_error_includes_text_content_detail(self):
+        client = MetricoolMCPClient("test-token")
+        client.list_tools = lambda: [type("Tool", (), {"name": "createScheduledPost"})()]
+        client._rpc = lambda *args, **kwargs: {"result": {
+            "isError": True,
+            "content": [{"type": "text", "text": "Caption exceeds the platform limit."}],
+        }}
+        with self.assertRaisesRegex(MetricoolMCPError, "Caption exceeds the platform limit"):
+            client.call_tool("createScheduledPost", {})
+
+    def test_tool_error_reads_structured_content_and_redacts_secrets(self):
+        client = MetricoolMCPClient("test-token")
+        client.list_tools = lambda: [type("Tool", (), {"name": "createScheduledPost"})()]
+        client._rpc = lambda *args, **kwargs: {"result": {
+            "isError": True,
+            "structuredContent": {"error": "Authorization failed: Bearer test-token"},
+        }}
+        with self.assertRaises(MetricoolMCPError) as caught:
+            client.call_tool("createScheduledPost", {})
+        self.assertIn("Authorization failed", str(caught.exception))
+        self.assertNotIn("test-token", str(caught.exception))
+        self.assertIn("[REDACTED]", str(caught.exception))
+
+    def test_tool_error_without_detail_keeps_generic_fallback(self):
+        client = MetricoolMCPClient("test-token")
+        client.list_tools = lambda: [type("Tool", (), {"name": "createScheduledPost"})()]
+        client._rpc = lambda *args, **kwargs: {"result": {"isError": True}}
+        with self.assertRaisesRegex(MetricoolMCPError, "reported an error"):
+            client.call_tool("createScheduledPost", {})
+
     @patch("publishing.metricool_mcp.urllib.request.urlopen")
     def test_server_error_body_is_not_exposed(self, mocked):
         import urllib.error
