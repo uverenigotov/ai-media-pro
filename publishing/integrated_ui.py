@@ -1493,7 +1493,7 @@ def render_metricool_instagram_job_controls(
         default_keys = [
             key for key in (saved_group_keys or [str(primary["media_key"])])
             if key in media_by_key and key in options
-        ]
+        ][:10]
         if not default_keys:
             default_keys = [str(primary["media_key"])]
         labels = {
@@ -3044,6 +3044,14 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.error("Добавьте заголовок или текст публикации.")
         elif not selected_platforms:
             st.error("Выберите хотя бы одну площадку.")
+        elif len(uploaded_media_files) > 35:
+            st.error("За один раз можно загрузить не более 35 файлов.")
+        elif len(uploaded_media_files) > 1 and any(
+            Path(item.name).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+            or not _clean_text(getattr(item, "type", "")).lower().startswith("image/")
+            for item in uploaded_media_files
+        ):
+            st.error("Для карусели выберите только JPG, PNG или WEBP. Видео загружается отдельно.")
         elif schedule_mode == "Запланировать" and not planned_at:
             st.error("Проверьте часовой пояс, дату и время.")
         elif (
