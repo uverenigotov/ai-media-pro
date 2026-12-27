@@ -360,7 +360,10 @@ def _latest_publication(items: list[Mapping[str, Any]]) -> date | None:
     return max(dates) if dates else None
 
 
-def _build_feed(items: list[dict[str, Any]], article: Mapping[str, Any], published: date) -> str:
+def _build_feed(
+    items: list[dict[str, Any]], article: Mapping[str, Any], published: date,
+    *, image_url: str = "",
+) -> str:
     slug = str(article["slug"])
     url = slug + ".html"
     updated = [item for item in items if str(item.get("url") or "") != url]
@@ -370,6 +373,7 @@ def _build_feed(items: list[dict[str, Any]], article: Mapping[str, Any], publish
         "date": published.isoformat(),
         "excerpt": str(article["excerpt"]),
         "url": url,
+        **({"image": image_url} if image_url else {}),
     })
     return json.dumps(updated, ensure_ascii=False, indent=2) + "\n"
 
@@ -625,8 +629,8 @@ def maybe_publish_due_article(
         if image_extension not in {"jpg", "png", "webp"}:
             return {"status": "invalid_image", "reason": "unsupported_image_type"}
         signatures = {
-            "jpg": image_bytes.startswith(b"\\xff\\xd8\\xff"),
-            "png": image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+            "jpg": image_bytes.startswith(b"\xff\xd8\xff"),
+            "png": image_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
             "webp": image_bytes.startswith(b"RIFF") and image_bytes[8:12] == b"WEBP",
         }
         if not signatures.get(image_extension):
@@ -662,7 +666,7 @@ def maybe_publish_due_article(
     article_html = render_article_html(article, today, image_url=image_url)
     files = {
         article_path: article_html,
-        "news/feed.json": _build_feed(feed_items, article, today),
+        "news/feed.json": _build_feed(feed_items, article, today, image_url=image_url),
         "news/rss.xml": _build_rss(rss_text, article, today),
         "sitemap.xml": _build_sitemap(sitemap_text, article, today),
     }
