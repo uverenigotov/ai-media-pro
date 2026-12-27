@@ -9,6 +9,8 @@ from social_connector.vk import VkAdapterError
 from social_connector.vk_api_oauth import (
     create_vk_api_authorization,
     exchange_vk_api_code,
+    get_legacy_vk_api_access_token,
+    is_legacy_vk_api_access_token_configured,
     verify_vk_api_user_token,
 )
 
@@ -78,6 +80,12 @@ class VkApiOAuthTests(unittest.TestCase):
                 redirect_uri="https://example.test/callback",
                 opener=lambda *args, **kwargs: self.fail("network must not be called"),
             )
+
+    def test_legacy_user_token_is_read_from_existing_secret_without_exposure(self):
+        with patch("social_connector.vk_api_oauth._secret_value", return_value="legacy-user-token") as secret:
+            self.assertTrue(is_legacy_vk_api_access_token_configured())
+            self.assertEqual(get_legacy_vk_api_access_token(), "legacy-user-token")
+            secret.assert_any_call("SOCIAL_CONNECTOR_VK_ACCESS_TOKEN")
 
     def test_user_token_must_match_expected_vk_account(self):
         def opener(request, timeout):
