@@ -81,6 +81,11 @@ from publishing.metricool_gbp import (
     prepare_gbp_text, validate_gbp_image_bytes, validate_gbp_video_bytes, validate_gbp_text,
     validate_gbp_brand_timezone, MetricoolProviderRejected,
 )
+from publishing.metricool_tiktok import (
+    build_tiktok_schedule_arguments, find_tiktok_brand,
+    validate_tiktok_brand_timezone, validate_tiktok_media_set,
+    tiktok_request_fingerprint,
+)
 from publishing.metricool_instagram import (
     build_instagram_schedule_arguments, find_instagram_brand,
     validate_instagram_brand_timezone, validate_instagram_media,
@@ -94,6 +99,11 @@ from publishing.metricool_store import (
     complete_instagram_schedule, get_instagram_schedule,
     mark_instagram_schedule_failed, mark_instagram_schedule_unknown,
     reserve_instagram_schedule,
+)
+from publishing.metricool_store import (
+    complete_tiktok_schedule, get_tiktok_schedule,
+    mark_tiktok_schedule_failed, mark_tiktok_schedule_unknown,
+    reserve_tiktok_schedule,
 )
 from publishing.metricool_oauth import (
     MetricoolOAuthError, begin_authorization,
@@ -1610,6 +1620,217 @@ def render_metricool_instagram_job_controls(
             )
 
 
+
+def render_metricool_tiktok_job_controls(
+    db_path: str | Path,
+    job: dict[str, Any],
+    default_timezone: str,
+    media_dir: str | Path,
+) -> None:
+    """Offer duplicate-safe TikTok video or photo-carousel scheduling through Metricool."""
+    if str(job.get("platform") or "") != "tiktok":
+        return
+
+    job_id = str(job.get("job_id") or "")
+    if not job_id:
+        return
+    record = get_tiktok_schedule(str(db_path), job_id)
+    if record:
+        status = str(record.get("status") or "unknown")
+        if status == "scheduled":
+            st.success("Запланировано в Metricool · TikTok.")
+            if record.get("planner_url"):
+                st.link_button("Открыть публикацию в Metricool", str(record["planner_url"]))
+            elif record.get("metricool_post_id"):
+                st.caption(f"ID публикации Metricool: {record['metricool_post_id']}")
+            return
+        if status == "submitting":
+            st.warning("Metricool начал обработку задания, но подтверждение ещё не сохранено. Повтор заблокирован во избежание дубля. Проверьте календарь Metricool.")
+            return
+        if status == "failed":
+            st.error("Metricool явно отклонил публикацию TikTok. Исправьте данные и создайте новое задание.")
+            if record.get("safe_error_message"):
+                st.caption(str(record["safe_error_message"]))
+            return
+        st.warning("Результат обращения к Metricool не подтверждён. Повтор заблокирован, пока вы не проверите календарь.")
+        if record.get("safe_error_message"):
+            st.caption(str(record["safe_error_message"]))
+        return
+
+    if str(job.get("status") or "") != "planned":
+        st.caption("Для отправки в TikTok сначала сохраните задание как запланированное.")
+        return
+
+    all_media = list_media(db_path)
+    media_by_key = {str(item.get("media_key")): item for item in all_media if item.get("media_key")}
+    primary = media_by_key.get(str(job.get("media_key") or ""))
+    if not primary:
+        st.warning("Для публикации TikTok добавьте видео или изображение в медиатеку.")
+        return
+
+    primary_mime = str(primary.get("mime_type") or "").lower()
+    if primary_mime.startswith("video/"):
+        selected_media = [primary]
+        st.caption("Формат TikTok: одно видео.")
+    elif primary_mime in {"image/jpeg", "image/webp"}:
+        image_records = [
+            item for item in all_media
+            if str(item.get("mime_type") or "").lower() in {"image/jpeg", "image/webp"}
+            and int(item.get("size_bytes") or 0) <= 20 * 1024 * 1024
+        ]
+        options = [str(item["media_key"]) for item in image_records]
+        labels = {
+            str(item["media_key"]): (
+                f"{item.get('original_name') or 'Изображение'} · "
+                f"{int(item.get('size_bytes') or 0) / (1024 * 1024):.1f} МБ"
+            )
+            for item in image_records
+        }
+        default_keys = [str(primary["media_key"])]
+        selected_keys = st.multiselect(
+            "Фотографии для карусели TikTok (порядок можно менять)",
+            options=options,
+            default=default_keys,
+            format_func=lambda key: labels.get(key, key),
+            max_selections=35,
+            key=f"metricool_tiktok_media_{job_id}",
+            help="JPG или WEBP, до 20 МБ каждое изображение; максимум 35 фото. PNG и смешивание с видео не поддерживаются.",
+        )
+        if not selected_keys:
+            st.warning("Выберите хотя бы одно изображение для публикации TikTok.")
+            return
+        selected_media = [media_by_key[key] for key in selected_keys if key in media_by_key]
+        st.caption(f"Выбрано изображений: {len(selected_media)} из 35.")
+    else:
+        st.warning("TikTok поддерживает JPG/WEBP или одно видео MP4/MOV. Выберите совместимое вложение.")
+        return
+
+    post_text = _clean_text(job.get("caption")) or _clean_text(job.get("title"))
+    if len(post_text) > 2000:
+        st.warning("Подпись TikTok превышает лимит 2000 символов. Сократите текст перед планированием.")
+        return
+    scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
+    if not scheduled_at_utc:
+        st.caption("У задания не указаны дата и время публикации.")
+        return
+    try:
+        scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+        if scheduled_moment.tzinfo is None:
+            raise ValueError("Время публикации не содержит часовой пояс.")
+        if scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            st.error("Время публикации TikTok уже прошло. Создайте новое задание на будущее.")
+            return
+    except ValueError as exc:
+        st.error(f"Некорректная дата и время для Metricool: {exc}")
+        return
+
+    try:
+        tokens = st.session_state.get("publishing_metricool_oauth_tokens") or load_tokens()
+    except MetricoolOAuthError as exc:
+        st.caption(f"Metricool: {exc}")
+        return
+    direct_secret_client = MetricoolMCPClient()
+    using_secret_token = not tokens and direct_secret_client.configured
+    if not tokens and not using_secret_token:
+        st.caption("Для отправки TikTok из Publisher требуется авторизация Metricool.")
+        return
+    if get_database_provider() != "neon_postgresql":
+        st.warning("Планирование TikTok заблокировано: для защиты от повторов требуется постоянная база Neon PostgreSQL.")
+        return
+    if tokens and not is_persistent_token_storage_configured():
+        st.warning("Для безопасного хранения OAuth Metricool требуется METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets.")
+        return
+
+    media_kind = "image" if str(selected_media[0].get("mime_type") or "").lower().startswith("image/") else "video"
+    with st.expander("Предпросмотр TikTok", expanded=True):
+        st.text(post_text or "Без подписи")
+        st.caption(
+            f"{'Фотокарусель' if media_kind == 'image' else 'Видео'} · "
+            f"{len(selected_media)} файл(ов) · "
+            f"время UTC: {scheduled_at_utc} · часовой пояс: "
+            f"{job.get('timezone_name') or default_timezone}"
+        )
+        for media_record in selected_media:
+            try:
+                with materialize_media(media_dir, media_record) as preview_path:
+                    if media_kind == "video":
+                        st.video(str(preview_path))
+                    else:
+                        st.image(str(preview_path), caption=str(media_record.get("original_name") or "Фото"), use_container_width=True)
+            except (OSError, StorageAdapterError):
+                st.caption(f"Предпросмотр недоступен: {media_record.get('original_name') or 'медиа'}")
+
+    st.caption("Автопубликация Metricool включена. Если TikTok потребует эффекты или музыку вне доступной библиотеки, переключите публикацию на ручное завершение в календаре Metricool.")
+    if st.button(
+        "📅 Запланировать TikTok через Metricool",
+        key=f"metricool_tiktok_confirm_button_{job_id}",
+        type="primary",
+    ):
+        reserved = False
+        try:
+            scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+            if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
+            client = _metricool_client_for_publishing()
+            brands = _metricool_brands_for_publishing(client)
+            brand = find_tiktok_brand(brands)
+            timezone_name = str(job.get("timezone_name") or default_timezone)
+            validate_tiktok_brand_timezone(brand, timezone_name)
+            schedule_tool = find_scheduling_tool(client.list_tools())
+            media_bytes: list[tuple[bytes, str]] = []
+            media_urls: list[str] = []
+            for item in selected_media:
+                with materialize_media(media_dir, item) as media_path:
+                    media_bytes.append((media_path.read_bytes(), str(item.get("mime_type") or "").lower()))
+                media_urls.append(get_metricool_media_url(media_dir, item))
+            checked_kind = validate_tiktok_media_set(media_bytes)
+            arguments = build_tiktok_schedule_arguments(
+                schedule_tool, brand,
+                scheduled_at_utc=scheduled_at_utc,
+                timezone_name=timezone_name,
+                text=post_text,
+                media_urls=media_urls,
+                media_kind=checked_kind,
+                auto_publish=True,
+            )
+            fingerprint = tiktok_request_fingerprint(
+                job_id, brand_identifier(brand), scheduled_at_utc, post_text,
+                [str(item.get("sha256") or "") for item in selected_media], checked_kind,
+            )
+            reserved, existing = reserve_tiktok_schedule(str(db_path), job_id, fingerprint, scheduled_at_utc)
+            if not reserved:
+                st.warning("Для этого задания уже существует запись отправки. Новая публикация не создавалась.")
+                if existing and existing.get("planner_url"):
+                    st.link_button("Открыть запись Metricool", str(existing["planner_url"]))
+            else:
+                result = client.schedule_post(schedule_tool.name, arguments)
+                details = parse_schedule_result(result)
+                complete_tiktok_schedule(
+                    str(db_path), job_id,
+                    metricool_post_id=details.get("post_id", ""),
+                    planner_url=details.get("planner_url", ""),
+                )
+                st.success("Публикация TikTok создана в календаре Metricool.")
+                if details.get("planner_url"):
+                    st.link_button("Открыть запланированную публикацию в Metricool", details["planner_url"])
+                elif details.get("post_id"):
+                    st.caption(f"ID публикации Metricool: {details['post_id']}")
+        except MetricoolProviderRejected as exc:
+            if reserved:
+                try:
+                    mark_tiktok_schedule_failed(str(db_path), job_id, str(exc))
+                except Exception:
+                    pass
+            st.error(f"Metricool отклонил публикацию TikTok: {exc}. Создайте новое задание после исправления данных.")
+        except (MetricoolMCPError, MetricoolOAuthError, ValueError, OSError, RuntimeError) as exc:
+            if reserved:
+                try:
+                    mark_tiktok_schedule_unknown(str(db_path), job_id, "Metricool не подтвердил результат. Проверьте календарь перед повтором.")
+                except Exception:
+                    pass
+            st.error(f"Не удалось подтвердить создание публикации TikTok в Metricool: {exc}. Проверьте календарь перед повторными действиями.")
+
+
 def _safe_database_error(exc: Exception) -> str:
     """Return useful database diagnostics without exposing credentials."""
     message = str(exc).strip()
@@ -2882,6 +3103,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
 
                 render_metricool_instagram_job_controls(db_path, job, default_zone, media_dir)
                 render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
+                render_metricool_tiktok_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
                     external_gbp = (
