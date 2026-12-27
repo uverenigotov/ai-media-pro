@@ -12,6 +12,7 @@ from serp_monitor.seo_editorial import (
     _seo_title,
     maybe_publish_due_article,
     render_article_html,
+    _normalize_custom_article,
 )
 
 
@@ -131,3 +132,92 @@ def test_seo_title_and_description_are_kept_within_snippet_lengths():
     article = ARTICLE_LIBRARY[-1]
     assert len(_seo_title(article)) <= 60
     assert len(_seo_description(article)) <= 160
+
+
+def _custom_article_payload():
+    return {
+        "title": "Как правильно ухаживать за телевизором",
+        "slug": "uhod-za-televizorom",
+        "description": "Практические рекомендации по уходу за телевизором, чистке экрана и безопасной эксплуатации домашней техники.",
+        "keyword": "уход за телевизором",
+        "body": "Первый вводный абзац с полезным объяснением темы.\n\nВторой абзац с практическими рекомендациями и понятными действиями.",
+    }
+
+
+def test_custom_article_payload_is_normalized_and_validated():
+    article = _normalize_custom_article(_custom_article_payload())
+    assert article["slug"] == "uhod-za-televizorom"
+    assert article["lead"].startswith("Первый вводный абзац")
+    assert article["sections"][0][0] == "Материал"
+
+
+def test_custom_article_rejects_non_latin_or_invalid_slug():
+    payload = _custom_article_payload()
+    payload["slug"] = "статья-кириллицей"
+    try:
+        _normalize_custom_article(payload)
+    except ValueError as exc:
+        assert "латинские" in str(exc)
+    else:
+        raise AssertionError("Invalid slug must be rejected")
+
+
+def test_article_html_includes_cover_and_social_image_metadata():
+    article = _normalize_custom_article(_custom_article_payload())
+    image_url = "https://armavirteleremont.github.io/remontledtv/news/images/uhod-za-televizorom.jpg"
+    inline_url = "https://armavirteleremont.github.io/remontledtv/news/images/uhod-za-televizorom-2.png"
+    html = render_article_html(article, date(2026, 12, 28), image_url=image_url, inline_image_urls=[inline_url])
+    assert f'<img src="{image_url}"' in html
+    assert f'<meta property="og:image" content="{image_url}">' in html
+    assert f'<meta name="twitter:image" content="{image_url}">' in html
+    assert image_url in html
+    assert inline_url in html
+    assert '"image":["' + image_url in html
+
+
+def test_custom_article_with_existing_feed_slug_is_rejected_as_duplicate():
+    from unittest.mock import patch
+
+    payload = _custom_article_payload()
+    feed = json.dumps([
+        {
+            "url": payload["slug"] + ".html",
+            "seo_title": payload["title"],
+            "date": "2026-12-27",
+        }
+    ])
+    with (
+        patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=(feed, None)),
+        patch("serp_monitor.seo_editorial._verify_public_article", return_value=True),
+    ):
+        result = maybe_publish_due_article(
+            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
+            force=True,
+            expected_slug=payload["slug"],
+            article_payload=payload,
+        )
+    assert result["status"] == "duplicate"
+
+
+
+def test_custom_article_rejects_image_with_mismatched_file_signature():
+    from unittest.mock import patch
+
+    with patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=("[]", None)):
+        result = maybe_publish_due_article(
+            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
+            force=True,
+            expected_slug="uhod-za-televizorom",
+            article_payload=_custom_article_payload(),
+            image_bytes=b"not-a-jpeg-file",
+            image_extension="jpg",
+        )
+    assert result["status"] == "invalid_image"
+
+
+
+def test_news_feed_records_the_cover_image_url():
+    article = _normalize_custom_article(_custom_article_payload())
+    image_url = "https://armavirteleremont.github.io/remontledtv/news/images/uhod-za-televizorom.jpg"
+    feed = json.loads(_build_feed([], article, date(2026, 12, 28), image_url=image_url))
+    assert feed[0]["image"] == image_url

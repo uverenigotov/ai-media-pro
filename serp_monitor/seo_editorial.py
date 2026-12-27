@@ -276,7 +276,9 @@ def _seo_description(article: Mapping[str, Any]) -> str:
     return shortened or description[:160]
 
 
-def render_article_html(article: Mapping[str, Any], published: date) -> str:
+def render_article_html(
+    article: Mapping[str, Any], published: date, *, image_url: str = "", inline_image_urls: list[str] | None = None
+) -> str:
     slug = str(article["slug"])
     title = str(article["title"])
     seo_title = _seo_title(article)
@@ -293,13 +295,26 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
         "author": {"@type": "Organization", "name": "Армавиртелеремонт"},
         "publisher": {"@type": "Organization", "name": "Армавиртелеремонт"},
         "mainEntityOfPage": canonical,
+        **({"image": [image_url] + list(inline_image_urls or [])} if image_url else {}),
     }
-    body: list[str] = [
-        f'<p class="lead">{escape(str(article["lead"]))}</p>'
-    ]
+    body: list[str] = []
+    if image_url:
+        body.append(
+            '<figure class="article-cover"><img src="' + escape(image_url, quote=True)
+            + '" alt="' + escape(str(article.get("image_alt") or title), quote=True)
+            + '" loading="eager" decoding="async"><figcaption>'
+            + escape(str(article.get("image_caption") or title)) + '</figcaption></figure>'
+        )
+    body.append(f'<p class="lead">{escape(str(article["lead"]))}</p>')
     for heading, paragraphs in article.get("sections", []):
         body.append(f"<h2>{escape(str(heading))}</h2>")
         body.extend(f"<p>{escape(str(paragraph))}</p>" for paragraph in paragraphs)
+    for extra_url in inline_image_urls or []:
+        body.append(
+            '<figure class="article-inline-image"><img src="' + escape(extra_url, quote=True)
+            + '" alt="' + escape(str(article.get("image_alt") or title), quote=True)
+            + '" loading="lazy" decoding="async"></figure>'
+        )
     body.extend([
         f'<div class="note"><strong>Важно:</strong> {escape(str(article["note"]))}</div>',
         '<h2>Практический вывод</h2>',
@@ -314,6 +329,7 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
 <link rel="canonical" href="{escape(canonical, quote=True)}">
 <meta name="robots" content="index,follow">
 <meta property="og:type" content="article"><meta property="og:title" content="{escape(title, quote=True)}"><meta property="og:description" content="{escape(description, quote=True)}">
+{(f'<meta property="og:image" content="{escape(image_url, quote=True)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{escape(image_url, quote=True)}">' if image_url else "")}
 <script type="application/ld+json">{json.dumps(schema, ensure_ascii=False, separators=(",", ":"))}</script>
 <style>
 :root{{--accent:#ff6600;--bg:#f8fafc;--ink:#1e293b;--muted:#64748b;--line:#e2e8f0}}
@@ -322,7 +338,7 @@ def render_article_html(article: Mapping[str, Any], published: date) -> str:
 .back{{color:var(--accent);font-weight:800;text-decoration:none}}.eyebrow{{margin:34px 0 8px;color:var(--accent);font-size:.8rem;font-weight:800;letter-spacing:.07em}}
 h1{{font-size:clamp(1.9rem,5vw,3rem);line-height:1.2;margin:10px 0 16px}}.meta{{color:var(--muted);font-size:.9rem}}
 .lead{{font-size:1.15rem;color:#475569}}.article-body{{padding:34px 0 60px}}.article-body h2{{font-size:1.35rem;line-height:1.35;margin:34px 0 10px}}
-.article-body p{{color:#334155}}.note{{border-left:4px solid var(--accent);background:#fff;padding:16px 20px;margin:24px 0}}
+.article-body p{{color:#334155}}.article-cover{{margin:0 0 28px}}.article-cover img,.article-inline-image img{{display:block;width:100%;height:auto;max-height:620px;object-fit:contain;border-radius:16px}}.article-inline-image{{margin:26px 0}}.article-cover figcaption{{color:var(--muted);font-size:.85rem;margin-top:8px}}.note{{border-left:4px solid var(--accent);background:#fff;padding:16px 20px;margin:24px 0}}
 a{{color:#c2410c}}footer{{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:.9rem}}
 </style></head><body>
 <header><div class="wrap"><a class="back" href="./">← Ко всем материалам</a><p class="eyebrow">СОВЕТЫ МАСТЕРА</p>
@@ -350,7 +366,10 @@ def _latest_publication(items: list[Mapping[str, Any]]) -> date | None:
     return max(dates) if dates else None
 
 
-def _build_feed(items: list[dict[str, Any]], article: Mapping[str, Any], published: date) -> str:
+def _build_feed(
+    items: list[dict[str, Any]], article: Mapping[str, Any], published: date,
+    *, image_url: str = "",
+) -> str:
     slug = str(article["slug"])
     url = slug + ".html"
     updated = [item for item in items if str(item.get("url") or "") != url]
@@ -360,6 +379,7 @@ def _build_feed(items: list[dict[str, Any]], article: Mapping[str, Any], publish
         "date": published.isoformat(),
         "excerpt": str(article["excerpt"]),
         "url": url,
+        **({"image": image_url} if image_url else {}),
     })
     return json.dumps(updated, ensure_ascii=False, indent=2) + "\n"
 
@@ -404,7 +424,7 @@ def _build_sitemap(content: str, article: Mapping[str, Any], published: date) ->
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
-def _verify_public_article(url: str, expected_title: str) -> bool:
+def _verify_public_article(url: str, expected_title: str, expected_image_url: str = "") -> bool:
     request = urllib.request.Request(
         url,
         headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-News/1.0"},
@@ -421,7 +441,30 @@ def _verify_public_article(url: str, expected_title: str) -> bool:
         return False
     observed = " ".join(html_lib.unescape(re.sub(r"<[^>]*>", " ", match.group(1))).split())
     expected = " ".join(expected_title.split())
-    return observed == expected
+    return observed == expected and (not expected_image_url or expected_image_url in source)
+
+
+def _verify_public_image(url: str) -> bool:
+    request = urllib.request.Request(url, headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-News/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            content_type = str(response.headers.get("Content-Type") or "").lower()
+            sample = response.read(16)
+            return int(getattr(response, "status", 200)) == 200 and content_type.startswith("image/") and bool(sample)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _verify_github_binary_file(*, owner: str, repo: str, branch: str, path: str, token: str, expected: bytes) -> bool:
+    encoded_path = urllib.parse.quote(path, safe="/")
+    query = urllib.parse.urlencode({"ref": branch})
+    response = _github_request(_api_url(owner, repo, f"contents/{encoded_path}?{query}"), token=token)
+    if response.get("type") != "file" or not response.get("content"):
+        return False
+    try:
+        return base64.b64decode(response["content"]) == expected
+    except Exception:
+        return False
 
 
 def _api_url(owner: str, repo: str, suffix: str) -> str:
@@ -431,6 +474,7 @@ def _api_url(owner: str, repo: str, suffix: str) -> str:
 def _atomic_commit(
     *, owner: str, repo: str, branch: str, token: str,
     files: Mapping[str, str], message: str,
+    binary_files: Mapping[str, bytes] | None = None,
 ) -> str:
     from .seo_change_workflow import _github_request
 
@@ -443,10 +487,19 @@ def _atomic_commit(
     if not base_tree:
         raise RuntimeError("GitHub не вернул базовое дерево сайта.")
     tree_items = []
-    for path, content in files.items():
+    blob_sources: list[tuple[str, dict[str, str]]] = [
+        (path, {"content": content, "encoding": "utf-8"})
+        for path, content in files.items()
+    ]
+    for path, content in (binary_files or {}).items():
+        blob_sources.append((path, {
+            "content": base64.b64encode(content).decode("ascii"),
+            "encoding": "base64",
+        }))
+    for path, blob_payload in blob_sources:
         blob = _github_request(
             _api_url(owner, repo, "git/blobs"), token=token, method="POST",
-            payload={"content": content, "encoding": "utf-8"},
+            payload=blob_payload,
         )
         blob_sha = str(blob.get("sha") or "")
         if not blob_sha:
@@ -474,12 +527,40 @@ def _atomic_commit(
     return commit_sha
 
 
+def _normalize_custom_article(payload: Mapping[str, Any]) -> dict[str, Any]:
+    title = " ".join(str(payload.get("title") or "").split())
+    slug = str(payload.get("slug") or "").strip().lower()
+    description = " ".join(str(payload.get("description") or "").split())
+    keyword = " ".join(str(payload.get("keyword") or "").split())
+    paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", str(payload.get("body") or "").strip()) if part.strip()]
+    if not title or len(title) > 140:
+        raise ValueError("Укажите заголовок длиной не более 140 символов.")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) or len(slug) > 90:
+        raise ValueError("URL-адрес должен содержать только латинские буквы, цифры и дефисы.")
+    if len(description) < 40:
+        raise ValueError("SEO-описание должно содержать не менее 40 символов.")
+    if len(paragraphs) < 2:
+        raise ValueError("Добавьте текст статьи минимум из двух абзацев.")
+    return {
+        "slug": slug, "title": title, "description": description,
+        "keyword": keyword or title, "excerpt": paragraphs[0][:220],
+        "lead": paragraphs[0], "sections": [("Материал", paragraphs[1:])],
+        "note": str(payload.get("note") or "Материал носит информационный характер. При неисправности техники обратитесь к специалисту."),
+        "image_alt": str(payload.get("image_alt") or title),
+        "image_caption": str(payload.get("image_caption") or title),
+    }
+
+
 def maybe_publish_due_article(
     env: Mapping[str, Any],
     *,
     now: datetime | None = None,
     force: bool = False,
     expected_slug: str | None = None,
+    article_payload: Mapping[str, Any] | None = None,
+    image_bytes: bytes | None = None,
+    image_extension: str = "",
+    image_assets: list[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Publish one prepared article on schedule, or on an explicit manual request.
 
@@ -544,7 +625,36 @@ def maybe_publish_due_article(
         str(item.get("url") or "").rsplit("/", 1)[-1].removesuffix(".html")
         for item in feed_items
     }
-    article = next((item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None)
+    article = _normalize_custom_article(article_payload) if article_payload else next(
+        (item for item in ARTICLE_LIBRARY if item["slug"] not in published_slugs), None
+    )
+    if article and article["slug"] in published_slugs:
+        return {"status": "duplicate", "reason": "article_slug_already_published"}
+    assets = list(image_assets or [])
+    if image_bytes is not None:
+        assets = [{"bytes": image_bytes, "extension": image_extension}]
+    if len(assets) > 3:
+        return {"status": "invalid_image", "reason": "maximum_three_images"}
+    total_image_bytes = 0
+    normalized_assets: list[dict[str, Any]] = []
+    for asset in assets:
+        raw = asset.get("bytes")
+        extension = str(asset.get("extension") or "").lower()
+        if not isinstance(raw, bytes) or not raw:
+            return {"status": "invalid_image", "reason": "empty_image"}
+        total_image_bytes += len(raw)
+        if extension not in {"jpg", "png", "webp"}:
+            return {"status": "invalid_image", "reason": "unsupported_image_type"}
+        signatures = {
+            "jpg": raw.startswith(b"\xff\xd8\xff"),
+            "png": raw.startswith(b"\x89PNG\r\n\x1a\n"),
+            "webp": raw.startswith(b"RIFF") and raw[8:12] == b"WEBP",
+        }
+        if not signatures.get(extension):
+            return {"status": "invalid_image", "reason": "file_signature_does_not_match_extension"}
+        normalized_assets.append({"bytes": raw, "extension": extension})
+    if total_image_bytes > 1_000_000:
+        return {"status": "invalid_image", "reason": "combined_images_must_be_under_1mb"}
     if article is None:
         return {"status": "queue_exhausted", "published_count": len(published_slugs)}
     if expected_slug and str(article["slug"]) != str(expected_slug):
@@ -556,6 +666,12 @@ def maybe_publish_due_article(
         }
 
     article_path = "news/" + str(article["slug"]) + ".html"
+    image_paths = [
+        "news/images/" + str(article["slug"]) + ("" if index == 1 else f"-{index}") + "." + item["extension"]
+        for index, item in enumerate(normalized_assets, start=1)
+    ]
+    image_urls = [NEWS_URL + path.removeprefix("news/") for path in image_paths]
+    image_url = image_urls[0] if image_urls else ""
     article_target = {"owner": owner, "repo": repo, "path": article_path, "branch": BRANCH}
     try:
         read_github_page_file(article_target, token=token)
@@ -571,10 +687,10 @@ def maybe_publish_due_article(
 
     rss_text, _ = read_github_page_file(targets["rss"], token=token)
     sitemap_text, _ = read_github_page_file(targets["sitemap"], token=token)
-    article_html = render_article_html(article, today)
+    article_html = render_article_html(article, today, image_url=image_url, inline_image_urls=image_urls[1:])
     files = {
         article_path: article_html,
-        "news/feed.json": _build_feed(feed_items, article, today),
+        "news/feed.json": _build_feed(feed_items, article, today, image_url=image_url),
         "news/rss.xml": _build_rss(rss_text, article, today),
         "sitemap.xml": _build_sitemap(sitemap_text, article, today),
     }
@@ -599,6 +715,7 @@ def maybe_publish_due_article(
     commit_sha = _atomic_commit(
         owner=owner, repo=repo, branch=BRANCH, token=token,
         files=files,
+        binary_files={path: item["bytes"] for path, item in zip(image_paths, normalized_assets)} or None,
         message="News: " + str(article["title"]),
     )
 
@@ -611,15 +728,17 @@ def maybe_publish_due_article(
         if actual != expected:
             verified = False
             break
+    github_image_verified = all(
+        _verify_github_binary_file(owner=owner, repo=repo, branch=BRANCH, path=path, token=token, expected=item["bytes"])
+        for path, item in zip(image_paths, normalized_assets)
+    )
+    public_image_verified = all(_verify_public_image(url) for url in image_urls)
     public_verified = (
-        _verify_public_article(
-            _article_url(str(article["slug"])),
-            _seo_title(article),
-        )
+        _verify_public_article(_article_url(str(article["slug"])), _seo_title(article), expected_image_url=image_url)
         if verified else False
     )
     return {
-        "status": "published" if verified and public_verified else "verification_pending",
+        "status": "published" if verified and public_verified and github_image_verified and public_image_verified else "verification_pending",
         "title": str(article["title"]),
         "keyword": str(article["keyword"]),
         "article_url": _article_url(str(article["slug"])),
@@ -628,7 +747,13 @@ def maybe_publish_due_article(
         "interval_days": interval,
         "commit_sha": commit_sha,
         "repository_verified": verified,
-        "public_site_verified": public_verified,
+        "text_verified": verified and public_verified,
+        "feed_verified": verified,
+        "image_verified": github_image_verified and public_image_verified,
+        "public_site_verified": public_verified and public_image_verified,
+        "image_url": image_url,
+        "image_urls": image_urls,
+        "generation_mode": "user_supplied_article" if article_payload else "curated_local_article_library",
         "generation_mode": "curated_local_article_library",
         "external_ai_api_called": False,
         "paid_api_used": False,
