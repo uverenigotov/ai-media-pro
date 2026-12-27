@@ -1752,6 +1752,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.session_state.pop("social_connector_vk_api_user_profile", None)
             st.error(str(exc))
         finally:
+            st.session_state.pop("social_connector_vk_api_pending", None)
             st.query_params.clear()
     if (callback_code or callback_error) and not vk_api_callback:
         pending = consume_vk_id_pending_auth(returned_state)
@@ -1935,6 +1936,9 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
             st.warning(f"Пользовательская авторизация VK API не загружена из Neon: {exc}")
     if _vk_media_token_available(active_media_tokens):
         api_profile = st.session_state.get("social_connector_vk_api_user_profile") or {}
+        api_expires_at = float(active_media_tokens.get("expires_at") or 0)
+        if api_expires_at and api_expires_at <= _time.time() + 120:
+            st.warning("Пользовательский токен VK API истёк. Подключите его заново ниже.")
         st.success(
             f"VK API для медиа подключён: {api_profile.get('account_name') or 'профиль VK'} "
             f"· ID {api_profile.get('account_id') or active_media_tokens.get('user_id') or '—'}."
