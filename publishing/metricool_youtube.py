@@ -129,16 +129,14 @@ def build_youtube_schedule_arguments(
         "draft": False,
         "hasNotReadNotes": False,
         "media": [str(media_url).strip()],
-        "providers": [{
-            "network": "youtube",
-            "youtubeData": {
-                "title": clean_title,
-                "type": video_type,
-                "privacy": privacy,
-                "madeForKids": made_for_kids,
-                "isAiGeneratedContent": bool(is_ai_generated_content),
-            },
-        }],
+        "providers": [{"network": "youtube"}],
+        "youtubeData": {
+            "title": clean_title,
+            "type": video_type,
+            "privacy": privacy,
+            "madeForKids": made_for_kids,
+            "isAiGeneratedContent": bool(is_ai_generated_content),
+        },
         "publicationDate": {
             "dateTime": local_date.replace(tzinfo=None).isoformat(timespec="seconds"),
             "timezone": timezone_name,

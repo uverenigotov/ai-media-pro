@@ -69,7 +69,8 @@ class MetricoolYouTubeTests(unittest.TestCase):
         video = build_youtube_schedule_arguments(**common, video_type="video")
         info = json.loads(video["info"])
         self.assertEqual(info["providers"][0]["network"], "youtube")
-        data = info["providers"][0]["youtubeData"]
+        self.assertEqual(info["providers"], [{"network": "youtube"}])
+        data = info["youtubeData"]
         self.assertEqual(data["title"], "Проверка телевизора LG")
         self.assertEqual(data["type"], "video")
         self.assertEqual(data["privacy"], "unlisted")
@@ -77,7 +78,10 @@ class MetricoolYouTubeTests(unittest.TestCase):
         self.assertTrue(data["isAiGeneratedContent"])
         self.assertEqual(info["publicationDate"]["dateTime"], "2026-12-13T03:35:00")
         short = build_youtube_schedule_arguments(**common, video_type="short")
-        self.assertEqual(json.loads(short["info"])["providers"][0]["youtubeData"]["type"], "short")
+        short_info = json.loads(short["info"])
+        self.assertEqual(short_info["providers"], [{"network": "youtube"}])
+        self.assertEqual(short_info["youtubeData"]["type"], "short")
+        self.assertFalse(short_info["youtubeData"]["madeForKids"])
 
     def test_rejects_missing_title_audience_and_non_https(self):
         common = dict(
