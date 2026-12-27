@@ -16,7 +16,7 @@ from .scheduler_registry import build_scheduler_registry, load_scheduler_registr
 
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-# Deprecated compatibility constants; runtime limits are calculated from budget and active targets.
+# Deprecated compatibility constants; XMLstock is no longer capped by an internal budget.
 DEFAULT_MAX_REQUESTS_PER_CYCLE = 0
 DEFAULT_MAX_REQUESTS_PER_DAY = 0
 DEFAULT_XMLSTOCK_COST_PER_1000_RUB = 25.0
@@ -105,7 +105,7 @@ def scheduler_settings(env: Any = None) -> dict[str, Any]:
 
 
 def effective_cycle_request_limit(configured_limit: int, env: Any) -> int:
-    """Apply provider-specific free-tier limits to a dynamically calculated cycle budget."""
+    """Apply only the existing provider-specific request pacing limit."""
     from .serp_providers import get_google_provider_name
 
     limit = max(0, int(configured_limit))
