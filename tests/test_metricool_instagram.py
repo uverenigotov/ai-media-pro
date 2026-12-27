@@ -103,7 +103,7 @@ class MetricoolInstagramTests(unittest.TestCase):
             images.append((stream.getvalue(), "image/jpeg"))
         self.assertEqual(validate_instagram_media_set(images), "image")
         with self.assertRaisesRegex(ValueError, "несколько изображений"):
-            validate_instagram_media_set(images[:2] + [(b"\\x00\\x00\\x00\\x18ftyp", "video/mp4")])
+            validate_instagram_media_set(images[:2] + [(bytes.fromhex("0000001866747970"), "video/mp4")])
 
     def test_instagram_carousel_rejects_more_than_ten_urls(self):
         urls = [f"https://media.example.com/{index}.jpg" for index in range(11)]
