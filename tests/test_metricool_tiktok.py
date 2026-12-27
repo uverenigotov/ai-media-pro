@@ -76,12 +76,15 @@ class MetricoolTikTokTests(unittest.TestCase):
             tool=self.tool, brand=self.brand,
             scheduled_at_utc="2026-12-13T00:35:00+00:00",
             timezone_name="Europe/Moscow", text="Тест TikTok",
+            title="Заголовок TikTok",
         )
         video = build_tiktok_schedule_arguments(
             **common, media_urls=["https://example.com/video.mp4"], media_kind="video"
         )
         info = json.loads(video["info"])
         self.assertEqual(info["providers"][0]["network"], "tiktok")
+        self.assertEqual(info["providers"][0]["tiktokData"]["title"], "Заголовок TikTok")
+        self.assertEqual(info["text"], "Тест TikTok")
         self.assertTrue(info["autoPublish"])
         self.assertEqual(info["media"], ["https://example.com/video.mp4"])
         self.assertEqual(info["publicationDate"]["dateTime"], "2026-12-13T03:35:00")
