@@ -86,8 +86,6 @@ class MetricoolMCPClientTests(unittest.TestCase):
         self.assertEqual(brands[0]["label"], "Армавиртелеремонт")
         self.assertTrue(MetricoolMCPClient.is_provider_connected(brands[0], "gmb"))
 
-    @patch("publishing.metricool_mcp.urllib.request.urlopen")
-
     def test_tool_error_includes_text_content_detail(self):
         client = MetricoolMCPClient("test-token")
         client.list_tools = lambda: [type("Tool", (), {"name": "createScheduledPost"})()]
@@ -118,6 +116,7 @@ class MetricoolMCPClientTests(unittest.TestCase):
         with self.assertRaisesRegex(MetricoolMCPError, "reported an error"):
             client.call_tool("createScheduledPost", {})
 
+    @patch("publishing.metricool_mcp.urllib.request.urlopen")
     def test_server_error_body_is_not_exposed(self, mocked):
         import urllib.error
         mocked.side_effect = urllib.error.HTTPError(
