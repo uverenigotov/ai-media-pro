@@ -333,8 +333,8 @@ def render_editorial_publishing(st: Any) -> None:
             st.success("Материал опубликован. Проверки текста, изображения и ленты пройдены.")
             if result.get("article_url"):
                 st.markdown(f"[Открыть публикацию]({result['article_url']})")
-            if result.get("image_url"):
-                st.markdown(f"[Открыть изображение]({result['image_url']})")
+            for index, image_link in enumerate(result.get("image_urls") or ([result["image_url"]] if result.get("image_url") else []), start=1):
+                st.markdown(f"[Открыть изображение {index}]({image_link})")
             st.caption(f"Следующая плановая дата: {result.get('next_due_date', '—')}.")
         elif status == "verification_pending":
             st.warning("Коммит создан, но не все проверки сайта завершены. Не запускай публикацию повторно.")
