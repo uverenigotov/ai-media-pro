@@ -86,6 +86,11 @@ from publishing.metricool_tiktok import (
     validate_tiktok_brand_timezone, validate_tiktok_media_set,
     tiktok_request_fingerprint,
 )
+from publishing.metricool_youtube import (
+    build_youtube_schedule_arguments, find_youtube_brand,
+    validate_youtube_brand_timezone, validate_youtube_video,
+    youtube_request_fingerprint,
+)
 from publishing.metricool_instagram import (
     build_instagram_schedule_arguments, find_instagram_brand,
     validate_instagram_brand_timezone, validate_instagram_media,
@@ -104,6 +109,11 @@ from publishing.metricool_store import (
     complete_tiktok_schedule, get_tiktok_schedule,
     mark_tiktok_schedule_failed, mark_tiktok_schedule_unknown,
     reserve_tiktok_schedule,
+)
+from publishing.metricool_store import (
+    complete_youtube_schedule, get_youtube_schedule,
+    mark_youtube_schedule_failed, mark_youtube_schedule_unknown,
+    reserve_youtube_schedule,
 )
 from publishing.metricool_oauth import (
     MetricoolOAuthError, begin_authorization,
@@ -1831,6 +1841,229 @@ def render_metricool_tiktok_job_controls(
             st.error(f"Не удалось подтвердить создание публикации TikTok в Metricool: {exc}. Проверьте календарь перед повторными действиями.")
 
 
+
+def render_metricool_youtube_job_controls(
+    db_path: str | Path,
+    job: dict[str, Any],
+    default_timezone: str,
+    media_dir: str | Path,
+) -> None:
+    """Offer duplicate-safe YouTube video/Shorts scheduling through Metricool."""
+    if str(job.get("platform") or "") != "youtube":
+        return
+    job_id = str(job.get("job_id") or "")
+    if not job_id:
+        return
+
+    record = get_youtube_schedule(str(db_path), job_id)
+    if record:
+        status = str(record.get("status") or "unknown")
+        if status == "scheduled":
+            st.success("Запланировано в Metricool · YouTube.")
+            if record.get("planner_url"):
+                st.link_button("Открыть публикацию в Metricool", str(record["planner_url"]))
+            elif record.get("metricool_post_id"):
+                st.caption(f"ID публикации Metricool: {record['metricool_post_id']}")
+            return
+        if status == "submitting":
+            st.warning("Metricool начал обработку задания, но подтверждение ещё не сохранено. Повтор заблокирован во избежание дубля. Проверьте календарь Metricool.")
+            return
+        if status == "failed":
+            st.error("Metricool явно отклонил публикацию YouTube. Исправьте данные и создайте новое задание.")
+            if record.get("safe_error_message"):
+                st.caption(str(record["safe_error_message"]))
+            return
+        st.warning("Результат обращения к Metricool не подтверждён. Повтор заблокирован, пока вы не проверите календарь.")
+        if record.get("safe_error_message"):
+            st.caption(str(record["safe_error_message"]))
+        return
+
+    if str(job.get("status") or "") != "planned":
+        st.caption("Для отправки на YouTube сначала сохраните задание как запланированное.")
+        return
+
+    all_media = list_media(db_path)
+    media_record = next(
+        (item for item in all_media if str(item.get("media_key")) == str(job.get("media_key") or "")),
+        None,
+    )
+    if not media_record:
+        st.warning("Для публикации YouTube добавьте видео в медиатеку и прикрепите его к заданию.")
+        return
+    mime_type = str(media_record.get("mime_type") or "").lower()
+    if mime_type not in {"video/mp4", "video/quicktime"}:
+        st.warning("YouTube принимает видео. Для этого задания выберите файл MP4 или MOV.")
+        return
+
+    title_default = _clean_text(job.get("title"))
+    video_title = st.text_input(
+        "Заголовок YouTube",
+        value=title_default,
+        max_chars=100,
+        key=f"metricool_youtube_title_{job_id}",
+        help="Заголовок ролика на YouTube.",
+    ).strip()
+    video_type_label = st.selectbox(
+        "Формат YouTube",
+        options=["Обычное видео", "Shorts"],
+        key=f"metricool_youtube_type_{job_id}",
+    )
+    video_type = "short" if video_type_label == "Shorts" else "video"
+    privacy_label = st.selectbox(
+        "Доступ к видео",
+        options=["По ссылке (тестовый режим)", "Приватное", "Открытое"],
+        index=0,
+        key=f"metricool_youtube_privacy_{job_id}",
+    )
+    privacy = {
+        "По ссылке (тестовый режим)": "unlisted",
+        "Приватное": "private",
+        "Открытое": "public",
+    }[privacy_label]
+    kids_label = st.selectbox(
+        "Видео предназначено для детей?",
+        options=["— обязательно выберите —", "Нет", "Да"],
+        key=f"metricool_youtube_kids_{job_id}",
+    )
+    ai_generated = st.checkbox(
+        "Видео содержит реалистичный изменённый или синтетический контент, созданный ИИ",
+        value=False,
+        key=f"metricool_youtube_ai_{job_id}",
+        help="Включайте отметку, когда для этого ролика требуется раскрытие реалистичного изменённого или синтетического контента.",
+    )
+    description = _clean_text(job.get("caption"))
+    st.caption("Описание видео берётся из текста задания. Публикация создаётся в календаре Metricool с выбранной датой.")
+    scheduled_at_utc = str(job.get("scheduled_at_utc") or "")
+    if not scheduled_at_utc:
+        st.caption("У задания не указаны дата и время публикации.")
+        return
+    try:
+        scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+        if scheduled_moment.tzinfo is None:
+            raise ValueError("Время публикации не содержит часовой пояс.")
+        if scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            st.error("Время публикации YouTube уже прошло. Создайте новое задание на будущее.")
+            return
+    except ValueError as exc:
+        st.error(f"Некорректная дата и время для Metricool: {exc}")
+        return
+
+    try:
+        tokens = st.session_state.get("publishing_metricool_oauth_tokens") or load_tokens()
+    except MetricoolOAuthError as exc:
+        st.caption(f"Metricool: {exc}")
+        return
+    direct_secret_client = MetricoolMCPClient()
+    using_secret_token = not tokens and direct_secret_client.configured
+    if not tokens and not using_secret_token:
+        st.caption("Для отправки YouTube из Publisher требуется авторизация Metricool.")
+        return
+    if get_database_provider() != "neon_postgresql":
+        st.warning("Планирование YouTube заблокировано: для защиты от повторов требуется постоянная база Neon PostgreSQL.")
+        return
+    if tokens and not is_persistent_token_storage_configured():
+        st.warning("Для безопасного хранения OAuth Metricool требуется METRICOOL_TOKEN_ENCRYPTION_KEY в Streamlit Secrets.")
+        return
+
+    with st.expander("Предпросмотр YouTube", expanded=True):
+        st.markdown(f"**{video_title or 'Заголовок не заполнен'}**")
+        st.caption(
+            f"{video_type_label} · доступ: {privacy_label} · "
+            f"{'для детей' if kids_label == 'Да' else 'не для детей' if kids_label == 'Нет' else 'аудитория не выбрана'}"
+        )
+        if description:
+            st.write(description)
+        try:
+            with materialize_media(media_dir, media_record) as preview_path:
+                st.video(str(preview_path))
+        except (OSError, StorageAdapterError):
+            st.caption("Предпросмотр видео недоступен.")
+
+    if not video_title:
+        st.warning("Укажите заголовок видео перед планированием.")
+        return
+    if kids_label == "— обязательно выберите —":
+        st.warning("Укажите, предназначено ли видео для детей. Это обязательное поле YouTube.")
+        return
+
+    st.caption("Режим по умолчанию — «по ссылке»: видео не будет публично отображаться в поиске и рекомендациях YouTube.")
+    if st.button(
+        "📅 Запланировать YouTube через Metricool",
+        key=f"metricool_youtube_confirm_button_{job_id}",
+        type="primary",
+    ):
+        reserved = False
+        try:
+            scheduled_moment = datetime.fromisoformat(scheduled_at_utc.replace("Z", "+00:00"))
+            if scheduled_moment.tzinfo is None or scheduled_moment.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Время публикации уже прошло. Создайте новое задание на будущее.")
+            client = _metricool_client_for_publishing()
+            brands = _metricool_brands_for_publishing(client)
+            brand = find_youtube_brand(brands)
+            timezone_name = str(job.get("timezone_name") or default_timezone)
+            validate_youtube_brand_timezone(brand, timezone_name)
+            schedule_tool = find_scheduling_tool(client.list_tools())
+            with materialize_media(media_dir, media_record) as media_path:
+                with media_path.open("rb") as media_file:
+                    prefix = media_file.read(65536)
+                file_size = media_path.stat().st_size
+            validate_youtube_video(prefix, mime_type, file_size)
+            media_url = get_metricool_media_url(media_dir, media_record)
+            arguments = build_youtube_schedule_arguments(
+                schedule_tool, brand,
+                scheduled_at_utc=scheduled_at_utc,
+                timezone_name=timezone_name,
+                title=video_title,
+                text=description,
+                media_url=media_url,
+                video_type=video_type,
+                privacy=privacy,
+                made_for_kids=(kids_label == "Да"),
+                is_ai_generated_content=ai_generated,
+            )
+            fingerprint = youtube_request_fingerprint(
+                job_id, brand_identifier(brand), scheduled_at_utc, video_title,
+                description, str(media_record.get("sha256") or ""),
+                video_type, privacy, kids_label == "Да", ai_generated,
+            )
+            reserved, existing = reserve_youtube_schedule(
+                str(db_path), job_id, fingerprint, scheduled_at_utc,
+            )
+            if not reserved:
+                st.warning("Для этого задания уже существует запись отправки. Новая публикация не создавалась.")
+                if existing and existing.get("planner_url"):
+                    st.link_button("Открыть запись Metricool", str(existing["planner_url"]))
+            else:
+                result = client.schedule_post(schedule_tool.name, arguments)
+                details = parse_schedule_result(result)
+                complete_youtube_schedule(
+                    str(db_path), job_id,
+                    metricool_post_id=details.get("post_id", ""),
+                    planner_url=details.get("planner_url", ""),
+                )
+                st.success("Публикация YouTube создана в календаре Metricool. Само видео ещё не опубликовано.")
+                if details.get("planner_url"):
+                    st.link_button("Открыть запланированную публикацию в Metricool", details["planner_url"])
+                elif details.get("post_id"):
+                    st.caption(f"ID публикации Metricool: {details['post_id']}")
+        except MetricoolProviderRejected as exc:
+            if reserved:
+                try:
+                    mark_youtube_schedule_failed(str(db_path), job_id, str(exc))
+                except Exception:
+                    pass
+            st.error(f"Metricool отклонил публикацию YouTube: {exc}. Исправьте данные и создайте новое задание.")
+        except (MetricoolMCPError, MetricoolOAuthError, ValueError, OSError, RuntimeError) as exc:
+            if reserved:
+                try:
+                    mark_youtube_schedule_unknown(
+                        str(db_path), job_id,
+                        "Metricool не подтвердил результат. Проверьте календарь перед повтором.",
+                    )
+                except Exception:
+                    pass
+            st.error(f"Не удалось подтвердить создание публикации YouTube в Metricool: {exc}. Перед повтором проверьте календарь.")
+
 def _safe_database_error(exc: Exception) -> str:
     """Return useful database diagnostics without exposing credentials."""
     message = str(exc).strip()
@@ -3104,6 +3337,7 @@ def render_publications_ui(app_dir: str | Path, main_db_file: str | Path, posts_
                 render_metricool_instagram_job_controls(db_path, job, default_zone, media_dir)
                 render_metricool_gbp_job_controls(db_path, job, default_zone, media_dir)
                 render_metricool_tiktok_job_controls(db_path, job, default_zone, media_dir)
+                render_metricool_youtube_job_controls(db_path, job, default_zone, media_dir)
 
                 if job.get("status") == "planned":
                     external_gbp = (
