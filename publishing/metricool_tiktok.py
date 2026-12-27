@@ -90,8 +90,8 @@ def validate_tiktok_media(data: bytes, mime_type: str) -> str:
             with Image.open(BytesIO(data)) as image:
                 if image.format != ALLOWED_TIKTOK_IMAGES[mime]:
                     raise ValueError("Содержимое изображения не совпадает с MIME-типом.")
-                if image.width > 1080 or image.height > 1080:
-                    raise ValueError("Для фотокарусели TikTok максимальное разрешение — 1080 пикселей по стороне.")
+                if max(image.width, image.height) > 1920 or min(image.width, image.height) > 1080:
+                    raise ValueError("Для фотокарусели TikTok максимальное разрешение — 1080p (до 1920×1080 или 1080×1920).")
                 image.verify()
         except ValueError:
             raise
