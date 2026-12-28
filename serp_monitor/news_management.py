@@ -7,10 +7,15 @@ import xml.etree.ElementTree as ET
 import urllib.error
 import urllib.request
 from datetime import date
+import base64
+import mimetypes
+import secrets
 from typing import Any, Mapping
 
 from .seo_editorial import (
     BRANCH, REPOSITORY, NEWS_URL, _parse_feed, _atomic_commit, _verify_public_article,
+    _verify_public_image, _verify_github_binary_file, _build_feed, _build_rss,
+    _build_sitemap, _normalize_custom_article, render_article_html, _seo_title,
 )
 from .seo_change_workflow import read_github_page_file
 
@@ -207,4 +212,131 @@ def delete_news(token: str, slug: str) -> dict[str, Any]:
         "commit_sha": commit_sha, "verified": verified,
         "repository_verified": repository_verified,
         "public_article_missing": article_missing_publicly,
+    }
+
+
+MAX_NEWS_IMAGE_BYTES = 2 * 1024 * 1024
+_IMAGE_SIGNATURES = {
+    ".jpg": (b"\\xff\\xd8\\xff",),
+    ".jpeg": (b"\\xff\\xd8\\xff",),
+    ".png": (b"\\x89PNG\\r\\n\\x1a\\n",),
+    ".webp": (b"RIFF",),
+}
+
+
+def create_news(token: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Create and publish one new article only after an explicit UI confirmation."""
+    article = _normalize_custom_article(payload)
+    title = str(article["title"]).strip()
+    description = str(article["description"]).strip()
+    if len(title) > 140 or len(description) > 300:
+        raise ValueError("Заголовок или SEO-описание превышают допустимую длину.")
+    sections = payload.get("sections")
+    if isinstance(sections, list) and sections:
+        normalized_sections = []
+        for section in sections[:12]:
+            if not isinstance(section, Mapping):
+                continue
+            heading = " ".join(str(section.get("heading") or "").split())
+            paragraphs = [
+                " ".join(str(value).split())
+                for value in (section.get("paragraphs") or [])
+                if str(value).strip()
+            ]
+            if heading and paragraphs:
+                normalized_sections.append((heading[:120], paragraphs[:8]))
+        if normalized_sections:
+            article["sections"] = normalized_sections
+    article["lead"] = " ".join(str(payload.get("lead") or article.get("lead") or "").split())
+    article["note"] = " ".join(str(payload.get("note") or article.get("note") or "").split())
+    if len(article["lead"]) < 80 or len(article["lead"]) > 1200:
+        raise ValueError("Вступление должно содержать от 80 до 1200 символов.")
+    if not article["sections"] or len(article["sections"]) < 2:
+        raise ValueError("Добавьте не менее двух содержательных разделов.")
+    for heading, paragraphs in article["sections"]:
+        if len(heading) > 120 or not paragraphs or any(len(p) < 30 or len(p) > 1600 for p in paragraphs):
+            raise ValueError("Проверьте заголовки и абзацы разделов статьи.")
+    slug = str(article["slug"])
+    items = _feed(token)
+    if any(str(item.get("url") or "") == slug + ".html" for item in items):
+        raise ValueError("Статья с таким URL уже существует. Выберите другой адрес.")
+    image_url = str(payload.get("image_url") or "").strip()
+    inline_image_urls = [
+        str(value).strip() for value in (payload.get("inline_image_urls") or [])
+        if str(value).strip()
+    ][:8]
+    allowed_prefix = NEWS_URL + "images/"
+    if any(not value.startswith(allowed_prefix) for value in ([image_url] if image_url else []) + inline_image_urls):
+        raise ValueError("Изображения должны быть загружены в медиатеку новостей сайта.")
+    published = date.today()
+    html = render_article_html(
+        article, published, image_url=image_url, inline_image_urls=inline_image_urls
+    )
+    feed_source = _read("news/feed.json", token)
+    rss_source = _read("news/rss.xml", token)
+    sitemap_source = _read("sitemap.xml", token)
+    files = {
+        "news/" + slug + ".html": html,
+        "news/feed.json": _build_feed(items, article, published, image_url=image_url),
+        "news/rss.xml": _build_rss(rss_source, article, published),
+        "sitemap.xml": _build_sitemap(sitemap_source, article, published),
+    }
+    for path, original in (
+        ("news/feed.json", feed_source), ("news/rss.xml", rss_source),
+        ("sitemap.xml", sitemap_source),
+    ):
+        if _read(path, token) != original:
+            return {"status": "conflict", "path": path}
+    commit_sha = _atomic_commit(
+        owner=REPOSITORY.split("/", 1)[0], repo=REPOSITORY.split("/", 1)[1],
+        branch=BRANCH, token=token, files=files, message="News: publish " + slug,
+    )
+    repository_verified = all(_read(path, token) == value for path, value in files.items())
+    public_verified = _verify_public_article(NEWS_URL + slug + ".html", _seo_title(article), image_url)
+    verified = repository_verified and public_verified
+    return {
+        "status": "created" if verified else "verification_pending",
+        "slug": slug, "url": NEWS_URL + slug + ".html", "commit_sha": commit_sha,
+        "repository_verified": repository_verified, "public_verified": public_verified,
+    }
+
+
+def upload_news_image(token: str, slug: str, filename: str, encoded_data: str) -> dict[str, Any]:
+    """Upload a validated image into the news image folder without deleting existing assets."""
+    if not SLUG_RE.fullmatch(str(slug or "")):
+        raise ValueError("Сначала укажите корректный URL новой статьи.")
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(filename or "").strip()).strip(".-")
+    extension = "." + safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+    if extension not in _IMAGE_SIGNATURES:
+        raise ValueError("Поддерживаются только JPG, PNG и WebP.")
+    try:
+        data = base64.b64decode(str(encoded_data or ""), validate=True)
+    except Exception as exc:
+        raise ValueError("Не удалось прочитать файл изображения.") from exc
+    if not data or len(data) > MAX_NEWS_IMAGE_BYTES:
+        raise ValueError("Размер изображения должен быть не более 2 МБ.")
+    signatures = _IMAGE_SIGNATURES[extension]
+    if not any(data.startswith(signature) for signature in signatures):
+        if extension == ".webp" and not (data.startswith(b"RIFF") and data[8:12] == b"WEBP"):
+            raise ValueError("Содержимое файла не соответствует формату WebP.")
+        elif extension != ".webp":
+            raise ValueError("Содержимое файла не соответствует расширению.")
+    if extension == ".webp" and data[8:12] != b"WEBP":
+        raise ValueError("Файл не является корректным WebP.")
+    suffix = secrets.token_hex(4)
+    path = f"news/images/{slug}-{suffix}{extension}"
+    owner, repo = REPOSITORY.split("/", 1)
+    commit_sha = _atomic_commit(
+        owner=owner, repo=repo, branch=BRANCH, token=token,
+        files={}, binary_files={path: data},
+        message="News: add image for " + slug,
+    )
+    url = NEWS_URL + "images/" + path.rsplit("/", 1)[-1]
+    verified = _verify_github_binary_file(
+        owner=owner, repo=repo, branch=BRANCH, path=path, token=token, expected=data
+    ) and _verify_public_image(url)
+    return {
+        "status": "uploaded" if verified else "verification_pending",
+        "url": url, "path": path, "commit_sha": commit_sha, "verified": verified,
+        "content_type": mimetypes.guess_type(safe_name)[0] or "application/octet-stream",
     }
