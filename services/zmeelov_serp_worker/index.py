@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 
 from serp_monitor.scheduler import handler as scheduler_handler
 
@@ -30,6 +31,51 @@ def handler(event, context):
                 "headers": {"Content-Type": "application/json; charset=utf-8"},
                 "body": json.dumps({"status": "error", "reason": "invalid_json"}, ensure_ascii=False),
             }
+
+
+    if isinstance(event, dict) and str(event.get("action") or "").startswith("news_"):
+        from serp_monitor import news_management
+
+        token = str(os.environ.get("ZMELOV_NEWS_GITHUB_TOKEN") or "").strip()
+        if not token:
+            result = {"status": "error", "reason": "missing_github_token"}
+        else:
+            action = str(event.get("action") or "")
+            slug = str(event.get("slug") or "")
+            try:
+                if action == "news_list":
+                    result = news_management.list_news(token)
+                elif action == "news_read":
+                    result = news_management.read_news(token, slug)
+                elif action == "news_save":
+                    result = news_management.save_news(
+                        token, slug, str(event.get("html") or ""),
+                        str(event.get("title") or ""),
+                        str(event.get("seo_title") or ""),
+                        str(event.get("excerpt") or ""),
+                    )
+                elif action == "news_delete":
+                    result = news_management.delete_news(token, slug)
+                else:
+                    result = {"status": "error", "reason": "unknown_news_action"}
+            except ValueError as exc:
+                result = {"status": "invalid_request", "reason": str(exc)}
+            except Exception as exc:
+                result = {"status": "error", "reason": type(exc).__name__}
+
+        if raw_mode:
+            return json.dumps(result, ensure_ascii=False)
+        status = str(result.get("status") or "error")
+        status_code = 200 if status in {"ok", "saved", "deleted"} else (
+            409 if status in {"conflict", "verification_pending"} else (
+                400 if status == "invalid_request" else 500
+            )
+        )
+        return {
+            "statusCode": status_code,
+            "headers": {"Content-Type": "application/json; charset=utf-8"},
+            "body": json.dumps(result, ensure_ascii=False),
+        }
 
     if isinstance(event, dict) and event.get("action") == "gmail_send_test":
         from serp_monitor.gmail_delivery import send_gmail_test_email
