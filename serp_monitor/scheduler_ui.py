@@ -161,8 +161,14 @@ def render_news_management(st: Any) -> None:
         return
 
     if st.button("Обновить список новостей", key="zmeelov_news_refresh"):
-        st.session_state.pop("zmeelov_news_loaded", None)
-        st.session_state.pop("zmeelov_news_current", None)
+        for state_key in (
+            "zmeelov_news_items", "zmeelov_news_current", "zmeelov_news_editor_slug",
+            "zmeelov_news_selected_url", "zmeelov_news_edit_title",
+            "zmeelov_news_edit_seo_title", "zmeelov_news_edit_excerpt",
+            "zmeelov_news_edit_html", "zmeelov_news_confirm_save",
+            "zmeelov_news_confirm_delete",
+        ):
+            st.session_state.pop(state_key, None)
     if "zmeelov_news_items" not in st.session_state or st.session_state.get("zmeelov_news_refresh_requested"):
         result = _news_editor_request(endpoint, invoke_key, {"action": "news_list"})
         if result.get("status") != "ok":
@@ -193,6 +199,12 @@ def render_news_management(st: Any) -> None:
         if result.get("status") != "ok":
             st.error("Не удалось открыть новость: " + str(result.get("reason") or result.get("status")))
         else:
+            for state_key in (
+                "zmeelov_news_edit_title", "zmeelov_news_edit_seo_title",
+                "zmeelov_news_edit_excerpt", "zmeelov_news_edit_html",
+                "zmeelov_news_confirm_save", "zmeelov_news_confirm_delete",
+            ):
+                st.session_state.pop(state_key, None)
             st.session_state["zmeelov_news_current"] = result
             st.session_state["zmeelov_news_editor_slug"] = slug
 
