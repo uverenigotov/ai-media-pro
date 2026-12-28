@@ -208,12 +208,31 @@ def render_news_management(st: Any) -> None:
         try:
             import google.generativeai as genai
             genai.configure(api_key=gemini_key)
-            model = genai.GenerativeModel("gemini-2.5-flash")
+            available_models = []
+            try:
+                for model_info in genai.list_models():
+                    if "generateContent" in getattr(model_info, "supported_generation_methods", []):
+                        available_models.append(str(model_info.name).replace("models/", ""))
+            except Exception:
+                pass
+            priority = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash-latest", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+            candidates = list(dict.fromkeys([m for m in priority if m in available_models] + available_models + priority))
+            response = None
+            last_error = None
             with st.spinner("Gemini готовит черновик статьи…"):
-                response = model.generate_content(
-                    prompt,
-                    generation_config={"response_mime_type": "application/json", "temperature": 0.65},
-                )
+                for model_name in candidates:
+                    try:
+                        response = genai.GenerativeModel(model_name).generate_content(
+                            prompt, generation_config={"temperature": 0.65}
+                        )
+                        if response and getattr(response, "text", ""):
+                            st.session_state["zmeelov_news_generation_model"] = model_name
+                            break
+                    except Exception as model_error:
+                        last_error = model_error
+                        response = None
+            if not response or not getattr(response, "text", ""):
+                raise RuntimeError("Gemini не вернул текст статьи: " + type(last_error).__name__)
             raw = str(getattr(response, "text", "") or "").strip()
             if raw.startswith("```"):
                 raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
@@ -261,8 +280,10 @@ def render_news_management(st: Any) -> None:
                     "filename": uploaded.name,
                     "data_base64": base64.b64encode(uploaded.getvalue()).decode("ascii"),
                 })
-                if result.get("status") == "uploaded":
+                if result.get("status") in {"uploaded", "verification_pending"} and result.get("url"):
                     uploaded_urls.append(result["url"])
+                    if result.get("status") == "verification_pending":
+                        st.warning(f"{uploaded.name}: файл записан, но публичная проверка не завершилась. URL сохранён в черновике, не загружайте его повторно.")
                 else:
                     st.error(f"Не удалось загрузить {uploaded.name}: {result.get('reason') or result.get('status')}")
             st.session_state["zmeelov_news_uploaded_images"] = uploaded_urls
