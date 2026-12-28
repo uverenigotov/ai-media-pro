@@ -63,7 +63,7 @@ def _update_rss(source: str, slug: str, title: str, excerpt: str) -> str:
         raise ValueError("RSS не содержит ровно одну запись этой новости; сохранение остановлено.")
     _text(matches[0], "title", title)
     _text(matches[0], "description", excerpt)
-    return '<?xml version="1.0" encoding="UTF-8"?>\\n' + ET.tostring(root, encoding="unicode") + "\\n"
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
 def _update_sitemap(source: str, slug: str) -> str:
@@ -78,7 +78,7 @@ def _update_sitemap(source: str, slug: str) -> str:
     if lastmod is None:
         lastmod = ET.SubElement(matches[0], f"{{{ns}}}lastmod")
     lastmod.text = date.today().isoformat()
-    return '<?xml version="1.0" encoding="UTF-8"?>\\n' + ET.tostring(root, encoding="unicode") + "\\n"
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
 def save_news(token: str, slug: str, html: str, title: str, seo_title: str, excerpt: str) -> dict[str, Any]:
@@ -93,10 +93,10 @@ def save_news(token: str, slug: str, html: str, title: str, seo_title: str, exce
         raise ValueError("SEO Title должен содержать от 1 до 70 символов.")
     if not excerpt.strip() or len(excerpt.strip()) > 300:
         raise ValueError("Краткое описание должно содержать от 1 до 300 символов.")
-    if re.search(r"<title\\b[^>]*>.*?</title\\s*>", html, re.I | re.S) is None:
+    if re.search(r"<title\b[^>]*>.*?</title\s*>", html, re.I | re.S) is None:
         raise ValueError("В HTML не найден тег <title>.")
     import html as html_lib
-    found_title = re.search(r"<title\\b[^>]*>(.*?)</title\\s*>", html, re.I | re.S)
+    found_title = re.search(r"<title\b[^>]*>(.*?)</title\s*>", html, re.I | re.S)
     if " ".join(html_lib.unescape(re.sub(r"<[^>]*>", " ", found_title.group(1))).split()) != seo_title.strip():
         raise ValueError("SEO Title в поле и в HTML должны совпадать.")
     items = _feed(token)
@@ -112,7 +112,7 @@ def save_news(token: str, slug: str, html: str, title: str, seo_title: str, exce
     item = dict(items[index])
     item.update({"title": title.strip(), "seo_title": seo_title.strip(), "excerpt": excerpt.strip()})
     items[index] = item
-    feed_after = json.dumps(items, ensure_ascii=False, indent=2) + "\\n"
+    feed_after = json.dumps(items, ensure_ascii=False, indent=2) + "\n"
     files = {
         "news/" + slug + ".html": html,
         "news/feed.json": feed_after,
@@ -158,7 +158,7 @@ def delete_news(token: str, slug: str) -> dict[str, Any]:
     if len(rss_matches) != 1:
         raise ValueError("RSS не содержит ровно одну запись этой новости.")
     channel.remove(rss_matches[0])
-    rss_after = '<?xml version="1.0" encoding="UTF-8"?>\\n' + ET.tostring(rss_root, encoding="unicode") + "\\n"
+    rss_after = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(rss_root, encoding="unicode") + "\n"
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", ns)
     sitemap_root = ET.fromstring(sitemap_source)
@@ -166,9 +166,9 @@ def delete_news(token: str, slug: str) -> dict[str, Any]:
     if len(sitemap_matches) != 1:
         raise ValueError("В sitemap.xml не найдена ровно одна запись этой новости.")
     sitemap_root.remove(sitemap_matches[0])
-    sitemap_after = '<?xml version="1.0" encoding="UTF-8"?>\\n' + ET.tostring(sitemap_root, encoding="unicode") + "\\n"
+    sitemap_after = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(sitemap_root, encoding="unicode") + "\n"
     files = {
-        "news/feed.json": json.dumps(filtered, ensure_ascii=False, indent=2) + "\\n",
+        "news/feed.json": json.dumps(filtered, ensure_ascii=False, indent=2) + "\n",
         "news/rss.xml": rss_after,
         "sitemap.xml": sitemap_after,
     }
