@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 import xml.etree.ElementTree as ET
 
-from serp_monitor.news_management import (\n    _update_rss, _update_sitemap, SLUG_RE, create_news, upload_news_image,\n)
+from serp_monitor.news_management import _update_rss, _update_sitemap, SLUG_RE, create_news, upload_news_image
 from serp_monitor.seo_editorial import NEWS_URL
 
 
