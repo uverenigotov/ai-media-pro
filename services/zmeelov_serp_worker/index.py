@@ -56,6 +56,17 @@ def handler(event, context):
                     )
                 elif action == "news_delete":
                     result = news_management.delete_news(token, slug)
+                elif action == "news_create":
+                    article = event.get("article") if isinstance(event.get("article"), dict) else {}
+                    result = news_management.create_news(
+                        token, {**article, "image_url": event.get("image_url") or "",
+                                "inline_image_urls": event.get("inline_image_urls") or []}
+                    )
+                elif action == "news_upload_image":
+                    result = news_management.upload_news_image(
+                        token, slug, str(event.get("filename") or ""),
+                        str(event.get("data_base64") or ""),
+                    )
                 else:
                     result = {"status": "error", "reason": "unknown_news_action"}
             except ValueError as exc:
@@ -66,7 +77,7 @@ def handler(event, context):
         if raw_mode:
             return json.dumps(result, ensure_ascii=False)
         status = str(result.get("status") or "error")
-        status_code = 200 if status in {"ok", "saved", "deleted"} else (
+        status_code = 200 if status in {"ok", "saved", "deleted", "created", "uploaded"} else (
             409 if status in {"conflict", "verification_pending"} else (
                 400 if status == "invalid_request" else 500
             )
