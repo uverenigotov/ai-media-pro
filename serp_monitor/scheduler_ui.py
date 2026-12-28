@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -106,8 +110,342 @@ def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any
     return plan
 
 
+
+def _news_editor_secret(st: Any, key: str) -> str:
+    try:
+        value = st.secrets.get(key)
+    except Exception:
+        value = None
+    return str(value or os.environ.get(key) or "").strip()
+
+
+def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Api-Key " + invoke_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read(2_000_000).decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        try:
+            result = json.loads(exc.read(1_000_000).decode("utf-8", errors="replace"))
+        except Exception:
+            result = {"status": "error", "reason": f"http_{exc.code}"}
+    if isinstance(result, dict) and isinstance(result.get("body"), str):
+        try:
+            result = json.loads(result["body"])
+        except (TypeError, ValueError):
+            pass
+    return result if isinstance(result, dict) else {"status": "error", "reason": "invalid_response"}
+
+
+def render_news_management(st: Any) -> None:
+    """Manual editor for existing published news; intentionally has no publishing queue."""
+    st.markdown("#### Ручное управление существующими новостями")
+    st.caption(
+        "Здесь можно открыть, изменить или удалить уже опубликованную новость. "
+        "Новые статьи, автопубликация, очередь и расписание публикаций не используются."
+    )
+    endpoint = _news_editor_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
+    invoke_key = _news_editor_secret(st, "ZMELOV_YC_INVOKE_API_KEY")
+    # New article workflow: Gemini creates a draft; publication requires a separate confirmation.
+    st.markdown("#### Создать новую полезную статью")
+    st.caption(
+        "Генерация выполняется по вашему запросу через уже используемый в AI MEDIA PRO Gemini API. "
+        "Сгенерированный материал остаётся черновиком, пока вы не проверите его и отдельно не подтвердите публикацию."
+    )
+    topic = st.text_input(
+        "Тема новой статьи",
+        placeholder="Например: почему телевизор сам выключается и что безопасно проверить",
+        key="zmeelov_news_generation_topic",
+    )
+    audience = st.text_input(
+        "Что важно раскрыть в статье (необязательно)",
+        placeholder="Например: простые проверки без вскрытия корпуса, когда нужна диагностика",
+        key="zmeelov_news_generation_focus",
+    )
+    gemini_key = _news_editor_secret(st, "GEMINI_API_KEY")
+    approve_generation = st.checkbox(
+        "Разрешаю отправить тему в Gemini API для генерации черновика (расход квоты зависит от моего аккаунта)",
+        value=False,
+        key="zmeelov_news_approve_gemini",
+    )
+    if st.button(
+        "✨ Сгенерировать полезную статью",
+        type="primary",
+        disabled=not (topic.strip() and gemini_key and approve_generation),
+        key="zmeelov_news_generate_article",
+    ):
+        prompt = f"""Ты — опытный технический редактор и SEO-копирайтер сайта «Армавиртелеремонт».
+Подготовь полезную, точную и самостоятельную статью на русском языке для владельцев телевизоров.
+Тема: {topic.strip()}
+Дополнительный фокус: {audience.strip() or "раскрой тему с практической стороны"}.
+
+Правила:
+- Не выдумывай цены, адреса, телефоны, гарантии, истории клиентов и характеристики конкретных моделей.
+- Не советуй вскрывать телевизор, работать с высоким напряжением или самостоятельно ремонтировать внутренние узлы.
+- Разделяй безопасные внешние проверки и ситуации, когда нужна диагностика специалиста.
+- Не повторяй ключевую фразу искусственно. Текст должен быть полезным, конкретным и естественным.
+- Создай 5–7 содержательных разделов, в каждом 1–3 развёрнутых абзаца.
+- SEO description 120–250 символов. Заголовок естественный, без кликбейта.
+- slug только латиницей, цифрами и дефисами, без домена и расширения.
+- Верни ТОЛЬКО валидный JSON, без Markdown и пояснений, по схеме:
+{{
+ "slug":"latin-kebab-case",
+ "title":"Заголовок статьи",
+ "description":"SEO description",
+ "keyword":"основная поисковая фраза",
+ "lead":"Вступление 2-4 предложения",
+ "sections":[{{"heading":"Подзаголовок","paragraphs":["Абзац 1","Абзац 2"]}}],
+ "note":"Важное предупреждение по безопасности"
+}}"""
+        try:
+            import google.generativeai as genai
+            genai.configure(api_key=gemini_key)
+            available_models = []
+            try:
+                for model_info in genai.list_models():
+                    if "generateContent" in getattr(model_info, "supported_generation_methods", []):
+                        available_models.append(str(model_info.name).replace("models/", ""))
+            except Exception:
+                pass
+            priority = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash-latest", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+            candidates = list(dict.fromkeys([m for m in priority if m in available_models] + available_models + priority))
+            response = None
+            last_error = None
+            with st.spinner("Gemini готовит черновик статьи…"):
+                for model_name in candidates:
+                    try:
+                        response = genai.GenerativeModel(model_name).generate_content(
+                            prompt, generation_config={"temperature": 0.65}
+                        )
+                        if response and getattr(response, "text", ""):
+                            st.session_state["zmeelov_news_generation_model"] = model_name
+                            break
+                    except Exception as model_error:
+                        last_error = model_error
+                        response = None
+            if not response or not getattr(response, "text", ""):
+                raise RuntimeError("Gemini не вернул текст статьи: " + type(last_error).__name__)
+            raw = str(getattr(response, "text", "") or "").strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict) or not parsed.get("sections"):
+                raise ValueError("Gemini вернул неполную структуру статьи.")
+            st.session_state["zmeelov_news_draft_json"] = json.dumps(parsed, ensure_ascii=False, indent=2)
+            st.session_state["zmeelov_news_uploaded_images"] = []
+            st.success("Черновик создан. Проверьте и при необходимости отредактируйте JSON ниже.")
+        except Exception as exc:
+            st.error("Не удалось сгенерировать статью: " + type(exc).__name__)
+    if not gemini_key:
+        st.info("Для генерации нужен уже используемый в AI MEDIA PRO секрет GEMINI_API_KEY. Значение ключа не выводится и не сохраняется в GitHub.")
+    if "zmeelov_news_draft_json" in st.session_state:
+        draft_text = st.text_area(
+            "Черновик статьи (JSON — можно редактировать)",
+            key="zmeelov_news_draft_json",
+            height=420,
+        )
+        try:
+            draft = json.loads(draft_text)
+            draft_slug = str(draft.get("slug") or "").strip()
+            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", draft_slug):
+                st.warning("Исправьте slug: только латинские буквы, цифры и дефисы.")
+                draft = None
+        except Exception:
+            draft = None
+            st.warning("JSON черновика содержит ошибку. Исправьте его перед загрузкой изображений или публикацией.")
+        uploaded_files = st.file_uploader(
+            "Изображения статьи (JPG, PNG или WebP; до 2 МБ каждое)",
+            type=["jpg", "jpeg", "png", "webp"],
+            accept_multiple_files=True,
+            key="zmeelov_news_image_uploads",
+        )
+        if uploaded_files and draft and st.button("Загрузить изображения в медиатеку сайта", key="zmeelov_news_upload_images"):
+            uploaded_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
+            import base64
+            for uploaded in uploaded_files:
+                if uploaded.size > 2 * 1024 * 1024:
+                    st.error(f"{uploaded.name}: размер больше 2 МБ.")
+                    continue
+                result = _news_editor_request(endpoint, invoke_key, {
+                    "action": "news_upload_image",
+                    "slug": draft_slug,
+                    "filename": uploaded.name,
+                    "data_base64": base64.b64encode(uploaded.getvalue()).decode("ascii"),
+                })
+                if result.get("status") in {"uploaded", "verification_pending"} and result.get("url"):
+                    uploaded_urls.append(result["url"])
+                    if result.get("status") == "verification_pending":
+                        st.warning(f"{uploaded.name}: файл записан, но публичная проверка не завершилась. URL сохранён в черновике, не загружайте его повторно.")
+                else:
+                    st.error(f"Не удалось загрузить {uploaded.name}: {result.get('reason') or result.get('status')}")
+            st.session_state["zmeelov_news_uploaded_images"] = uploaded_urls
+        image_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
+        if image_urls:
+            st.write("Загруженные изображения:")
+            for image_url in image_urls:
+                st.code(image_url)
+        if draft:
+            confirm_create = st.checkbox(
+                "Проверил текст и подтверждаю создание и немедленную ручную публикацию этой статьи на сайте",
+                key="zmeelov_news_confirm_create",
+            )
+            if st.button(
+                "Опубликовать новую статью вручную",
+                type="primary",
+                disabled=not confirm_create,
+                key="zmeelov_news_create",
+            ):
+                body = "\n\n".join(
+                    [str(draft.get("lead") or "")] +
+                    [str(paragraph) for section in (draft.get("sections") or [])
+                     for paragraph in (section.get("paragraphs") or [])]
+                )
+                article_payload = {
+                    **draft,
+                    "body": body,
+                    "lead": draft.get("lead") or "",
+                }
+                result = _news_editor_request(endpoint, invoke_key, {
+                    "action": "news_create",
+                    "article": article_payload,
+                    "image_url": image_urls[0] if image_urls else "",
+                    "inline_image_urls": image_urls[1:],
+                })
+                if result.get("status") == "created":
+                    st.success("Новая статья опубликована и проверена: " + str(result.get("url") or ""))
+                    for state_key in ("zmeelov_news_draft_json", "zmeelov_news_uploaded_images",
+                                      "zmeelov_news_confirm_create", "zmeelov_news_items"):
+                        st.session_state.pop(state_key, None)
+                    st.rerun()
+                elif result.get("status") == "verification_pending":
+                    st.warning("Коммит создан, но проверка сайта не завершена. Не нажимайте публикацию повторно; проверьте GitHub и сайт.")
+                elif result.get("status") == "conflict":
+                    st.error("Лента сайта изменилась во время публикации. Обновите список и повторите проверку.")
+                else:
+                    st.error("Публикация не подтверждена: " + str(result.get("reason") or result.get("status")))
+
+    st.markdown("---")
+    if not endpoint or not invoke_key:
+        st.warning(
+            "Не настроен вызов облачной функции. Проверьте ZMELOV_MANUAL_PUBLISH_URL "
+            "и ZMELOV_YC_INVOKE_API_KEY в Streamlit Secrets."
+        )
+        return
+
+    if st.button("Обновить список новостей", key="zmeelov_news_refresh"):
+        for state_key in (
+            "zmeelov_news_items", "zmeelov_news_current", "zmeelov_news_editor_slug",
+            "zmeelov_news_selected_url", "zmeelov_news_edit_title",
+            "zmeelov_news_edit_seo_title", "zmeelov_news_edit_excerpt",
+            "zmeelov_news_edit_html", "zmeelov_news_confirm_save",
+            "zmeelov_news_confirm_delete",
+        ):
+            st.session_state.pop(state_key, None)
+    if "zmeelov_news_items" not in st.session_state or st.session_state.get("zmeelov_news_refresh_requested"):
+        result = _news_editor_request(endpoint, invoke_key, {"action": "news_list"})
+        if result.get("status") != "ok":
+            st.error("Не удалось получить список новостей: " + str(result.get("reason") or result.get("status")))
+            return
+        st.session_state["zmeelov_news_items"] = result.get("items") or []
+        st.session_state["zmeelov_news_refresh_requested"] = False
+
+    items = st.session_state.get("zmeelov_news_items") or []
+    if not items:
+        st.info("В ленте сайта пока нет новостей.")
+        return
+    labels = {
+        str(item.get("url") or ""): (
+            str(item.get("date") or "") + " · " + str(item.get("title") or item.get("url") or "Без заголовка")
+        )
+        for item in items
+    }
+    selected_url = st.selectbox(
+        "Выберите опубликованную новость",
+        list(labels),
+        format_func=lambda value: labels.get(value, value),
+        key="zmeelov_news_selected_url",
+    )
+    slug = str(selected_url).removesuffix(".html")
+    if st.button("Открыть новость для редактирования", key="zmeelov_news_open"):
+        result = _news_editor_request(endpoint, invoke_key, {"action": "news_read", "slug": slug})
+        if result.get("status") != "ok":
+            st.error("Не удалось открыть новость: " + str(result.get("reason") or result.get("status")))
+        else:
+            for state_key in (
+                "zmeelov_news_edit_title", "zmeelov_news_edit_seo_title",
+                "zmeelov_news_edit_excerpt", "zmeelov_news_edit_html",
+                "zmeelov_news_confirm_save", "zmeelov_news_confirm_delete",
+            ):
+                st.session_state.pop(state_key, None)
+            st.session_state["zmeelov_news_current"] = result
+            st.session_state["zmeelov_news_editor_slug"] = slug
+
+    current = st.session_state.get("zmeelov_news_current")
+    if not current or st.session_state.get("zmeelov_news_editor_slug") != slug:
+        return
+    item = current.get("item") or {}
+    st.markdown("---")
+    st.markdown("**Редактирование выбранной новости**")
+    title = st.text_input("Заголовок в ленте", value=str(item.get("title") or ""), key="zmeelov_news_edit_title")
+    seo_title = st.text_input("SEO Title (должен совпадать с <title> в HTML)", value=str(item.get("seo_title") or ""), key="zmeelov_news_edit_seo_title")
+    excerpt = st.text_area("Краткое описание в ленте и RSS", value=str(item.get("excerpt") or ""), key="zmeelov_news_edit_excerpt", height=90)
+    source_html = st.text_area("HTML статьи", value=str(current.get("html") or ""), height=420, key="zmeelov_news_edit_html")
+    with st.expander("Предпросмотр HTML"):
+        st.components.v1.html(source_html, height=650, scrolling=True)
+
+    confirm_save = st.checkbox(
+        "Проверил изменения и подтверждаю сохранение на сайте",
+        key="zmeelov_news_confirm_save",
+    )
+    if st.button("Сохранить изменения", type="primary", disabled=not confirm_save, key="zmeelov_news_save"):
+        result = _news_editor_request(endpoint, invoke_key, {
+            "action": "news_save", "slug": slug, "html": source_html,
+            "title": title, "seo_title": seo_title, "excerpt": excerpt,
+        })
+        if result.get("status") == "saved":
+            st.success("Изменения записаны в GitHub и повторно прочитаны для проверки.")
+            st.session_state.pop("zmeelov_news_current", None)
+            st.session_state.pop("zmeelov_news_items", None)
+            st.rerun()
+        elif result.get("status") == "verification_pending":
+            st.warning("Коммит создан, но повторная проверка не завершилась. Не повторяйте сохранение; проверьте сайт и GitHub.")
+        elif result.get("status") == "conflict":
+            st.error("Файл изменился после открытия редактора. Обновите список и откройте новость заново.")
+        else:
+            st.error("Сохранение не подтверждено: " + str(result.get("reason") or result.get("status")))
+
+    st.markdown("**Удаление новости**")
+    st.caption("Удаляется HTML-файл статьи и её записи из feed.json, rss.xml и sitemap.xml. Изображения не удаляются.")
+    confirm_delete = st.checkbox(
+        "Подтверждаю удаление этой новости с сайта",
+        key="zmeelov_news_confirm_delete",
+    )
+    if st.button("Удалить новость", disabled=not confirm_delete, key="zmeelov_news_delete"):
+        result = _news_editor_request(endpoint, invoke_key, {"action": "news_delete", "slug": slug})
+        if result.get("status") == "deleted":
+            st.success("Новость удалена; ленты и карта сайта обновлены и проверены.")
+            st.session_state.pop("zmeelov_news_current", None)
+            st.session_state.pop("zmeelov_news_items", None)
+            st.rerun()
+        elif result.get("status") == "verification_pending":
+            st.warning("Коммит создан, но повторная проверка не завершилась. Не повторяйте удаление.")
+        elif result.get("status") == "conflict":
+            st.error("Сайт изменился после открытия редактора. Обновите список и повторите проверку.")
+        else:
+            st.error("Удаление не подтверждено: " + str(result.get("reason") or result.get("status")))
+
+
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
     render_monitoring_budget_plan(st, db_path)
+    render_news_management(st)
     st.markdown("#### Автоматические отчёты SERP")
     reports = load_scheduler_reports(db_path, limit=limit)
     if not reports:
