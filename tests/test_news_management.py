@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 import xml.etree.ElementTree as ET
 
-from serp_monitor.news_management import _update_rss, _update_sitemap, SLUG_RE
+from serp_monitor.news_management import (\n    _update_rss, _update_sitemap, SLUG_RE, create_news, upload_news_image,\n)
 from serp_monitor.seo_editorial import NEWS_URL
 
 
@@ -51,6 +51,21 @@ class NewsManagementTests(unittest.TestCase):
         source = f'<urlset xmlns="{ns}"></urlset>'
         with self.assertRaises(ValueError):
             _update_sitemap(source, "missing")
+
+
+    def test_create_news_rejects_incomplete_article_before_github_write(self):
+        with self.assertRaises(ValueError):
+            create_news("unused", {"title": "", "slug": "../bad", "description": "", "body": ""})
+
+    def test_image_upload_rejects_unsafe_slug_and_unsupported_extension(self):
+        with self.assertRaises(ValueError):
+            upload_news_image("unused", "../bad", "photo.png", "bm90YW4=")
+        with self.assertRaises(ValueError):
+            upload_news_image("unused", "valid-slug", "photo.svg", "bm90YW4=")
+
+    def test_image_upload_checks_file_signature(self):
+        with self.assertRaises(ValueError):
+            upload_news_image("unused", "valid-slug", "photo.png", "bm90YW4=")
 
 
 if __name__ == "__main__":
