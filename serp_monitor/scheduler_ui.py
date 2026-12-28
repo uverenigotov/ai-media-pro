@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -106,8 +109,151 @@ def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any
     return plan
 
 
+
+def _news_editor_secret(st: Any, key: str) -> str:
+    try:
+        value = st.secrets.get(key)
+    except Exception:
+        value = None
+    return str(value or os.environ.get(key) or "").strip()
+
+
+def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Api-Key " + invoke_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read(2_000_000).decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        try:
+            result = json.loads(exc.read(1_000_000).decode("utf-8", errors="replace"))
+        except Exception:
+            result = {"status": "error", "reason": f"http_{exc.code}"}
+    if isinstance(result, dict) and isinstance(result.get("body"), str):
+        try:
+            result = json.loads(result["body"])
+        except (TypeError, ValueError):
+            pass
+    return result if isinstance(result, dict) else {"status": "error", "reason": "invalid_response"}
+
+
+def render_news_management(st: Any) -> None:
+    """Manual editor for existing published news; intentionally has no publishing queue."""
+    st.markdown("#### Ручное управление существующими новостями")
+    st.caption(
+        "Здесь можно открыть, изменить или удалить уже опубликованную новость. "
+        "Новые статьи, автопубликация, очередь и расписание публикаций не используются."
+    )
+    endpoint = _news_editor_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
+    invoke_key = _news_editor_secret(st, "ZMELOV_YC_INVOKE_API_KEY")
+    if not endpoint or not invoke_key:
+        st.warning(
+            "Не настроен вызов облачной функции. Проверьте ZMELOV_MANUAL_PUBLISH_URL "
+            "и ZMELOV_YC_INVOKE_API_KEY в Streamlit Secrets."
+        )
+        return
+
+    if st.button("Обновить список новостей", key="zmeelov_news_refresh"):
+        st.session_state.pop("zmeelov_news_loaded", None)
+        st.session_state.pop("zmeelov_news_current", None)
+    if "zmeelov_news_items" not in st.session_state or st.session_state.get("zmeelov_news_refresh_requested"):
+        result = _news_editor_request(endpoint, invoke_key, {"action": "news_list"})
+        if result.get("status") != "ok":
+            st.error("Не удалось получить список новостей: " + str(result.get("reason") or result.get("status")))
+            return
+        st.session_state["zmeelov_news_items"] = result.get("items") or []
+        st.session_state["zmeelov_news_refresh_requested"] = False
+
+    items = st.session_state.get("zmeelov_news_items") or []
+    if not items:
+        st.info("В ленте сайта пока нет новостей.")
+        return
+    labels = {
+        str(item.get("url") or ""): (
+            str(item.get("date") or "") + " · " + str(item.get("title") or item.get("url") or "Без заголовка")
+        )
+        for item in items
+    }
+    selected_url = st.selectbox(
+        "Выберите опубликованную новость",
+        list(labels),
+        format_func=lambda value: labels.get(value, value),
+        key="zmeelov_news_selected_url",
+    )
+    slug = str(selected_url).removesuffix(".html")
+    if st.button("Открыть новость для редактирования", key="zmeelov_news_open"):
+        result = _news_editor_request(endpoint, invoke_key, {"action": "news_read", "slug": slug})
+        if result.get("status") != "ok":
+            st.error("Не удалось открыть новость: " + str(result.get("reason") or result.get("status")))
+        else:
+            st.session_state["zmeelov_news_current"] = result
+            st.session_state["zmeelov_news_editor_slug"] = slug
+
+    current = st.session_state.get("zmeelov_news_current")
+    if not current or st.session_state.get("zmeelov_news_editor_slug") != slug:
+        return
+    item = current.get("item") or {}
+    st.markdown("---")
+    st.markdown("**Редактирование выбранной новости**")
+    title = st.text_input("Заголовок в ленте", value=str(item.get("title") or ""), key="zmeelov_news_edit_title")
+    seo_title = st.text_input("SEO Title (должен совпадать с <title> в HTML)", value=str(item.get("seo_title") or ""), key="zmeelov_news_edit_seo_title")
+    excerpt = st.text_area("Краткое описание в ленте и RSS", value=str(item.get("excerpt") or ""), key="zmeelov_news_edit_excerpt", height=90)
+    source_html = st.text_area("HTML статьи", value=str(current.get("html") or ""), height=420, key="zmeelov_news_edit_html")
+    with st.expander("Предпросмотр HTML"):
+        st.components.v1.html(source_html, height=650, scrolling=True)
+
+    confirm_save = st.checkbox(
+        "Проверил изменения и подтверждаю сохранение на сайте",
+        key="zmeelov_news_confirm_save",
+    )
+    if st.button("Сохранить изменения", type="primary", disabled=not confirm_save, key="zmeelov_news_save"):
+        result = _news_editor_request(endpoint, invoke_key, {
+            "action": "news_save", "slug": slug, "html": source_html,
+            "title": title, "seo_title": seo_title, "excerpt": excerpt,
+        })
+        if result.get("status") == "saved":
+            st.success("Изменения записаны в GitHub и повторно прочитаны для проверки.")
+            st.session_state.pop("zmeelov_news_current", None)
+            st.session_state.pop("zmeelov_news_items", None)
+            st.rerun()
+        elif result.get("status") == "verification_pending":
+            st.warning("Коммит создан, но повторная проверка не завершилась. Не повторяйте сохранение; проверьте сайт и GitHub.")
+        elif result.get("status") == "conflict":
+            st.error("Файл изменился после открытия редактора. Обновите список и откройте новость заново.")
+        else:
+            st.error("Сохранение не подтверждено: " + str(result.get("reason") or result.get("status")))
+
+    st.markdown("**Удаление новости**")
+    st.caption("Удаляется HTML-файл статьи и её записи из feed.json, rss.xml и sitemap.xml. Изображения не удаляются.")
+    confirm_delete = st.checkbox(
+        "Подтверждаю удаление этой новости с сайта",
+        key="zmeelov_news_confirm_delete",
+    )
+    if st.button("Удалить новость", disabled=not confirm_delete, key="zmeelov_news_delete"):
+        result = _news_editor_request(endpoint, invoke_key, {"action": "news_delete", "slug": slug})
+        if result.get("status") == "deleted":
+            st.success("Новость удалена; ленты и карта сайта обновлены и проверены.")
+            st.session_state.pop("zmeelov_news_current", None)
+            st.session_state.pop("zmeelov_news_items", None)
+            st.rerun()
+        elif result.get("status") == "verification_pending":
+            st.warning("Коммит создан, но повторная проверка не завершилась. Не повторяйте удаление.")
+        elif result.get("status") == "conflict":
+            st.error("Сайт изменился после открытия редактора. Обновите список и повторите проверку.")
+        else:
+            st.error("Удаление не подтверждено: " + str(result.get("reason") or result.get("status")))
+
+
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
     render_monitoring_budget_plan(st, db_path)
+    render_news_management(st)
     st.markdown("#### Автоматические отчёты SERP")
     reports = load_scheduler_reports(db_path, limit=limit)
     if not reports:
