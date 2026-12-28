@@ -474,6 +474,7 @@ def _atomic_commit(
     *, owner: str, repo: str, branch: str, token: str,
     files: Mapping[str, str], message: str,
     binary_files: Mapping[str, bytes] | None = None,
+    delete_paths: list[str] | None = None,
 ) -> str:
     from .seo_change_workflow import _github_request
 
@@ -504,6 +505,8 @@ def _atomic_commit(
         if not blob_sha:
             raise RuntimeError("GitHub не подтвердил подготовку одного из файлов публикации.")
         tree_items.append({"path": path, "mode": "100644", "type": "blob", "sha": blob_sha})
+    for path in delete_paths or []:
+        tree_items.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
     tree = _github_request(
         _api_url(owner, repo, "git/trees"), token=token, method="POST",
         payload={"base_tree": base_tree, "tree": tree_items},
