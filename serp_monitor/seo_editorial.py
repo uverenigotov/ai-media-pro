@@ -1,7 +1,6 @@
-"""Shared news metadata and feed helpers for manual editing of existing articles."""
+"""News metadata, feed and GitHub commit helpers for Zmeelov."""
 from __future__ import annotations
 
-import base64
 import json
 import re
 import urllib.error
