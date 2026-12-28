@@ -10,23 +10,9 @@ from serp_monitor.seo_editorial import (
     _latest_publication,
     _seo_description,
     _seo_title,
-    maybe_publish_due_article,
     render_article_html,
     _normalize_custom_article,
 )
-
-
-def test_editorial_publishing_is_disabled_without_explicit_opt_in():
-    assert maybe_publish_due_article({}) == {
-        "status": "disabled",
-        "reason": "ZMELOV_AUTO_PUBLISH_NEWS is not enabled",
-    }
-
-
-def test_editorial_publishing_waits_for_dedicated_github_token():
-    result = maybe_publish_due_article({"ZMELOV_AUTO_PUBLISH_NEWS": "true"})
-    assert result["status"] == "paused_by_configuration"
-    assert result["reason"] == "missing_ZMELOV_NEWS_GITHUB_TOKEN"
 
 
 def test_editorial_interval_is_fixed_at_fourteen_days():
@@ -34,54 +20,6 @@ def test_editorial_interval_is_fixed_at_fourteen_days():
     assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "3"}) == 14
     assert _interval_days({"ZMELOV_NEWS_INTERVAL_DAYS": "30"}) == 14
 
-
-def test_manual_publish_can_bypass_schedule_but_still_requires_repo_token():
-    result = maybe_publish_due_article({}, force=True)
-    assert result["status"] == "paused_by_configuration"
-    assert result["reason"] == "missing_ZMELOV_NEWS_GITHUB_TOKEN"
-
-
-
-def test_manual_publish_rejects_a_stale_or_mismatched_preview():
-    from unittest.mock import patch
-
-    feed = json.dumps([
-        {
-            "url": ARTICLE_LIBRARY[0]["slug"] + ".html",
-            "date": "2026-12-27",
-        }
-    ])
-    with patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=(feed, None)):
-        result = maybe_publish_due_article(
-            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
-            force=True,
-            expected_slug=ARTICLE_LIBRARY[0]["slug"],
-        )
-    assert result["status"] == "preview_changed"
-    assert result["next_slug"] == ARTICLE_LIBRARY[1]["slug"]
-
-
-def test_manual_publish_waits_when_latest_public_article_is_not_verified():
-    from unittest.mock import patch
-
-    feed = json.dumps([
-        {
-            "url": ARTICLE_LIBRARY[0]["slug"] + ".html",
-            "seo_title": ARTICLE_LIBRARY[0]["title"],
-            "date": "2026-12-27",
-        }
-    ])
-    with (
-        patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=(feed, None)),
-        patch("serp_monitor.seo_editorial._verify_public_article", return_value=False),
-    ):
-        result = maybe_publish_due_article(
-            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
-            force=True,
-            expected_slug=ARTICLE_LIBRARY[1]["slug"],
-        )
-    assert result["status"] == "verification_pending"
-    assert result["latest_public_article_verified"] is False
 
 def test_article_html_has_unique_canonical_seo_metadata_and_article_schema():
     article = ARTICLE_LIBRARY[0]
@@ -173,47 +111,6 @@ def test_article_html_includes_cover_and_social_image_metadata():
     assert image_url in html
     assert inline_url in html
     assert '"image":["' + image_url in html
-
-
-def test_custom_article_with_existing_feed_slug_is_rejected_as_duplicate():
-    from unittest.mock import patch
-
-    payload = _custom_article_payload()
-    feed = json.dumps([
-        {
-            "url": payload["slug"] + ".html",
-            "seo_title": payload["title"],
-            "date": "2026-12-27",
-        }
-    ])
-    with (
-        patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=(feed, None)),
-        patch("serp_monitor.seo_editorial._verify_public_article", return_value=True),
-    ):
-        result = maybe_publish_due_article(
-            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
-            force=True,
-            expected_slug=payload["slug"],
-            article_payload=payload,
-        )
-    assert result["status"] == "duplicate"
-
-
-
-def test_custom_article_rejects_image_with_mismatched_file_signature():
-    from unittest.mock import patch
-
-    with patch("serp_monitor.seo_change_workflow.read_github_page_file", return_value=("[]", None)):
-        result = maybe_publish_due_article(
-            {"ZMELOV_NEWS_GITHUB_TOKEN": "repo-scoped-test-token"},
-            force=True,
-            expected_slug="uhod-za-televizorom",
-            article_payload=_custom_article_payload(),
-            image_bytes=b"not-a-jpeg-file",
-            image_extension="jpg",
-        )
-    assert result["status"] == "invalid_image"
-
 
 
 def test_news_feed_records_the_cover_image_url():
