@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import re
 import xml.etree.ElementTree as ET
+import urllib.error
+import urllib.request
 from datetime import date
 from typing import Any, Mapping
 
 from .seo_editorial import (
-    BRANCH, REPOSITORY, NEWS_URL, _parse_feed, _atomic_commit,
+    BRANCH, REPOSITORY, NEWS_URL, _parse_feed, _atomic_commit, _verify_public_article,
 )
 from .seo_change_workflow import read_github_page_file
 
@@ -132,8 +134,14 @@ def save_news(token: str, slug: str, html: str, title: str, seo_title: str, exce
         owner=REPOSITORY.split("/", 1)[0], repo=REPOSITORY.split("/", 1)[1],
         branch=BRANCH, token=token, files=files, message="News: update " + slug,
     )
-    verified = all(_read(path, token) == value for path, value in files.items())
-    return {"status": "saved" if verified else "verification_pending", "commit_sha": commit_sha, "verified": verified}
+    repository_verified = all(_read(path, token) == value for path, value in files.items())
+    public_verified = _verify_public_article(NEWS_URL + slug + ".html", seo_title.strip())
+    verified = repository_verified and public_verified
+    return {
+        "status": "saved" if verified else "verification_pending",
+        "commit_sha": commit_sha, "verified": verified,
+        "repository_verified": repository_verified, "public_verified": public_verified,
+    }
 
 
 def delete_news(token: str, slug: str) -> dict[str, Any]:
@@ -183,5 +191,20 @@ def delete_news(token: str, slug: str) -> dict[str, Any]:
         branch=BRANCH, token=token, files=files, message="News: delete " + slug,
         delete_paths=[article_path],
     )
-    verified = all(_read(path, token) == value for path, value in files.items())
-    return {"status": "deleted" if verified else "verification_pending", "commit_sha": commit_sha, "verified": verified}
+    repository_verified = all(_read(path, token) == value for path, value in files.items())
+    article_missing_publicly = False
+    try:
+        request = urllib.request.Request(NEWS_URL + slug + ".html", headers={"User-Agent": "AI-MEDIA-PRO-Zmeelov-News/1.0"})
+        with urllib.request.urlopen(request, timeout=12):
+            article_missing_publicly = False
+    except urllib.error.HTTPError as exc:
+        article_missing_publicly = exc.code == 404
+    except (urllib.error.URLError, TimeoutError, OSError):
+        article_missing_publicly = False
+    verified = repository_verified and article_missing_publicly
+    return {
+        "status": "deleted" if verified else "verification_pending",
+        "commit_sha": commit_sha, "verified": verified,
+        "repository_verified": repository_verified,
+        "public_article_missing": article_missing_publicly,
+    }
