@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+"""Regression tests for safe manual news editing, creation and image uploads."""
+
 import unittest
 import xml.etree.ElementTree as ET
 
