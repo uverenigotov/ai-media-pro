@@ -1,14 +1,7 @@
-"""Zmeelov reports, editorial calendar and confirmed manual publishing UI."""
+"""Zmeelov scheduler reports and monitoring notifications UI."""
 from __future__ import annotations
 
-import base64
 import json
-import os
-import re
-import urllib.error
-import urllib.request
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
@@ -111,14 +104,6 @@ def render_monitoring_budget_plan(st: Any, db_path: str | Path) -> dict[str, Any
             hide_index=True,
         )
     return plan
-
-
-def _streamlit_secret(st: Any, key: str) -> str:
-    try:
-        value = st.secrets.get(key)
-    except Exception:
-        value = None
-    return str(value or os.environ.get(key) or "").strip()
 
 
 def render_scheduler_reports(st: Any, db_path: str | Path, limit: int = 10) -> None:
