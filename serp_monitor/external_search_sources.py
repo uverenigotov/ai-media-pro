@@ -1,0 +1,242 @@
+"""Read-only UI for optional Yandex Metrica and Webmaster sources."""
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import urlsplit
+
+
+def _metric_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in report.get("data") or []:
+        dimensions = item.get("dimensions") or []
+        metrics = item.get("metrics") or []
+        row: dict[str, Any] = {
+            "Сегмент": " / ".join(
+                str(value.get("name") or value.get("id") or "")
+                for value in dimensions if isinstance(value, dict)
+            ) or "Итого"
+        }
+        for index, value in enumerate(metrics):
+            row[f"Метрика {index + 1}"] = value
+        rows.append(row)
+    if not rows and report.get("totals"):
+        rows.append({
+            "Сегмент": "Итого",
+            **{f"Метрика {index + 1}": value for index, value in enumerate(report["totals"])},
+        })
+    return rows
+
+
+def _webmaster_query_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in payload.get("text_indicator_to_statistics") or []:
+        indicator = item.get("text_indicator") or {}
+        complementary = item.get("popular_complementary_indicator") or {}
+        totals: dict[str, float] = {}
+        for statistic in item.get("statistics") or []:
+            field = str(statistic.get("field") or "")
+            try:
+                value = float(statistic.get("value") or 0)
+            except (TypeError, ValueError):
+                value = 0.0
+            totals[field] = totals.get(field, 0.0) + value
+        rows.append({
+            "Запрос / URL": indicator.get("value") or "—",
+            "Связанный URL / запрос": complementary.get("value") or "—",
+            "Показы": round(totals.get("IMPRESSIONS", 0)),
+            "Клики": round(totals.get("CLICKS", 0)),
+            "Позиция (сумма по датам)": round(totals.get("POSITION", 0), 2),
+            "CTR (сумма по датам)": round(totals.get("CTR", 0), 2),
+        })
+    return rows
+
+
+def render_external_search_sources(
+    st: Any,
+    *,
+    businesses: list[dict[str, Any]],
+    business_id: int | None,
+    project_sites: list[dict[str, Any]],
+    selected_site: dict[str, Any] | None,
+    date_from: Any,
+    date_to: Any,
+) -> None:
+    """Render opt-in, read-only Metrica and Webmaster API refresh controls."""
+    import os
+
+    business = next(
+        (item for item in businesses if business_id is not None
+         and int(item.get("business_id") or 0) == int(business_id)),
+        None,
+    )
+    site = selected_site or next(
+        (item for item in project_sites if item.get("is_primary")),
+        project_sites[0] if project_sites else None,
+    )
+    st.markdown("#### Органическая аналитика: Метрика и Вебмастер")
+    st.caption(
+        "Эти источники дополняют рекламные отчёты Директа органическими запросами, "
+        "посещаемостью, целями и состоянием индексации. Все запросы только на чтение."
+    )
+
+    with st.expander("Яндекс Метрика — цели и посещаемость сайта", expanded=False):
+        from .metrika_api import YandexMetrikaClient, YandexMetrikaConfig
+
+        secret_counter = ""
+        try:
+            secret_counter = str(st.secrets.get("YANDEX_METRIKA_COUNTER_ID", "") or "").strip()
+        except Exception:
+            pass
+        default_counter = (
+            secret_counter
+            or os.getenv("YANDEX_METRIKA_COUNTER_ID", "").strip()
+        )
+        if not default_counter and business:
+            name = str(business.get("name") or business.get("slug") or "").casefold()
+            if "армавир" in name or "armavir" in name:
+                default_counter = "109234230"
+        counter_id = st.text_input(
+            "ID счётчика сайта", value=default_counter,
+            key="zmeelov_metrika_counter_id",
+        )
+        config = YandexMetrikaConfig.from_env(st.secrets)
+        if not config:
+            st.warning(
+                "Для подключения добавьте YANDEX_METRIKA_TOKEN в Secrets. "
+                "Токен должен иметь доступ metrika:read."
+            )
+        elif st.button(
+            "Получить цели и статистику Метрики",
+            key="zmeelov_metrika_refresh",
+        ):
+            try:
+                if not date_from or not date_to:
+                    st.warning("Выберите период анализа.")
+                else:
+                    client = YandexMetrikaClient(config)
+                    with st.spinner("Читаю цели и статистику Яндекс Метрики…"):
+                        goals = client.get_counter_goals(counter_id)
+                        goal_ids = [
+                            str(goal["id"]) for goal in goals
+                            if str(goal.get("id") or "").isdigit()
+                        ]
+                        metrics = [
+                            "ym:s:visits", "ym:s:users", "ym:s:pageviews",
+                            "ym:s:bounceRate", "ym:s:avgVisitDurationSeconds",
+                            *client.goal_metrics(goal_ids[:15]),
+                        ]
+                        report = client.get_report(
+                            counter_id,
+                            date_from=date_from.isoformat(),
+                            date_to=date_to.isoformat(),
+                            metrics=metrics,
+                            dimensions=["ym:s:trafficSource"],
+                            limit=1000,
+                        )
+                    st.session_state["zmeelov_metrika_snapshot"] = {
+                        "business_id": business_id,
+                        "counter_id": str(counter_id),
+                        "date_from": date_from.isoformat(),
+                        "date_to": date_to.isoformat(),
+                        "goals": goals,
+                        "report": report,
+                    }
+                    st.success(
+                        f"Метрика ответила: найдено целей — {len(goals)}, "
+                        f"строк статистики — {len(report.get('data') or [])}."
+                    )
+            except Exception as exc:
+                st.error(f"Не удалось получить данные Метрики: {type(exc).__name__}: {exc}")
+
+        metrika_data = st.session_state.get("zmeelov_metrika_snapshot")
+        if metrika_data and metrika_data.get("business_id") == business_id:
+            st.caption(
+                f"Счётчик {metrika_data['counter_id']} · "
+                f"{metrika_data['date_from']} — {metrika_data['date_to']}"
+            )
+            st.markdown("**Цели счётчика**")
+            st.dataframe([{
+                "ID": goal.get("id"),
+                "Цель": goal.get("name"),
+                "Тип": goal.get("type"),
+                "Статус": goal.get("status"),
+                "Цена": goal.get("default_price"),
+            } for goal in metrika_data.get("goals") or []],
+                use_container_width=True, hide_index=True)
+            st.markdown("**Статистика по источникам трафика**")
+            st.dataframe(
+                _metric_rows(metrika_data.get("report") or {}),
+                use_container_width=True, hide_index=True,
+            )
+
+    with st.expander("Яндекс Вебмастер — органические запросы и индексация", expanded=False):
+        from .webmaster_api import YandexWebmasterClient, YandexWebmasterConfig
+
+        config = YandexWebmasterConfig.from_env(st.secrets)
+        site_url = str((site or {}).get("url") or "").strip()
+        domain = urlsplit(site_url).hostname or ""
+        st.caption(f"Сайт для проверки: {site_url or 'не выбран'}")
+        if not config:
+            st.warning(
+                "Для подключения добавьте YANDEX_WEBMASTER_TOKEN в Secrets. "
+                "OAuth-приложению нужны права webmaster:hostinfo и webmaster:verify."
+            )
+        elif st.button(
+            "Получить органические запросы и состояние индексации",
+            key="zmeelov_webmaster_refresh",
+        ):
+            try:
+                if not domain:
+                    st.warning("Выберите сайт в реестре Змеелова.")
+                else:
+                    client = YandexWebmasterClient(config)
+                    with st.spinner("Проверяю доступ к сайту и читаю органические запросы…"):
+                        user = client.get_user()
+                        user_id = user.get("user_id") or user.get("id")
+                        hosts = client.get_hosts(user_id)
+                        host_id = client.find_host_id(hosts, domain)
+                        if not host_id:
+                            raise ValueError(
+                                f"Сайт {domain} не найден среди подтверждённых сайтов Вебмастера."
+                            )
+                        summary = client.get_host_summary(user_id, host_id)
+                        query_data = client.get_query_analytics(
+                            user_id, host_id, limit=500,
+                            text_indicator="QUERY",
+                            search_location="WEB_LOCATION",
+                        )
+                    st.session_state["zmeelov_webmaster_snapshot"] = {
+                        "business_id": business_id,
+                        "site_url": site_url,
+                        "host_id": host_id,
+                        "summary": summary,
+                        "queries": query_data,
+                    }
+                    st.success(
+                        f"Вебмастер ответил: получено строк поисковой аналитики — "
+                        f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
+                    )
+            except Exception as exc:
+                st.error(f"Не удалось получить данные Вебмастера: {type(exc).__name__}: {exc}")
+
+        webmaster_data = st.session_state.get("zmeelov_webmaster_snapshot")
+        if webmaster_data and webmaster_data.get("business_id") == business_id:
+            summary = webmaster_data.get("summary") or {}
+            st.caption(
+                f"Хост: {webmaster_data.get('host_id')} · "
+                "органические поисковые данные за последние две недели"
+            )
+            summary_columns = st.columns(3)
+            summary_columns[0].metric("Страниц в поиске", summary.get("searchable_pages_count", "—"))
+            summary_columns[1].metric("Исключено страниц", summary.get("excluded_pages_count", "—"))
+            summary_columns[2].metric("ИКС", summary.get("sqi", "—"))
+            problems = summary.get("site_problems") or {}
+            if problems:
+                st.caption("Проблемы сайта по категориям: " + "; ".join(
+                    f"{key}: {value}" for key, value in problems.items()
+                ))
+            query_rows = _webmaster_query_rows(webmaster_data.get("queries") or {})
+            if query_rows:
+                st.dataframe(query_rows, use_container_width=True, hide_index=True)
+            else:
+                st.info("Вебмастер не вернул поисковые запросы за доступный период.")
