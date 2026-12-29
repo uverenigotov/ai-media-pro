@@ -145,6 +145,63 @@ def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> 
     return result if isinstance(result, dict) else {"status": "error", "reason": "invalid_response"}
 
 
+
+def _parse_gemini_article_text(text: str) -> dict[str, Any]:
+    """Parse a labelled plain-text Gemini article draft."""
+    aliases = {
+        "ЗАГОЛОВОК": "title", "TITLE": "title", "SEO TITLE": "title",
+        "SEO DESCRIPTION": "description", "SEO-ОПИСАНИЕ": "description",
+        "КЛЮЧЕВАЯ ФРАЗА": "keyword", "KEYWORD": "keyword",
+        "SLUG": "slug", "ВСТУПЛЕНИЕ": "lead", "LEAD": "lead",
+        "ПРИМЕЧАНИЕ ПО БЕЗОПАСНОСТИ": "note", "ПРИМЕЧАНИЕ": "note", "NOTE": "note",
+    }
+    fields: dict[str, list[str]] = {}
+    sections: list[dict[str, Any]] = []
+    current_field = None
+    current_section = None
+    for line in str(text or "").strip().splitlines():
+        value = line.strip()
+        if not value:
+            if current_field:
+                fields.setdefault(current_field, []).append("")
+            elif current_section is not None:
+                current_section["_lines"].append("")
+            continue
+        match = re.match(r"^(?:РАЗДЕЛ|SECTION)\s*\d*\s*[:：—-]\s*(.+)$", value, re.I)
+        if match:
+            current_field = None
+            current_section = {"heading": match.group(1).strip(), "_lines": []}
+            sections.append(current_section)
+            continue
+        match = re.match(r"^([A-ZА-ЯЁ][A-ZА-ЯЁ0-9 _-]{1,45})\s*[:：]\s*(.*)$", value, re.I)
+        if match and match.group(1).strip().upper() in aliases:
+            current_field = aliases[match.group(1).strip().upper()]
+            current_section = None
+            if match.group(2).strip():
+                fields.setdefault(current_field, []).append(match.group(2).strip())
+            continue
+        if current_field:
+            fields.setdefault(current_field, []).append(value)
+        elif current_section is not None:
+            current_section["_lines"].append(value)
+    parsed = {key: "\n".join(lines).strip() for key, lines in fields.items()}
+    parsed["sections"] = []
+    for section in sections:
+        paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n", "\n".join(section["_lines"])) if p.strip()]
+        if section["heading"] and paragraphs:
+            parsed["sections"].append({"heading": section["heading"], "paragraphs": paragraphs})
+    missing = [key for key in ("title", "description", "slug", "lead") if not parsed.get(key)]
+    if missing or not parsed["sections"]:
+        absent = ", ".join(missing) if missing else "разделы статьи"
+        raise ValueError("В ответе Gemini не найдены: " + absent + ". Проверьте маркеры в тексте.")
+    parsed.setdefault("keyword", parsed["title"])
+    parsed.setdefault("note", "Внутри телевизора могут сохраняться опасные напряжения. Не вскрывайте корпус самостоятельно.")
+    parsed["slug"] = parsed["slug"].strip().lower()
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", parsed["slug"]):
+        raise ValueError("Исправьте SLUG: только латиница, цифры и дефисы.")
+    return parsed
+
+
 def render_news_management(st: Any) -> None:
     """Manual editor for existing published news; intentionally has no publishing queue."""
     st.markdown("#### Ручное управление существующими новостями")
@@ -195,16 +252,24 @@ def render_news_management(st: Any) -> None:
 - Создай 5–7 содержательных разделов, в каждом 1–3 развёрнутых абзаца.
 - SEO description 120–250 символов. Заголовок естественный, без кликбейта.
 - slug только латиницей, цифрами и дефисами, без домена и расширения.
-- Верни ТОЛЬКО валидный JSON, без Markdown и пояснений, по схеме:
-{{
- "slug":"latin-kebab-case",
- "title":"Заголовок статьи",
- "description":"SEO description",
- "keyword":"основная поисковая фраза",
- "lead":"Вступление 2-4 предложения",
- "sections":[{{"heading":"Подзаголовок","paragraphs":["Абзац 1","Абзац 2"]}}],
- "note":"Важное предупреждение по безопасности"
-}}"""
+- Не используй JSON. Верни обычный текст строго с маркерами ниже, без вступительных пояснений:
+ЗАГОЛОВОК: Заголовок статьи
+SEO DESCRIPTION: SEO-описание
+КЛЮЧЕВАЯ ФРАЗА: основная поисковая фраза
+SLUG: latin-kebab-case
+ВСТУПЛЕНИЕ:
+Вступление из 2–4 предложений.
+
+РАЗДЕЛ 1: Название раздела
+Первый абзац.
+
+Второй абзац.
+
+РАЗДЕЛ 2: Название раздела
+Текст раздела.
+
+Повтори блоки РАЗДЕЛ N для всех 5–7 разделов.
+ПРИМЕЧАНИЕ ПО БЕЗОПАСНОСТИ: Важное предупреждение по безопасности"""
         try:
             import google.generativeai as genai
             genai.configure(api_key=gemini_key)
@@ -234,33 +299,26 @@ def render_news_management(st: Any) -> None:
             if not response or not getattr(response, "text", ""):
                 raise RuntimeError("Gemini не вернул текст статьи: " + type(last_error).__name__)
             raw = str(getattr(response, "text", "") or "").strip()
-            if raw.startswith("```"):
-                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-            parsed = json.loads(raw)
-            if not isinstance(parsed, dict) or not parsed.get("sections"):
-                raise ValueError("Gemini вернул неполную структуру статьи.")
-            st.session_state["zmeelov_news_draft_json"] = json.dumps(parsed, ensure_ascii=False, indent=2)
+            parsed = _parse_gemini_article_text(raw)
+            st.session_state["zmeelov_news_draft_text"] = raw
             st.session_state["zmeelov_news_uploaded_images"] = []
-            st.success("Черновик создан. Проверьте и при необходимости отредактируйте JSON ниже.")
+            st.success("Черновик создан. Проверьте и отредактируйте обычный текст ниже.")
         except Exception as exc:
             st.error("Не удалось сгенерировать статью: " + type(exc).__name__)
     if not gemini_key:
         st.info("Для генерации нужен уже используемый в AI MEDIA PRO секрет GEMINI_API_KEY. Значение ключа не выводится и не сохраняется в GitHub.")
-    if "zmeelov_news_draft_json" in st.session_state:
+    if "zmeelov_news_draft_text" in st.session_state:
         draft_text = st.text_area(
-            "Черновик статьи (JSON — можно редактировать)",
-            key="zmeelov_news_draft_json",
-            height=420,
+            "Черновик статьи (обычный текст — можно редактировать)",
+            key="zmeelov_news_draft_text",
+            height=520,
         )
         try:
-            draft = json.loads(draft_text)
+            draft = _parse_gemini_article_text(draft_text)
             draft_slug = str(draft.get("slug") or "").strip()
-            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", draft_slug):
-                st.warning("Исправьте slug: только латинские буквы, цифры и дефисы.")
-                draft = None
-        except Exception:
+        except (TypeError, ValueError) as exc:
             draft = None
-            st.warning("JSON черновика содержит ошибку. Исправьте его перед загрузкой изображений или публикацией.")
+            st.warning(str(exc) + " Исправьте текст и маркеры перед загрузкой изображений или публикацией.")
         uploaded_files = st.file_uploader(
             "Изображения статьи (JPG, PNG или WebP; до 2 МБ каждое)",
             type=["jpg", "jpeg", "png", "webp"],
