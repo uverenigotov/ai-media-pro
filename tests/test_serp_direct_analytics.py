@@ -87,7 +87,7 @@ class DirectAnalyticsRefreshTests(unittest.TestCase):
             direct_analytics.save_report_snapshot = original_save
 
     def test_retry_requires_exact_pending_parameter_shape(self):
-        with self.assertRaisesRegex(ValueError, "набор параметров"):
+        with self.assertRaisesRegex(ValueError, "Набор параметров"):
             direct_analytics.retry_search_query_report(
                 "registry.sqlite3", Mock(token="token"), {"date_from": "2026-12-01"}
             )
