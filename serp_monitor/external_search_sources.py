@@ -157,9 +157,9 @@ def attach_external_source_insights(
                 ),
             })
         for row in query_rows[:15]:
-            impressions = _metric_number(row.get("Показы"))
-            clicks = _metric_number(row.get("Клики"))
-            position = _metric_number(row.get("Средняя позиция"))
+            impressions = _safe_number(row.get("Показы"))
+            clicks = _safe_number(row.get("Клики"))
+            position = _safe_number(row.get("Средняя позиция"))
             if impressions <= 0:
                 continue
             query = str(row.get("Запрос / URL") or "")
