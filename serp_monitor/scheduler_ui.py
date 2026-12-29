@@ -146,7 +146,7 @@ def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> 
 
 
 
-def _parse_gemini_article_text(text: str) -> dict[str, Any]:
+def _parse_article_text(text: str) -> dict[str, Any]:
     """Parse a labelled plain-text Gemini article draft."""
     source = str(text or "").strip()
     if source.startswith("```"):
@@ -197,7 +197,7 @@ def _parse_gemini_article_text(text: str) -> dict[str, Any]:
     missing = [key for key in ("title", "description", "slug", "lead") if not parsed.get(key)]
     if missing or not parsed["sections"]:
         absent = ", ".join(missing) if missing else "разделы статьи"
-        raise ValueError("В ответе Gemini не найдены: " + absent + ". Проверьте маркеры в тексте.")
+        raise ValueError("В ответе модели не найдены: " + absent + ". Проверьте маркеры в тексте.")
     parsed.setdefault("keyword", parsed["title"])
     parsed.setdefault("note", "Внутри телевизора могут сохраняться опасные напряжения. Не вскрывайте корпус самостоятельно.")
     parsed["slug"] = parsed["slug"].strip().lower()
@@ -215,11 +215,11 @@ def render_news_management(st: Any) -> None:
     )
     endpoint = _news_editor_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
     invoke_key = _news_editor_secret(st, "ZMELOV_YC_INVOKE_API_KEY")
-    # New article workflow: Gemini creates a draft; publication requires a separate confirmation.
+    # New article workflow: the user explicitly chooses the AI provider; publication remains manual.
     st.markdown("#### Создать новую полезную статью")
     st.caption(
-        "Генерация выполняется по вашему запросу через уже используемый в AI MEDIA PRO Gemini API. "
-        "Сгенерированный материал остаётся черновиком, пока вы не проверите его и отдельно не подтвердите публикацию."
+        "Выберите автора — ChatGPT или Gemini. Черновик останется в редакторе; "
+        "публикация выполняется только после отдельной ручной проверки и подтверждения."
     )
     topic = st.text_input(
         "Тема новой статьи",
@@ -231,16 +231,25 @@ def render_news_management(st: Any) -> None:
         placeholder="Например: простые проверки без вскрытия корпуса, когда нужна диагностика",
         key="zmeelov_news_generation_focus",
     )
-    gemini_key = _news_editor_secret(st, "GEMINI_API_KEY")
+    provider = st.radio(
+        "Кто напишет статью?",
+        ["ChatGPT (OpenAI)", "Gemini (Google)"],
+        horizontal=True,
+        key="zmeelov_news_generation_provider",
+    )
+    openai_key = _news_editor_secret(st, "OPENAI_API_KEY") if provider == "ChatGPT (OpenAI)" else ""
+    gemini_key = _news_editor_secret(st, "GEMINI_API_KEY") if provider == "Gemini (Google)" else ""
+    selected_api_key = openai_key or gemini_key
+    provider_label = "ChatGPT" if provider == "ChatGPT (OpenAI)" else "Gemini"
     approve_generation = st.checkbox(
-        "Разрешаю отправить тему в Gemini API для генерации черновика (расход квоты зависит от моего аккаунта)",
+        f"Разрешаю отправить тему в {provider_label} API для генерации черновика (может расходоваться оплачиваемая квота API)",
         value=False,
-        key="zmeelov_news_approve_gemini",
+        key="zmeelov_news_approve_generation",
     )
     if st.button(
         "✨ Сгенерировать полезную статью",
         type="primary",
-        disabled=not (topic.strip() and gemini_key and approve_generation),
+        disabled=not (topic.strip() and selected_api_key and approve_generation),
         key="zmeelov_news_generate_article",
     ):
         prompt = f"""Ты — опытный технический редактор и SEO-копирайтер сайта «Армавиртелеремонт».
@@ -275,42 +284,65 @@ SLUG: latin-kebab-case
 Повтори блоки РАЗДЕЛ N для всех 5–7 разделов.
 ПРИМЕЧАНИЕ ПО БЕЗОПАСНОСТИ: Важное предупреждение по безопасности"""
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=gemini_key)
-            available_models = []
-            try:
-                for model_info in genai.list_models():
-                    if "generateContent" in getattr(model_info, "supported_generation_methods", []):
-                        available_models.append(str(model_info.name).replace("models/", ""))
-            except Exception:
-                pass
-            priority = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash-latest", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
-            candidates = list(dict.fromkeys([m for m in priority if m in available_models] + available_models + priority))
-            response = None
-            last_error = None
-            with st.spinner("Gemini готовит черновик статьи…"):
-                for model_name in candidates:
+            raw = ""
+            model_name = ""
+            with st.spinner(f"{provider_label} готовит черновик статьи…"):
+                if provider == "ChatGPT (OpenAI)":
+                    from openai import OpenAI
+
+                    model_name = _news_editor_secret(st, "OPENAI_MODEL") or "gpt-4.1-mini"
+                    client = OpenAI(api_key=openai_key)
+                    response = client.chat.completions.create(
+                        model=model_name,
+                        messages=[
+                            {"role": "system", "content": "Ты пишешь точные, полезные и безопасные технические статьи. Строго соблюдай формат обычного текста с маркерами из задания."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        temperature=0.65,
+                    )
+                    raw = str(response.choices[0].message.content or "").strip()
+                else:
+                    import google.generativeai as genai
+
+                    genai.configure(api_key=gemini_key)
+                    available_models = []
                     try:
-                        response = genai.GenerativeModel(model_name).generate_content(
-                            prompt, generation_config={"temperature": 0.65}
-                        )
-                        if response and getattr(response, "text", ""):
-                            st.session_state["zmeelov_news_generation_model"] = model_name
-                            break
-                    except Exception as model_error:
-                        last_error = model_error
-                        response = None
-            if not response or not getattr(response, "text", ""):
-                raise RuntimeError("Gemini не вернул текст статьи: " + type(last_error).__name__)
-            raw = str(getattr(response, "text", "") or "").strip()
-            parsed = _parse_gemini_article_text(raw)
+                        for model_info in genai.list_models():
+                            if "generateContent" in getattr(model_info, "supported_generation_methods", []):
+                                available_models.append(str(model_info.name).replace("models/", ""))
+                    except Exception:
+                        pass
+                    priority = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash-latest", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+                    candidates = list(dict.fromkeys([m for m in priority if m in available_models] + available_models + priority))
+                    last_error = None
+                    response = None
+                    for candidate in candidates:
+                        try:
+                            response = genai.GenerativeModel(candidate).generate_content(
+                                prompt, generation_config={"temperature": 0.65}
+                            )
+                            if response and getattr(response, "text", ""):
+                                model_name = candidate
+                                raw = str(response.text or "").strip()
+                                break
+                        except Exception as model_error:
+                            last_error = model_error
+                            response = None
+                    if not raw:
+                        raise RuntimeError("Gemini не вернул текст статьи: " + type(last_error).__name__)
+            if not raw:
+                raise RuntimeError(provider_label + " вернул пустой ответ.")
+            _parse_article_text(raw)
+            st.session_state["zmeelov_news_generation_model"] = model_name
             st.session_state["zmeelov_news_draft_text"] = raw
             st.session_state["zmeelov_news_uploaded_images"] = []
-            st.success("Черновик создан. Проверьте и отредактируйте обычный текст ниже.")
+            st.success(f"Черновик создан через {provider_label} ({model_name}). Проверьте и отредактируйте обычный текст ниже.")
         except Exception as exc:
             st.error("Не удалось сгенерировать статью: " + type(exc).__name__ + ": " + str(exc)[:500])
-    if not gemini_key:
-        st.info("Для генерации нужен уже используемый в AI MEDIA PRO секрет GEMINI_API_KEY. Значение ключа не выводится и не сохраняется в GitHub.")
+    if provider == "ChatGPT (OpenAI)" and not openai_key:
+        st.info("Для ChatGPT добавьте OPENAI_API_KEY в Streamlit Secrets. Ключ не выводится и не сохраняется в GitHub. По желанию можно указать OPENAI_MODEL; по умолчанию используется gpt-4.1-mini.")
+    elif provider == "Gemini (Google)" and not gemini_key:
+        st.info("Для Gemini нужен уже используемый в AI MEDIA PRO секрет GEMINI_API_KEY. Значение ключа не выводится и не сохраняется в GitHub.")
     if "zmeelov_news_draft_text" in st.session_state:
         draft_text = st.text_area(
             "Черновик статьи (обычный текст — можно редактировать)",
@@ -318,7 +350,7 @@ SLUG: latin-kebab-case
             height=520,
         )
         try:
-            draft = _parse_gemini_article_text(draft_text)
+            draft = _parse_article_text(draft_text)
             draft_slug = str(draft.get("slug") or "").strip()
         except (TypeError, ValueError) as exc:
             draft = None
