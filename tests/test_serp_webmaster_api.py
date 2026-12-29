@@ -42,10 +42,17 @@ class YandexWebmasterClientTests(unittest.TestCase):
     def test_find_host_id_matches_hostname_without_path(self):
         hosts = [
             {"host_id": "https:armavirteleremont.github.io:443",
-             "ascii_host_url": "https://armavirteleremont.github.io/"},
+             "ascii_host_url": "https://armavirteleremont.github.io/",
+             "verified": False},
             {"host_id": "https:other.example:443",
-             "ascii_host_url": "https://other.example/"},
+             "ascii_host_url": "https://other.example/",
+             "verified": True},
         ]
+        host = YandexWebmasterClient.find_host(
+            hosts, "https://armavirteleremont.github.io/remontledtv/"
+        )
+        self.assertIsNotNone(host)
+        self.assertFalse(host["verified"])
         self.assertEqual(
             YandexWebmasterClient.find_host_id(
                 hosts, "https://armavirteleremont.github.io/remontledtv/"
