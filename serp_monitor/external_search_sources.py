@@ -394,9 +394,78 @@ def render_external_search_sources(
         from .webmaster_api import YandexWebmasterClient, YandexWebmasterConfig
 
         config = YandexWebmasterConfig.from_env(st.secrets)
-        site_url = str((site or {}).get("url") or "").strip()
+
+        # The Webmaster host is selected explicitly here, rather than silently
+        # inheriting whichever project happens to be active in the main registry.
+        webmaster_sites = [
+            {
+                "label": "Армавиртелеремонт — ремонт LED TV",
+                "url": "https://armavirteleremont.github.io/remontledtv/",
+                "business_match": ("армавир", "armavir"),
+            },
+            {
+                "label": "Vibe Coding",
+                "url": "https://uverenigotov.github.io/vibe-coding/",
+                "business_match": ("vibe",),
+            },
+        ]
+        site_labels = [item["label"] for item in webmaster_sites]
+        current_url = str((site or {}).get("url") or "").rstrip("/") + "/"
+        default_index = next(
+            (index for index, item in enumerate(webmaster_sites)
+             if item["url"].rstrip("/") + "/" == current_url),
+            0 if business and any(
+                marker in str(business.get("name") or business.get("slug") or "").casefold()
+                for marker in ("армавир", "armavir")
+            ) else 1,
+        )
+        selected_label = st.radio(
+            "Какой сайт проверять в Яндекс Вебмастере?",
+            options=site_labels,
+            index=default_index,
+            key="zmeelov_webmaster_site_choice",
+        )
+        webmaster_site = next(item for item in webmaster_sites if item["label"] == selected_label)
+        site_url = webmaster_site["url"]
         domain = urlsplit(site_url).hostname or ""
-        st.caption(f"Сайт для проверки: {site_url or 'не выбран'}")
+
+        # Preserve the registry identifiers when the chosen URL is already registered.
+        normalized_url = site_url.rstrip("/")
+        matching_site = next(
+            (item for item in project_sites
+             if str(item.get("url") or "").rstrip("/") == normalized_url),
+            None,
+        )
+        selected_business = business
+        if matching_site:
+            matching_business_id = matching_site.get("business_id")
+            selected_business = next(
+                (item for item in businesses
+                 if matching_business_id is not None
+                 and int(item.get("business_id") or 0) == int(matching_business_id)),
+                business,
+            )
+        else:
+            marker = " ".join(webmaster_site["business_match"])
+            selected_business = next(
+                (item for item in businesses
+                 if any(part in str(item.get("name") or item.get("slug") or "").casefold()
+                        for part in webmaster_site["business_match"])),
+                business,
+            )
+        webmaster_business_id = (
+            int((matching_site or {}).get("business_id"))
+            if (matching_site or {}).get("business_id") is not None
+            else int((selected_business or {}).get("business_id") or business_id)
+            if (selected_business or {}).get("business_id") is not None or business_id is not None
+            else None
+        )
+        webmaster_site_id = (
+            int(matching_site.get("site_id"))
+            if matching_site and matching_site.get("site_id") is not None
+            else None
+        )
+        st.caption(f"Сайт для проверки: {site_url}")
         if not config:
             st.warning(
                 "Для подключения добавьте YANDEX_WEBMASTER_TOKEN в Secrets. "
