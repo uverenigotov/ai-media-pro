@@ -489,47 +489,84 @@ def render_external_search_sources(
                         user = client.get_user()
                         user_id = user.get("user_id") or user.get("id")
                         hosts = client.get_hosts(user_id)
-                        host_id = client.find_host_id(hosts, domain)
-                        if not host_id:
+                        matched_host = client.find_host(hosts, domain)
+                        if not matched_host:
                             raise ValueError(
-                                f"Сайт {domain} не найден среди подтверждённых сайтов Вебмастера."
+                                f"Сайт {domain} отсутствует в списке сайтов этого OAuth-пользователя."
                             )
-                        summary = client.get_host_summary(user_id, host_id)
-                        query_data = client.get_query_analytics(
-                            user_id, host_id, limit=500,
-                            text_indicator="QUERY",
-                            search_location="WEB_LOCATION",
-                        )
-                    from .external_analytics_store import save_external_analytics_snapshot
-                    snapshot_payload = {
-                        "site_url": site_url,
-                        "host_id": host_id,
-                        "summary": summary,
-                        "queries": query_data,
-                    }
-                    snapshot_id = save_external_analytics_snapshot(
-                        db_path,
-                        source="webmaster",
-                        business_id=int(webmaster_business_id),
-                        site_id=webmaster_site_id,
-                        date_from="",
-                        date_to="",
-                        payload=snapshot_payload,
-                    )
-                    st.session_state["zmeelov_webmaster_snapshot"] = {
+                        host_id = str(matched_host.get("host_id") or "")
+                        if not host_id:
+                            raise ValueError("Яндекс Вебмастер не вернул host_id для выбранного сайта.")
+
+                        if matched_host.get("verified") is not True:
+                            st.session_state["zmeelov_webmaster_access_state"] = {
+                                "business_id": webmaster_business_id,
+                                "site_url": site_url,
+                                "host_id": host_id,
+                                "verified": False,
+                            }
+                            st.warning(
+                                "Права на управление этим хостом в Яндекс Вебмастере не подтверждены. "
+                                "API не отдаёт закрытые данные индексации и органических запросов "
+                                "(HOST_NOT_VERIFIED). Это не ошибка OAuth и не означает, что сайт "
+                                "не индексируется. Змеелов продолжит анализ по доступным источникам: "
+                                "Яндекс Метрике, SERP-снимкам, аудиту страниц и данным конкурентов."
+                            )
+                        else:
+                            st.session_state["zmeelov_webmaster_access_state"] = {
+                                "business_id": webmaster_business_id,
+                                "site_url": site_url,
+                                "host_id": host_id,
+                                "verified": True,
+                            }
+                            summary = client.get_host_summary(user_id, host_id)
+                            query_data = client.get_query_analytics(
+                                user_id, host_id, limit=500,
+                                text_indicator="QUERY",
+                                search_location="WEB_LOCATION",
+                            )
+                            from .external_analytics_store import save_external_analytics_snapshot
+                            snapshot_payload = {
+                                "site_url": site_url,
+                                "host_id": host_id,
+                                "summary": summary,
+                                "queries": query_data,
+                            }
+                            snapshot_id = save_external_analytics_snapshot(
+                                db_path,
+                                source="webmaster",
+                                business_id=int(webmaster_business_id),
+                                site_id=webmaster_site_id,
+                                date_from="",
+                                date_to="",
+                                payload=snapshot_payload,
+                            )
+                            st.session_state["zmeelov_webmaster_snapshot"] = {
+                                "business_id": webmaster_business_id,
+                                "site_url": site_url,
+                                "host_id": host_id,
+                                "summary": summary,
+                                "queries": query_data,
+                                "snapshot_id": snapshot_id,
+                            }
+                            st.success(
+                                f"Вебмастер ответил: получено строк поисковой аналитики — "
+                                f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
+                            )
+            except Exception as exc:
+                if "HOST_NOT_VERIFIED" in str(exc).upper():
+                    st.session_state["zmeelov_webmaster_access_state"] = {
                         "business_id": webmaster_business_id,
                         "site_url": site_url,
-                        "host_id": host_id,
-                        "summary": summary,
-                        "queries": query_data,
-                        "snapshot_id": snapshot_id,
+                        "verified": False,
                     }
-                    st.success(
-                        f"Вебмастер ответил: получено строк поисковой аналитики — "
-                        f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
+                    st.warning(
+                        "Яндекс Вебмастер вернул HOST_NOT_VERIFIED: права на управление хостом "
+                        "не подтверждены. Закрытая SEO-статистика недоступна через API. "
+                        "Змеелов продолжит анализ по Метрике, SERP-снимкам и аудиту сайта."
                     )
-            except Exception as exc:
-                st.error(f"Не удалось получить данные Вебмастера: {type(exc).__name__}: {exc}")
+                else:
+                    st.error(f"Не удалось получить данные Вебмастера: {type(exc).__name__}: {exc}")
 
         webmaster_data = st.session_state.get("zmeelov_webmaster_snapshot")
         if (webmaster_data and webmaster_data.get("business_id") == webmaster_business_id
