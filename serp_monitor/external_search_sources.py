@@ -5,6 +5,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 
+def _safe_number(value: Any) -> float:
+    try:
+        return max(0.0, float(str(value or "0").replace(" ", "").replace(",", ".")))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _metric_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in report.get("data") or []:
@@ -137,7 +144,7 @@ def attach_external_source_insights(
         result.metrics["webmaster_indexed_pages"] = summary.get("searchable_pages_count")
         result.metrics["webmaster_excluded_pages"] = summary.get("excluded_pages_count")
         problems = summary.get("site_problems") or {}
-        if any(str(key).upper() in {"FATAL", "CRITICAL"} and _metric_number(value) > 0
+        if any(str(key).upper() in {"FATAL", "CRITICAL"} and _safe_number(value) > 0
                for key, value in problems.items()):
             result.findings.append({
                 "code": "webmaster_indexing_critical",
