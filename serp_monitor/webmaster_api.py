@@ -108,7 +108,8 @@ class YandexWebmasterClient:
         return [host for host in hosts if isinstance(host, dict)]
 
     @staticmethod
-    def find_host_id(hosts: list[dict[str, Any]], domain: str) -> str | None:
+    def find_host(hosts: list[dict[str, Any]], domain: str) -> dict[str, Any] | None:
+        """Return the matching host record, including Yandex's verified flag."""
         raw_domain = str(domain or "").strip().lower()
         clean_domain = (urlsplit(raw_domain).hostname or raw_domain).removeprefix("www.")
         if not clean_domain:
@@ -118,8 +119,14 @@ class YandexWebmasterClient:
             candidate = (urlsplit(raw_candidate).hostname or raw_candidate)
             candidate = candidate.split("/")[0].split(":")[0].removeprefix("www.")
             if candidate == clean_domain:
-                return str(host.get("host_id") or "") or None
+                return host
         return None
+
+    @staticmethod
+    def find_host_id(hosts: list[dict[str, Any]], domain: str) -> str | None:
+        """Backward-compatible host ID lookup, regardless of verification state."""
+        host = YandexWebmasterClient.find_host(hosts, domain)
+        return (str(host.get("host_id") or "") or None) if host else None
 
     def get_host_summary(self, user_id: str | int, host_id: str) -> dict[str, Any]:
         clean_user = str(user_id or "").strip()
