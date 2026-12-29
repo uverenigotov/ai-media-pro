@@ -979,6 +979,151 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         period_to.isoformat() if period_to else None,
     )
 
+    # Direct reports are refreshed only after an explicit click. The request is
+    # scoped to campaigns assigned to the selected business; never fall back to
+    # all campaigns when a project has no mapping.
+    st.markdown("#### Обновление поисковой аналитики Яндекс.Директа")
+    st.caption(
+        "Загружает фактические поисковые запросы, показы, клики, расход и "
+        "конверсии по целям Метрики. Это чтение отчётов: настройки кампании "
+        "и рекламный бюджет не изменяются."
+    )
+    pending_bundle = st.session_state.get("zmeelov_ai_query_pending")
+    if pending_bundle:
+        pending_for_current = (
+            business_id is not None
+            and int(pending_bundle.get("business_id") or 0) == int(business_id)
+        )
+        if pending_for_current:
+            if st.button(
+                "Проверить готовность отчёта поисковых запросов",
+                key="zmeelov_ai_query_retry",
+            ):
+                try:
+                    from .direct_api import YandexDirectConfig
+                    from .direct_analytics import retry_search_query_report
+                    try:
+                        direct_config = YandexDirectConfig.from_env(st.secrets)
+                    except Exception:
+                        direct_config = YandexDirectConfig.from_env()
+                    if direct_config is None:
+                        st.warning("OAuth-токен Яндекс.Директа не найден в защищённых настройках.")
+                    else:
+                        with st.spinner("Проверяю готовность отчёта Яндекс.Директа…"):
+                            refreshed = retry_search_query_report(
+                                str(db_path), direct_config, pending_bundle["params"]
+                            )
+                        if refreshed["status"] == "saved":
+                            st.session_state["zmeelov_ai_query_pending"] = None
+                            st.session_state["zmeelov_ai_query_last_refresh"] = refreshed
+                            st.success(
+                                f"Отчёт сохранён: {refreshed['rows_count']} строк. "
+                                "Теперь запустите анализ из хранилищ."
+                            )
+                        else:
+                            retry_note = (
+                                f" Повторите через {refreshed['retry_in']} сек."
+                                if refreshed.get("retry_in") else ""
+                            )
+                            st.info("Отчёт ещё формируется." + retry_note)
+                except Exception as exc:
+                    st.error(f"Не удалось получить отчёт: {type(exc).__name__}.")
+        else:
+            st.warning(
+                "Есть отчёт в очереди для другого проекта. Вернитесь к тому проекту, "
+                "чтобы проверить его с исходными параметрами."
+            )
+    else:
+        if st.button(
+            "Загрузить свежие поисковые запросы и конверсии",
+            key="zmeelov_ai_query_refresh",
+        ):
+            if business_id is None:
+                st.warning("Выберите отдельный проект, а не «Все проекты».")
+            elif not period_from or not period_to or period_from > period_to:
+                st.warning("Проверьте даты периода.")
+            else:
+                campaign_ids = [
+                    str(item["campaign_id"])
+                    for item in options["assignments"]
+                    if int(item.get("business_id") or 0) == int(business_id)
+                ]
+                if not campaign_ids:
+                    st.warning(
+                        "Для выбранного проекта нет привязанных кампаний. "
+                        "Сначала сопоставьте кампанию в реестре Змеелова."
+                    )
+                else:
+                    try:
+                        from .direct_api import YandexDirectConfig
+                        from .direct_analytics import refresh_search_query_report
+                        try:
+                            direct_config = YandexDirectConfig.from_env(st.secrets)
+                        except Exception:
+                            direct_config = YandexDirectConfig.from_env()
+                        if direct_config is None:
+                            st.warning(
+                                "OAuth-токен Яндекс.Директа не найден в Secrets. "
+                                "Добавьте YANDEX_DIRECT_TOKEN."
+                            )
+                        else:
+                            goal_ids = st.session_state.get(
+                                "zmeelov_goal_ids_text",
+                                st.session_state.get("zmeelov_goal_ids_input", ""),
+                            )
+                            report_name = (
+                                f"AI_MEDIA_PRO_Zmeelov_SearchQueries_"
+                                f"{period_from.isoformat()}_{period_to.isoformat()}_"
+                                f"{'_'.join(campaign_ids)}"
+                            )
+                            with st.spinner(
+                                "Запрашиваю поисковые фразы и конверсии из Яндекс.Директа…"
+                            ):
+                                refreshed = refresh_search_query_report(
+                                    str(db_path),
+                                    direct_config,
+                                    campaign_ids=campaign_ids,
+                                    date_from=period_from.isoformat(),
+                                    date_to=period_to.isoformat(),
+                                    goal_ids=goal_ids,
+                                    report_name=report_name,
+                                )
+                            if refreshed["status"] == "saved":
+                                st.session_state["zmeelov_ai_query_last_refresh"] = refreshed
+                                st.success(
+                                    f"Отчёт сохранён: {refreshed['rows_count']} строк. "
+                                    "Теперь запустите анализ из хранилищ."
+                                )
+                            else:
+                                st.session_state["zmeelov_ai_query_pending"] = {
+                                    "business_id": int(business_id),
+                                    "params": refreshed["pending_params"],
+                                }
+                                retry_note = (
+                                    f" Повторите через {refreshed['retry_in']} сек."
+                                    if refreshed.get("retry_in") else ""
+                                )
+                                st.info("Яндекс поставил отчёт в очередь." + retry_note)
+                    except ValueError as exc:
+                        st.warning(str(exc))
+                    except Exception as exc:
+                        st.error(f"Не удалось обновить отчёт: {type(exc).__name__}.")
+
+    last_refresh = st.session_state.get("zmeelov_ai_query_last_refresh")
+    if last_refresh:
+        st.caption(
+            f"Последнее обновление: сохранено строк {last_refresh.get('rows_count', 0)}; "
+            f"кампании: {', '.join(last_refresh.get('campaign_ids') or []) or '—'}."
+        )
+    goal_text = st.session_state.get("zmeelov_goal_ids_text") or ""
+    if goal_text.strip():
+        st.caption("Цели Метрики для детализации: " + goal_text.strip())
+    else:
+        st.caption(
+            "ID целей не заданы: отчёт запросит общие конверсии. "
+            "Для разбивки по каждой цели заполните поле ID целей в блоке Reports API выше."
+        )
+
     if st.button("Собрать анализ из хранилищ", key="zmeelov_ai_run", type="primary"):
         if period_from and period_to and period_from > period_to:
             st.warning("Начальная дата не может быть позже конечной.")
@@ -1036,6 +1181,7 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             st.session_state["zmeelov_ai_dispatcher_result"] = {
                 "result": result, "source_counts": sources["source_counts"],
                 "source_errors": sources["source_errors"],
+                "search_query_rows": sources.get("search_query_rows") or [],
                 "task_summary": task_summary,
                 "outcome_summary": outcome_summary,
                 "filter_key": current_filter_key,
@@ -1110,6 +1256,58 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
             } for item in visibility_strategy["opportunities"]], use_container_width=True, hide_index=True)
         for limitation in visibility_strategy["limitations"]:
             st.caption("Ограничение: " + limitation)
+
+    query_rows = saved.get("search_query_rows") or []
+    if query_rows:
+        st.markdown("#### Фактические поисковые запросы и конверсии")
+        st.caption(
+            "Это реальные запросы пользователей из отчёта Директа, а не список "
+            "добавленных ключевых фраз. Конверсии с суффиксом _LC относятся к "
+            "отдельным целям Метрики; сумма целей означает целевые действия, "
+            "а не обязательно уникальных клиентов."
+        )
+        query_view = []
+        for row in query_rows:
+            raw_data = row.get("raw_data") if isinstance(row.get("raw_data"), dict) else row
+            query_view.append({
+                "Поисковый запрос": raw_data.get("Query") or row.get("query_text") or "—",
+                "Кампания": raw_data.get("CampaignName") or row.get("campaign_name") or "—",
+                "Группа": raw_data.get("AdGroupName") or "—",
+                "Показы": raw_data.get("Impressions", row.get("impressions")),
+                "Клики": raw_data.get("Clicks", row.get("clicks")),
+                "Расход": raw_data.get("Cost", row.get("cost")),
+                "CTR": raw_data.get("Ctr", row.get("ctr")),
+                "CPC": raw_data.get("AvgCpc", row.get("avg_cpc")),
+                "Конверсии": raw_data.get("Conversions", "—"),
+                "Цели Метрики": "; ".join(
+                    f"{key.removeprefix('Conversions_').removesuffix('_LC')}: {value}"
+                    for key, value in raw_data.items()
+                    if str(key).startswith("Conversions_") and str(key).endswith("_LC")
+                ) or "—",
+            })
+        st.dataframe(query_view, use_container_width=True, hide_index=True)
+        no_conversion_rows = [
+            row for row in query_rows
+            if float(str((row.get("raw_data") or row).get("Clicks") or 0).replace(",", ".") or 0) > 0
+            and not any(
+                float(str(value or 0).replace(",", ".") or 0) > 0
+                for key, value in (row.get("raw_data") or row).items()
+                if key == "Conversions" or (
+                    str(key).startswith("Conversions_") and str(key).endswith("_LC")
+                )
+            )
+        ]
+        if no_conversion_rows:
+            st.warning(
+                f"Найдено поисковых запросов с кликами без зафиксированных конверсий: "
+                f"{len(no_conversion_rows)}. Это повод проверить соответствие страницы "
+                "и качество трафика; автоматически добавлять минус-фразы Змеелов не будет."
+            )
+    else:
+        st.info(
+            "Детализация поисковых запросов пока не сохранена за выбранный период. "
+            "Нажмите «Загрузить свежие поисковые запросы и конверсии» выше."
+        )
 
     st.markdown("#### Источники данных")
     counts = saved["source_counts"]
