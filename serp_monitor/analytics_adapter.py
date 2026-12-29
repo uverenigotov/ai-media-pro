@@ -1087,8 +1087,10 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         from .external_search_sources import render_external_search_sources
         render_external_search_sources(
             st,
+            db_path=str(db_path),
             businesses=businesses,
             business_id=business_id,
+            site_id=site_id,
             project_sites=project_sites,
             selected_site=selected_site,
             date_from=period_from,
