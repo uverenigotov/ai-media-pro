@@ -207,13 +207,17 @@ def _parse_article_text(text: str) -> dict[str, Any]:
 
 
 def _prepare_news_image_upload(uploaded: Any) -> tuple[str, bytes, int]:
-    """Convert uploaded artwork to compact WebP before Base64/API transport."""
+    """Optimize uploads while keeping JPG/PNG formats accepted by the deployed worker."""
     import io
     from PIL import Image, ImageOps
 
     original = uploaded.getvalue()
     if not original or len(original) > 5 * 1024 * 1024:
         raise ValueError("Исходный файл должен быть не больше 5 МБ.")
+    source_name = str(getattr(uploaded, "name", "image")).strip()
+    source_ext = source_name.rsplit(".", 1)[-1].lower() if "." in source_name else ""
+    if source_ext not in {"jpg", "jpeg", "png", "webp"}:
+        raise ValueError("Поддерживаются только JPG, PNG и WebP.")
     try:
         with Image.open(io.BytesIO(original)) as opened:
             image = ImageOps.exif_transpose(opened)
@@ -221,39 +225,36 @@ def _prepare_news_image_upload(uploaded: Any) -> tuple[str, bytes, int]:
     except Exception as exc:
         raise ValueError("Не удалось открыть изображение. Проверьте файл.") from exc
 
-    is_graphic = str(getattr(uploaded, "name", "")).lower().endswith(".png")
-    has_alpha = "A" in image.getbands() or "transparency" in image.info
-    image = image.convert("RGBA" if has_alpha else "RGB")
-    image.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
+    # The currently deployed worker accepts JPG and PNG. Keep transparency for PNG
+    # artwork; convert WebP inputs to PNG/JPG so no worker deployment is required.
+    keep_png = source_ext == "png" or ("A" in image.getbands() or "transparency" in image.info)
+    output_format = "PNG" if keep_png else "JPEG"
+    output_ext = ".png" if keep_png else ".jpg"
+    image = image.convert("RGBA" if keep_png else "RGB")
 
-    def encode_webp(source: Any, *, quality: int = 90, lossless: bool = False) -> bytes:
+    def encode(source: Any) -> bytes:
         output = io.BytesIO()
-        source.save(output, format="WEBP", quality=quality, method=6, lossless=lossless, exact=True)
+        if output_format == "PNG":
+            # Palette PNG is much smaller for illustrations and preserves transparency.
+            try:
+                quantized = source.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+                quantized.save(output, format="PNG", optimize=True, compress_level=9)
+            except Exception:
+                output = io.BytesIO()
+                source.save(output, format="PNG", optimize=True, compress_level=9)
+        else:
+            source.save(output, format="JPEG", quality=88, optimize=True, progressive=True)
         return output.getvalue()
 
-    if is_graphic:
-        data = encode_webp(image, lossless=True)
-        if len(data) > 1_600_000:
-            for quality in (94, 90, 86, 82):
-                data = encode_webp(image, quality=quality)
-                if len(data) <= 1_600_000:
-                    break
-    else:
-        data = b""
-        for quality in (90, 86, 82, 78, 74):
-            data = encode_webp(image, quality=quality)
-            if len(data) <= 1_600_000:
-                break
-
-    if len(data) > 1_600_000:
-        image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
-        data = encode_webp(image, quality=82)
-    if len(data) > 1_600_000:
-        image.thumbnail((1500, 1500), Image.Resampling.LANCZOS)
-        data = encode_webp(image, quality=76)
+    data = b""
+    for size in ((2200, 2200), (1800, 1800), (1500, 1500), (1200, 1200), (900, 900)):
+        image.thumbnail(size, Image.Resampling.LANCZOS)
+        data = encode(image)
+        if data and len(data) <= 1_600_000:
+            break
     if not data or len(data) > 1_600_000:
-        raise ValueError("Не удалось подготовить изображение для безопасной передачи. Уменьшите разрешение исходника.")
-    return uploaded.name.rsplit(".", 1)[0] + ".webp", data, len(original)
+        raise ValueError("Не удалось подготовить изображение до 1,6 МБ. Попробуйте исходник меньшего разрешения.")
+    return source_name.rsplit(".", 1)[0] + output_ext, data, len(original)
 
 
 def render_news_management(st: Any) -> None:
