@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -109,13 +109,14 @@ class YandexWebmasterClient:
 
     @staticmethod
     def find_host_id(hosts: list[dict[str, Any]], domain: str) -> str | None:
-        clean_domain = str(domain or "").strip().lower().removeprefix("www.")
+        raw_domain = str(domain or "").strip().lower()
+        clean_domain = (urlsplit(raw_domain).hostname or raw_domain).removeprefix("www.")
         if not clean_domain:
             return None
         for host in hosts:
-            candidate = str(host.get("ascii_host_url") or host.get("host_url") or "").lower()
-            candidate = candidate.replace("https://", "").replace("http://", "").split("/")[0]
-            candidate = candidate.split(":")[0].removeprefix("www.")
+            raw_candidate = str(host.get("ascii_host_url") or host.get("host_url") or "").strip().lower()
+            candidate = (urlsplit(raw_candidate).hostname or raw_candidate)
+            candidate = candidate.split("/")[0].split(":")[0].removeprefix("www.")
             if candidate == clean_domain:
                 return str(host.get("host_id") or "") or None
         return None
