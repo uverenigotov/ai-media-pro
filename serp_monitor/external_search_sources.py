@@ -72,7 +72,9 @@ def attach_external_source_insights(
     """Attach current-session read-only external snapshots to AI findings."""
     counts = {"metrika": 0, "webmaster_queries": 0}
     metrika = (
-        session_state.get("metrika_snapshot")
+        session_state.get("metrika")
+        or session_state.get("metrika_snapshot")
+        or session_state.get("metrika_snapshot")
         or session_state.get("zmeelov_metrika_snapshot")
     )
     if metrika and metrika.get("business_id") == business_id:
@@ -128,7 +130,8 @@ def attach_external_source_insights(
         counts["metrika"] = len(report.get("data") or [])
 
     webmaster = (
-        session_state.get("webmaster_snapshot")
+        session_state.get("webmaster")
+        or session_state.get("webmaster_snapshot")
         or session_state.get("zmeelov_webmaster_snapshot")
     )
     if webmaster and webmaster.get("business_id") == business_id:
@@ -235,11 +238,48 @@ def render_external_search_sources(
         (item for item in project_sites if item.get("is_primary")),
         project_sites[0] if project_sites else None,
     )
+    from .metrika_api import YandexMetrikaConfig
+    from .webmaster_api import YandexWebmasterConfig
+    from .external_analytics_store import load_external_analytics_status
+
+    metrika_configured = YandexMetrikaConfig.from_env(st.secrets) is not None
+    webmaster_configured = YandexWebmasterConfig.from_env(st.secrets) is not None
+    try:
+        source_status = load_external_analytics_status(
+            db_path, business_id=int(business_id),
+            site_id=int(site_id) if site_id is not None else None,
+        )
+    except Exception:
+        source_status = {}
+
     st.markdown("#### Органическая аналитика: Метрика и Вебмастер")
     st.caption(
-        "Эти источники дополняют рекламные отчёты Директа органическими запросами, "
-        "посещаемостью, целями и состоянием индексации. Все запросы только на чтение."
+        "Единый контроль источников. Все запросы к Метрике и Вебмастеру выполняются "
+        "только на чтение; рекламные настройки не затрагиваются."
     )
+    status_columns = st.columns(2)
+    for column, source, title, configured in (
+        (status_columns[0], "metrika", "Яндекс Метрика", metrika_configured),
+        (status_columns[1], "webmaster", "Яндекс Вебмастер", webmaster_configured),
+    ):
+        with column:
+            st.markdown(f"**{title}**")
+            if not configured:
+                st.warning("OAuth-токен не найден в Secrets.")
+            else:
+                st.caption("OAuth-токен задан; доступ API подтверждается успешным запросом.")
+            saved = source_status.get(source)
+            if saved:
+                period_text = (
+                    f" · {saved['date_from']} — {saved['date_to']}"
+                    if saved.get("date_from") or saved.get("date_to") else ""
+                )
+                st.success(
+                    f"Последнее успешное получение: {saved['created_at']}{period_text}. "
+                    f"{saved['detail']}."
+                )
+            else:
+                st.info("Успешных снимков в хранилище пока нет.")
 
     with st.expander("Яндекс Метрика — цели и посещаемость сайта", expanded=False):
         from .metrika_api import YandexMetrikaClient, YandexMetrikaConfig
