@@ -470,7 +470,7 @@ def render_external_search_sources(
         if not config:
             st.warning(
                 "Для подключения добавьте YANDEX_WEBMASTER_TOKEN в Secrets. "
-                "OAuth-приложению нужны права webmaster:hostinfo и webmaster:verify."
+                "Для чтения аналитики нужны права webmaster:hostinfo; подтверждение прав на управление сайтом не проверяется."
             )
         elif st.button(
             "Получить органические запросы и состояние индексации",
@@ -521,34 +521,34 @@ def render_external_search_sources(
                             text_indicator="QUERY",
                             search_location="WEB_LOCATION",
                         )
-                            from .external_analytics_store import save_external_analytics_snapshot
-                            snapshot_payload = {
-                                "site_url": site_url,
-                                "host_id": host_id,
-                                "summary": summary,
-                                "queries": query_data,
-                            }
-                            snapshot_id = save_external_analytics_snapshot(
-                                db_path,
-                                source="webmaster",
-                                business_id=int(webmaster_business_id),
-                                site_id=webmaster_site_id,
-                                date_from="",
-                                date_to="",
-                                payload=snapshot_payload,
-                            )
-                            st.session_state["zmeelov_webmaster_snapshot"] = {
-                                "business_id": webmaster_business_id,
-                                "site_url": site_url,
-                                "host_id": host_id,
-                                "summary": summary,
-                                "queries": query_data,
-                                "snapshot_id": snapshot_id,
-                            }
-                            st.success(
-                                f"Вебмастер ответил: получено строк поисковой аналитики — "
-                                f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
-                            )
+                        from .external_analytics_store import save_external_analytics_snapshot
+                        snapshot_payload = {
+                            "site_url": site_url,
+                            "host_id": host_id,
+                            "summary": summary,
+                            "queries": query_data,
+                        }
+                        snapshot_id = save_external_analytics_snapshot(
+                            db_path,
+                            source="webmaster",
+                            business_id=int(webmaster_business_id),
+                            site_id=webmaster_site_id,
+                            date_from="",
+                            date_to="",
+                            payload=snapshot_payload,
+                        )
+                        st.session_state["zmeelov_webmaster_snapshot"] = {
+                            "business_id": webmaster_business_id,
+                            "site_url": site_url,
+                            "host_id": host_id,
+                            "summary": summary,
+                            "queries": query_data,
+                            "snapshot_id": snapshot_id,
+                        }
+                        st.success(
+                            f"Вебмастер ответил: получено строк поисковой аналитики — "
+                            f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
+                        )
             except Exception as exc:
                 if "HOST_NOT_VERIFIED" in str(exc).upper():
                     st.warning(
