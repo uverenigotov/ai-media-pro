@@ -31,6 +31,44 @@ class ExternalSearchSourcesTests(unittest.TestCase):
         self.assertEqual(rows[0]["Средняя позиция"], 5.0)
         self.assertEqual(rows[0]["Связанный URL / запрос"], "https://example.ru/remont")
 
+    def test_external_snapshots_persist_and_load_per_project(self):
+        import tempfile
+        from pathlib import Path
+
+        from serp_monitor.analytics_adapter import _load_external_analytics_snapshots
+        from serp_monitor.external_analytics_store import save_external_analytics_snapshot
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "external.sqlite3"
+            save_external_analytics_snapshot(
+                db_path,
+                source="metrika",
+                business_id=1,
+                site_id=5,
+                date_from="2026-12-23",
+                date_to="2026-12-29",
+                payload={"counter_id": "109234230", "report": {"totals": [100]}},
+            )
+            save_external_analytics_snapshot(
+                db_path,
+                source="webmaster",
+                business_id=1,
+                site_id=5,
+                date_from="",
+                date_to="",
+                payload={"host_id": "https:example.ru:443", "summary": {"sqi": 12}},
+            )
+            loaded = _load_external_analytics_snapshots(
+                db_path, business_id=1, site_id=5
+            )
+            self.assertEqual(loaded["metrika"]["counter_id"], "109234230")
+            self.assertEqual(loaded["metrika"]["report"]["totals"], [100])
+            self.assertEqual(loaded["webmaster"]["summary"]["sqi"], 12)
+            self.assertNotIn(
+                "metrika",
+                _load_external_analytics_snapshots(db_path, business_id=2, site_id=5),
+            )
+
     def test_external_snapshots_are_attached_only_to_matching_business(self):
         result = AnalysisResult(
             context=AnalysisContext(project_name="Армавиртелеремонт"),
