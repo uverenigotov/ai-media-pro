@@ -87,6 +87,84 @@ def _json_object(value: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _metric_number(value: Any) -> float:
+    try:
+        return max(0.0, float(str(value or "0").replace(" ", "").replace(",", ".")))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _build_search_query_insights(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate actual search terms and produce cautious, evidence-based actions."""
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        raw = row.get("raw_data") if isinstance(row.get("raw_data"), dict) else row
+        query = str(raw.get("Query") or row.get("query_text") or "").strip()
+        if not query:
+            continue
+        item = grouped.setdefault(query, {
+            "query": query, "impressions": 0.0, "clicks": 0.0, "cost": 0.0,
+            "generic_conversions": 0.0, "has_generic_conversions": False,
+            "goal_conversions": {},
+        })
+        item["impressions"] += _metric_number(raw.get("Impressions", row.get("impressions")))
+        item["clicks"] += _metric_number(raw.get("Clicks", row.get("clicks")))
+        item["cost"] += _metric_number(raw.get("Cost", row.get("cost")))
+        if "Conversions" in raw:
+            item["has_generic_conversions"] = True
+            item["generic_conversions"] += _metric_number(raw.get("Conversions"))
+        for key, value in raw.items():
+            key_text = str(key)
+            if key_text.startswith("Conversions_") and key_text.endswith("_LC"):
+                goal_id = key_text[len("Conversions_"):-len("_LC")]
+                goals = item["goal_conversions"]
+                goals[goal_id] = goals.get(goal_id, 0.0) + _metric_number(value)
+
+    insights: list[dict[str, Any]] = []
+    for item in grouped.values():
+        goal_actions = sum(item["goal_conversions"].values())
+        conversions = (
+            item["generic_conversions"]
+            if item["has_generic_conversions"] else goal_actions
+        )
+        if conversions > 0:
+            status = "Есть конверсия"
+            action = (
+                "Сохранить запрос как результативный сигнал; проверить, какая посадочная "
+                "страница лучше отвечает этому намерению, и усилить её органическую релевантность."
+            )
+        elif item["clicks"] > 0 and item["cost"] > 0:
+            status = "Клики без конверсии"
+            action = (
+                "Проверить соответствие запроса странице, заметность телефона и формы. "
+                "Не добавлять минус-фразу автоматически: сначала оценить качество запроса."
+            )
+        elif item["impressions"] > 0:
+            status = "Показы без кликов"
+            action = "Проверить соответствие объявления запросу и его привлекательность."
+        else:
+            status = "Недостаточно данных"
+            action = "Накопить статистику; вывод пока не делать."
+        insights.append({
+            "query": item["query"],
+            "impressions": int(item["impressions"]),
+            "clicks": int(item["clicks"]),
+            "cost": round(item["cost"], 2),
+            "conversions": round(conversions, 2),
+            "goal_actions": round(goal_actions, 2),
+            "goal_conversions": dict(item["goal_conversions"]),
+            "status": status,
+            "recommended_action": action,
+            "evidence": "Yandex Direct SEARCH_QUERY_PERFORMANCE_REPORT",
+        })
+    insights.sort(
+        key=lambda item: (
+            -item["conversions"], -item["clicks"], -item["cost"], item["query"].casefold()
+        )
+    )
+    return insights
+
+
 def _domain(value: str) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -886,6 +964,30 @@ def analyze_from_stores(
         query_suggestion_rows=sources["query_suggestion_rows"],
         collection_issue_rows=sources["collection_issue_rows"],
     )
+    query_insights = _build_search_query_insights(sources.get("search_query_rows") or [])
+    result.dispatcher["direct_search_query_insights"] = query_insights
+    result.metrics["search_queries_analyzed"] = len(query_insights)
+    result.metrics["search_queries_with_conversions"] = sum(
+        1 for item in query_insights if item["conversions"] > 0
+    )
+    result.metrics["search_queries_clicks_without_conversions"] = sum(
+        1 for item in query_insights
+        if item["clicks"] > 0 and item["conversions"] <= 0
+    )
+    for item in query_insights:
+        if item["clicks"] <= 0 and item["impressions"] <= 0:
+            continue
+        result.findings.append({
+            "code": "direct_search_query_performance",
+            "severity": "medium" if item["conversions"] <= 0 and item["clicks"] > 0 else "low",
+            "title": f"Поисковый запрос: {item['query']}",
+            "detail": (
+                f"Показы: {item['impressions']}; клики: {item['clicks']}; "
+                f"расход: {item['cost']:.2f}; конверсии/целевые действия: "
+                f"{item['conversions']:.2f}."
+            ),
+            "action": item["recommended_action"],
+        })
     result.data_quality["source_counts"] = dict(sources["source_counts"])
     result.data_quality["owned_site_positions"] = len(sources["owned_site_rows"])
     result.data_quality["full_serp_snapshot_results"] = len(sources["snapshot_results"])
@@ -1288,15 +1390,27 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         st.dataframe(query_view, use_container_width=True, hide_index=True)
         no_conversion_rows = [
             row for row in query_rows
-            if float(str((row.get("raw_data") or row).get("Clicks") or 0).replace(",", ".") or 0) > 0
+            if _metric_number((row.get("raw_data") or row).get("Clicks")) > 0
             and not any(
-                float(str(value or 0).replace(",", ".") or 0) > 0
+                _metric_number(value) > 0
                 for key, value in (row.get("raw_data") or row).items()
                 if key == "Conversions" or (
                     str(key).startswith("Conversions_") and str(key).endswith("_LC")
                 )
             )
         ]
+        insights = result.dispatcher.get("direct_search_query_insights") or []
+        if insights:
+            st.markdown("#### Целеуказания по поисковым запросам")
+            st.dataframe([{
+                "Запрос": item["query"],
+                "Показы": item["impressions"],
+                "Клики": item["clicks"],
+                "Расход": item["cost"],
+                "Конверсии / целевые действия": item["conversions"],
+                "Статус": item["status"],
+                "Следующий шаг": item["recommended_action"],
+            } for item in insights], use_container_width=True, hide_index=True)
         if no_conversion_rows:
             st.warning(
                 f"Найдено поисковых запросов с кликами без зафиксированных конверсий: "
