@@ -233,7 +233,8 @@ def render_news_management(st: Any) -> None:
     )
     provider = st.radio(
         "Кто напишет статью?",
-        ["ChatGPT (OpenAI)", "Gemini (Google)"],
+        ["Gemini (Google)", "ChatGPT (OpenAI)"],
+        index=0,
         horizontal=True,
         key="zmeelov_news_generation_provider",
     )
