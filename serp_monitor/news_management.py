@@ -215,7 +215,7 @@ def delete_news(token: str, slug: str) -> dict[str, Any]:
     }
 
 
-MAX_NEWS_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_NEWS_IMAGE_BYTES = 5 * 1024 * 1024
 _IMAGE_SIGNATURES = {
     ".jpg": (b"\\xff\\xd8\\xff",),
     ".jpeg": (b"\\xff\\xd8\\xff",),
@@ -314,7 +314,7 @@ def upload_news_image(token: str, slug: str, filename: str, encoded_data: str) -
     except Exception as exc:
         raise ValueError("Не удалось прочитать файл изображения.") from exc
     if not data or len(data) > MAX_NEWS_IMAGE_BYTES:
-        raise ValueError("Размер изображения должен быть не более 2 МБ.")
+        raise ValueError("Размер изображения должен быть не более 5 МБ.")
     signatures = _IMAGE_SIGNATURES[extension]
     if not any(data.startswith(signature) for signature in signatures):
         if extension == ".webp" and not (data.startswith(b"RIFF") and data[8:12] == b"WEBP"):

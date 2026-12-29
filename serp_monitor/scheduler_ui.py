@@ -356,7 +356,7 @@ SLUG: latin-kebab-case
             draft = None
             st.warning(str(exc) + " Исправьте текст и маркеры перед загрузкой изображений или публикацией.")
         uploaded_files = st.file_uploader(
-            "Изображения статьи (JPG, PNG или WebP; до 2 МБ каждое)",
+            "Изображения статьи (JPG, PNG или WebP; до 5 МБ каждое)",
             type=["jpg", "jpeg", "png", "webp"],
             accept_multiple_files=True,
             key="zmeelov_news_image_uploads",
@@ -365,8 +365,8 @@ SLUG: latin-kebab-case
             uploaded_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
             import base64
             for uploaded in uploaded_files:
-                if uploaded.size > 2 * 1024 * 1024:
-                    st.error(f"{uploaded.name}: размер больше 2 МБ.")
+                if uploaded.size > 5 * 1024 * 1024:
+                    st.error(f"{uploaded.name}: размер больше 5 МБ.")
                     continue
                 result = _news_editor_request(endpoint, invoke_key, {
                     "action": "news_upload_image",
