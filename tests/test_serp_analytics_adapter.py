@@ -270,6 +270,42 @@ def test_keyword_report_filter_does_not_mix_campaign_totals(tmp_path, monkeypatc
         date_from="2026-12-01", date_to="2026-12-31", limit=100,
     )
     assert campaign == [] and len(query) == 1 and query[0]["Conversions"] == 1
+    assert query[0]["matches_target_keyword"] is True
+
+
+def test_search_query_insights_aggregate_goal_specific_conversions():
+    from serp_monitor.analytics_adapter import _build_search_query_insights
+
+    insights = _build_search_query_insights([
+        {"raw_data": {
+            "Query": "ремонт телевизоров армавир",
+            "Impressions": "10", "Clicks": "2", "Cost": "4.50",
+            "Conversions_580987584_LC": "1",
+            "Conversions_561255158_LC": "2",
+        }},
+        {"raw_data": {
+            "Query": "ремонт телевизоров армавир",
+            "Impressions": "5", "Clicks": "1", "Cost": "1.50",
+            "Conversions_580987584_LC": "0",
+            "Conversions_561255158_LC": "1",
+        }},
+        {"raw_data": {
+            "Query": "как отремонтировать телевизор",
+            "Impressions": "4", "Clicks": "1", "Cost": "2.00",
+            "Conversions_580987584_LC": "0",
+            "Conversions_561255158_LC": "0",
+        }},
+    ])
+
+    assert len(insights) == 2
+    converted = next(item for item in insights if item["query"] == "ремонт телевизоров армавир")
+    assert converted["impressions"] == 15
+    assert converted["clicks"] == 3
+    assert converted["cost"] == 6.0
+    assert converted["goal_actions"] == 4
+    assert converted["goal_conversions"] == {"580987584": 1.0, "561255158": 3.0}
+    no_conversion = next(item for item in insights if item["query"] == "как отремонтировать телевизор")
+    assert no_conversion["status"] == "Клики без конверсии"
 
 
 def test_direct_report_filters_bind_like_patterns_for_postgres_compatibility(tmp_path, monkeypatch):
