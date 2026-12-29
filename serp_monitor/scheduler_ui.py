@@ -148,6 +148,10 @@ def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> 
 
 def _parse_gemini_article_text(text: str) -> dict[str, Any]:
     """Parse a labelled plain-text Gemini article draft."""
+    source = str(text or "").strip()
+    if source.startswith("```"):
+        source = re.sub(r"^```[^\n]*\n?", "", source)
+        source = re.sub(r"\n?```\s*$", "", source).strip()
     aliases = {
         "ЗАГОЛОВОК": "title", "TITLE": "title", "SEO TITLE": "title",
         "SEO DESCRIPTION": "description", "SEO-ОПИСАНИЕ": "description",
@@ -159,7 +163,7 @@ def _parse_gemini_article_text(text: str) -> dict[str, Any]:
     sections: list[dict[str, Any]] = []
     current_field = None
     current_section = None
-    for line in str(text or "").strip().splitlines():
+    for line in source.splitlines():
         value = line.strip()
         if not value:
             if current_field:
@@ -304,7 +308,7 @@ SLUG: latin-kebab-case
             st.session_state["zmeelov_news_uploaded_images"] = []
             st.success("Черновик создан. Проверьте и отредактируйте обычный текст ниже.")
         except Exception as exc:
-            st.error("Не удалось сгенерировать статью: " + type(exc).__name__)
+            st.error("Не удалось сгенерировать статью: " + type(exc).__name__ + ": " + str(exc)[:500])
     if not gemini_key:
         st.info("Для генерации нужен уже используемый в AI MEDIA PRO секрет GEMINI_API_KEY. Значение ключа не выводится и не сохраняется в GitHub.")
     if "zmeelov_news_draft_text" in st.session_state:
