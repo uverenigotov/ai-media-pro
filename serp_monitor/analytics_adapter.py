@@ -773,7 +773,7 @@ def _load_external_analytics_snapshots(
                 params.append(int(site_id))
             rows = conn.execute(
                 f"""
-                SELECT source, business_id, site_id, date_from, date_to,
+                SELECT snapshot_id, source, business_id, site_id, date_from, date_to,
                        payload_json, created_at
                 FROM serp_external_analytics_snapshots
                 WHERE {" AND ".join(where)}
@@ -1317,12 +1317,6 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
                     date_from=period_from.isoformat() if period_from else None,
                     date_to=period_to.isoformat() if period_to else None,
                 )
-            from .external_search_sources import attach_external_source_insights
-            external_counts = attach_external_source_insights(
-                result, st.session_state, business_id
-            )
-            sources["source_counts"]["metrika"] = external_counts["metrika"]
-            sources["source_counts"]["webmaster_queries"] = external_counts["webmaster_queries"]
             task_summary = {"created": 0, "refreshed": 0, "total_candidates": 0}
             outcome_summary = {"checked": 0, "updated": 0}
             if business_id is not None and site_id is not None:
