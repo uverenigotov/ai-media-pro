@@ -57,6 +57,142 @@ def _webmaster_query_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def attach_external_source_insights(
+    result: Any,
+    session_state: Any,
+    business_id: int | None,
+) -> dict[str, int]:
+    """Attach current-session read-only external snapshots to AI findings."""
+    counts = {"metrika": 0, "webmaster_queries": 0}
+    metrika = session_state.get("zmeelov_metrika_snapshot")
+    if metrika and metrika.get("business_id") == business_id:
+        report = metrika.get("report") or {}
+        metrics = metrika.get("metrics") or []
+        totals = report.get("totals") or []
+        total_by_metric = {
+            metric: totals[index]
+            for index, metric in enumerate(metrics)
+            if index < len(totals)
+        }
+        goals = metrika.get("goals") or []
+        goal_names = {
+            str(goal.get("id")): str(goal.get("name") or goal.get("id"))
+            for goal in goals
+        }
+        goal_totals = {
+            goal_names.get(metric.split("goal", 1)[1].split("reaches", 1)[0], metric): value
+            for metric, value in total_by_metric.items()
+            if metric.startswith("ym:s:goal") and metric.endswith("reaches")
+        }
+        result.dispatcher["metrika_read_only"] = {
+            "counter_id": metrika.get("counter_id"),
+            "date_from": metrika.get("date_from"),
+            "date_to": metrika.get("date_to"),
+            "goals": goals,
+            "totals_by_metric": total_by_metric,
+            "traffic_source_rows": _metric_rows(report),
+        }
+        if "ym:s:visits" in total_by_metric:
+            result.metrics["metrika_visits"] = total_by_metric["ym:s:visits"]
+        if "ym:s:users" in total_by_metric:
+            result.metrics["metrika_users"] = total_by_metric["ym:s:users"]
+        if "ym:s:pageviews" in total_by_metric:
+            result.metrics["metrika_pageviews"] = total_by_metric["ym:s:pageviews"]
+        if goal_totals:
+            result.dispatcher["metrika_read_only"]["goal_totals"] = goal_totals
+        result.findings.append({
+            "code": "metrika_site_analytics",
+            "severity": "low",
+            "title": "Подключена статистика Яндекс Метрики",
+            "detail": (
+                f"Визиты: {total_by_metric.get('ym:s:visits', '—')}; "
+                f"пользователи: {total_by_metric.get('ym:s:users', '—')}; "
+                f"просмотры: {total_by_metric.get('ym:s:pageviews', '—')}; "
+                f"цели: {goal_totals or 'нет данных'}."
+            ),
+            "action": (
+                "Сопоставить источники трафика и достижения целей с поисковыми запросами "
+                "Директа и органическими запросами Вебмастера."
+            ),
+        })
+        counts["metrika"] = len(report.get("data") or [])
+
+    webmaster = session_state.get("zmeelov_webmaster_snapshot")
+    if webmaster and webmaster.get("business_id") == business_id:
+        summary = webmaster.get("summary") or {}
+        query_rows = _webmaster_query_rows(webmaster.get("queries") or {})
+        result.dispatcher["webmaster_read_only"] = {
+            "site_url": webmaster.get("site_url"),
+            "host_id": webmaster.get("host_id"),
+            "summary": summary,
+            "organic_queries": query_rows[:100],
+        }
+        result.metrics["webmaster_search_queries"] = len(query_rows)
+        result.metrics["webmaster_indexed_pages"] = summary.get("searchable_pages_count")
+        result.metrics["webmaster_excluded_pages"] = summary.get("excluded_pages_count")
+        problems = summary.get("site_problems") or {}
+        if any(str(key).upper() in {"FATAL", "CRITICAL"} and _metric_number(value) > 0
+               for key, value in problems.items()):
+            result.findings.append({
+                "code": "webmaster_indexing_critical",
+                "severity": "high",
+                "title": "В Яндекс Вебмастере есть критичные проблемы сайта",
+                "detail": str(problems),
+                "action": (
+                    "Открыть диагностику Вебмастера и устранить критичные ошибки "
+                    "индексации до изменения рекламных настроек."
+                ),
+            })
+        for row in query_rows[:15]:
+            impressions = _metric_number(row.get("Показы"))
+            clicks = _metric_number(row.get("Клики"))
+            position = _metric_number(row.get("Средняя позиция"))
+            if impressions <= 0:
+                continue
+            query = str(row.get("Запрос / URL") or "")
+            landing = str(row.get("Связанный URL / запрос") or "")
+            if position > 10:
+                action = (
+                    "Проверить релевантность этой страницы запросу, полноту ответа, "
+                    "внутренние ссылки и технические факторы индексации."
+                )
+                severity = "high"
+            elif clicks <= 0:
+                action = (
+                    "Проверить Title и Description: показы есть, кликов нет; "
+                    "предложить улучшение сниппета через предварительный просмотр."
+                )
+                severity = "medium"
+            else:
+                action = (
+                    "Сохранить страницу как органический результат и отслеживать "
+                    "изменение позиции и кликов после следующих публикаций."
+                )
+                severity = "low"
+            result.findings.append({
+                "code": "webmaster_organic_query",
+                "severity": severity,
+                "title": f"Органический запрос: {query}",
+                "detail": (
+                    f"URL: {landing}; показы: {impressions}; клики: {clicks}; "
+                    f"средняя позиция за доступные даты: {position}."
+                ),
+                "action": action,
+            })
+            result.action_plan.append({
+                "priority": severity,
+                "task": f"Проверить страницу {landing} по запросу «{query}»",
+                "reason": action,
+                "evidence": (
+                    f"Яндекс Вебмастер: {impressions} показов, {clicks} кликов, "
+                    f"средняя позиция {position}."
+                ),
+                "confirmation": "Требуется",
+            })
+        counts["webmaster_queries"] = len(query_rows)
+    return counts
+
+
 def render_external_search_sources(
     st: Any,
     *,
