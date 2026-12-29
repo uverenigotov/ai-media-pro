@@ -33,6 +33,7 @@ def _webmaster_query_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
         indicator = item.get("text_indicator") or {}
         complementary = item.get("popular_complementary_indicator") or {}
         totals: dict[str, float] = {}
+        counts: dict[str, int] = {}
         for statistic in item.get("statistics") or []:
             field = str(statistic.get("field") or "")
             try:
@@ -40,13 +41,18 @@ def _webmaster_query_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
             except (TypeError, ValueError):
                 value = 0.0
             totals[field] = totals.get(field, 0.0) + value
+            counts[field] = counts.get(field, 0) + 1
         rows.append({
             "Запрос / URL": indicator.get("value") or "—",
             "Связанный URL / запрос": complementary.get("value") or "—",
             "Показы": round(totals.get("IMPRESSIONS", 0)),
             "Клики": round(totals.get("CLICKS", 0)),
-            "Позиция (сумма по датам)": round(totals.get("POSITION", 0), 2),
-            "CTR (сумма по датам)": round(totals.get("CTR", 0), 2),
+            "Средняя позиция": round(
+                totals.get("POSITION", 0) / max(1, counts.get("POSITION", 0)), 2
+            ),
+            "Средний CTR": round(
+                totals.get("CTR", 0) / max(1, counts.get("CTR", 0)), 2
+            ),
         })
     return rows
 
