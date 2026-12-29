@@ -238,9 +238,11 @@ def render_external_search_sources(
         project_sites[0] if project_sites else None,
     )
     from .metrika_api import YandexMetrikaConfig
+    from .webmaster_api import YandexWebmasterConfig
     from .external_analytics_store import load_external_analytics_status
 
     metrika_configured = YandexMetrikaConfig.from_env(st.secrets) is not None
+    webmaster_configured = YandexWebmasterConfig.from_env(st.secrets) is not None
     try:
         source_status = load_external_analytics_status(
             db_path, business_id=int(business_id),
@@ -257,6 +259,7 @@ def render_external_search_sources(
     status_columns = st.columns(2)
     for column, source, title, configured in (
         (status_columns[0], "metrika", "Яндекс Метрика", metrika_configured),
+        (status_columns[1], "webmaster", "Яндекс Вебмастер", webmaster_configured),
     ):
         with column:
             st.markdown(f"**{title}**")
@@ -386,3 +389,197 @@ def render_external_search_sources(
                 _metric_rows(metrika_data.get("report") or {}),
                 use_container_width=True, hide_index=True,
             )
+
+
+    with st.expander("Яндекс Вебмастер — органические запросы и индексация", expanded=False):
+        from .webmaster_api import YandexWebmasterClient, YandexWebmasterConfig
+
+        config = YandexWebmasterConfig.from_env(st.secrets)
+
+        # The Webmaster host is selected explicitly here, rather than silently
+        # inheriting whichever project happens to be active in the main registry.
+        webmaster_sites = [
+            {
+                "label": "Армавиртелеремонт — ремонт LED TV",
+                "url": "https://armavirteleremont.github.io/remontledtv/",
+                "business_match": ("армавир", "armavir"),
+            },
+            {
+                "label": "Vibe Coding",
+                "url": "https://uverenigotov.github.io/vibe-coding/",
+                "business_match": ("vibe",),
+            },
+        ]
+        site_labels = [item["label"] for item in webmaster_sites]
+        current_url = str((site or {}).get("url") or "").rstrip("/") + "/"
+        default_index = next(
+            (index for index, item in enumerate(webmaster_sites)
+             if item["url"].rstrip("/") + "/" == current_url),
+            0 if business and any(
+                marker in str(business.get("name") or business.get("slug") or "").casefold()
+                for marker in ("армавир", "armavir")
+            ) else 1,
+        )
+        selected_label = st.radio(
+            "Какой сайт проверять в Яндекс Вебмастере?",
+            options=site_labels,
+            index=default_index,
+            key="zmeelov_webmaster_site_choice",
+        )
+        webmaster_site = next(item for item in webmaster_sites if item["label"] == selected_label)
+        site_url = webmaster_site["url"]
+        domain = urlsplit(site_url).hostname or ""
+
+        # Preserve the registry identifiers when the chosen URL is already registered.
+        normalized_url = site_url.rstrip("/")
+        matching_site = next(
+            (item for item in project_sites
+             if str(item.get("url") or "").rstrip("/") == normalized_url),
+            None,
+        )
+        selected_business = business
+        if matching_site:
+            matching_business_id = matching_site.get("business_id")
+            selected_business = next(
+                (item for item in businesses
+                 if matching_business_id is not None
+                 and int(item.get("business_id") or 0) == int(matching_business_id)),
+                business,
+            )
+        else:
+            marker = " ".join(webmaster_site["business_match"])
+            selected_business = next(
+                (item for item in businesses
+                 if any(part in str(item.get("name") or item.get("slug") or "").casefold()
+                        for part in webmaster_site["business_match"])),
+                business,
+            )
+        webmaster_business_id = (
+            int((matching_site or {}).get("business_id"))
+            if (matching_site or {}).get("business_id") is not None
+            else int(selected_business.get("business_id"))
+            if selected_business and selected_business.get("business_id") is not None
+            else None
+        )
+        webmaster_site_id = (
+            int(matching_site.get("site_id"))
+            if matching_site and matching_site.get("site_id") is not None
+            else None
+        )
+        st.caption(f"Сайт для проверки: {site_url}")
+        if not config:
+            st.warning(
+                "Для подключения добавьте YANDEX_WEBMASTER_TOKEN в Secrets. "
+                "OAuth-приложению нужны права webmaster:hostinfo и webmaster:verify."
+            )
+        elif st.button(
+            "Получить органические запросы и состояние индексации",
+            key="zmeelov_webmaster_refresh",
+        ):
+            try:
+                if not domain:
+                    st.warning("У выбранного сайта не определён домен.")
+                elif webmaster_business_id is None:
+                    st.error(
+                        "Не удалось сопоставить выбранный сайт с отдельным проектом в реестре "
+                        "Змеелова. Снимок не сохранён, чтобы не смешать данные двух сайтов."
+                    )
+                else:
+                    client = YandexWebmasterClient(config)
+                    with st.spinner("Читаю поисковую аналитику Яндекс Вебмастера…"):
+                        # Resolve the account and host once per Streamlit session.
+                        # Do not request or inspect the host's verified flag: it is
+                        # unrelated to whether the public search crawler indexes it.
+                        identity_cache = st.session_state.get("zmeelov_webmaster_identity") or {}
+                        identity = identity_cache.get(domain)
+                        if identity:
+                            user_id = identity["user_id"]
+                            host_id = identity["host_id"]
+                        else:
+                            user = client.get_user()
+                            user_id = user.get("user_id") or user.get("id")
+                            if not user_id:
+                                raise ValueError("Яндекс Вебмастер не вернул user_id.")
+                            hosts = client.get_hosts(user_id)
+                            matched_host = client.find_host(hosts, domain)
+                            if not matched_host:
+                                raise ValueError(
+                                    f"Сайт {domain} отсутствует в списке сайтов этого OAuth-пользователя."
+                                )
+                            host_id = str(matched_host.get("host_id") or "")
+                            if not host_id:
+                                raise ValueError("Яндекс Вебмастер не вернул host_id для выбранного сайта.")
+                            identity_cache[domain] = {
+                                "user_id": user_id,
+                                "host_id": host_id,
+                            }
+                            st.session_state["zmeelov_webmaster_identity"] = identity_cache
+
+                        summary = client.get_host_summary(user_id, host_id)
+                        query_data = client.get_query_analytics(
+                            user_id, host_id, limit=500,
+                            text_indicator="QUERY",
+                            search_location="WEB_LOCATION",
+                        )
+                            from .external_analytics_store import save_external_analytics_snapshot
+                            snapshot_payload = {
+                                "site_url": site_url,
+                                "host_id": host_id,
+                                "summary": summary,
+                                "queries": query_data,
+                            }
+                            snapshot_id = save_external_analytics_snapshot(
+                                db_path,
+                                source="webmaster",
+                                business_id=int(webmaster_business_id),
+                                site_id=webmaster_site_id,
+                                date_from="",
+                                date_to="",
+                                payload=snapshot_payload,
+                            )
+                            st.session_state["zmeelov_webmaster_snapshot"] = {
+                                "business_id": webmaster_business_id,
+                                "site_url": site_url,
+                                "host_id": host_id,
+                                "summary": summary,
+                                "queries": query_data,
+                                "snapshot_id": snapshot_id,
+                            }
+                            st.success(
+                                f"Вебмастер ответил: получено строк поисковой аналитики — "
+                                f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
+                            )
+            except Exception as exc:
+                if "HOST_NOT_VERIFIED" in str(exc).upper():
+                    st.warning(
+                        "Яндекс Вебмастер отказал в доступе к закрытой статистике этого хоста "
+                        "(HOST_NOT_VERIFIED). Проверка прав не запускается повторно автоматически. "
+                        "Сам сайт может индексироваться; данные Метрики и SERP продолжают работать."
+                    )
+                else:
+                    st.error(f"Не удалось получить данные Вебмастера: {type(exc).__name__}: {exc}")
+
+        webmaster_data = st.session_state.get("zmeelov_webmaster_snapshot")
+        if (webmaster_data and webmaster_data.get("business_id") == webmaster_business_id
+                and webmaster_data.get("site_url") == site_url):
+            summary = webmaster_data.get("summary") or {}
+            st.caption(
+                f"Хост: {webmaster_data.get('host_id')} · "
+                "органические поисковые данные за последние две недели"
+            )
+            summary_columns = st.columns(3)
+            summary_columns[0].metric("Страниц в поиске", summary.get("searchable_pages_count", "—"))
+            summary_columns[1].metric("Исключено страниц", summary.get("excluded_pages_count", "—"))
+            summary_columns[2].metric("ИКС", summary.get("sqi", "—"))
+            problems = summary.get("site_problems") or {}
+            if isinstance(problems, dict) and problems:
+                st.caption("Проблемы сайта по категориям: " + "; ".join(
+                    f"{key}: {value}" for key, value in problems.items()
+                ))
+            elif isinstance(problems, list) and problems:
+                st.caption("Проблемы сайта: " + "; ".join(str(item) for item in problems[:10]))
+            query_rows = _webmaster_query_rows(webmaster_data.get("queries") or {})
+            if query_rows:
+                st.dataframe(query_rows, use_container_width=True, hide_index=True)
+            else:
+                st.info("Вебмастер не вернул поисковые запросы за доступный период.")
