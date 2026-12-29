@@ -120,30 +120,59 @@ def _news_editor_secret(st: Any, key: str) -> str:
 
 
 def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Call the manual news endpoint and preserve useful gateway/worker diagnostics."""
+    if not str(url or "").strip() or not str(invoke_key or "").strip():
+        return {"status": "error", "reason": "missing_endpoint_or_invoke_key"}
     request = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
             "Authorization": "Api-Key " + invoke_key,
+            "Accept": "application/json",
         },
         method="POST",
     )
+
+    def parse_response(raw: bytes) -> dict[str, Any]:
+        try:
+            value = json.loads(raw.decode("utf-8", errors="replace"))
+        except (TypeError, ValueError):
+            return {"status": "error", "reason": "non_json_response",
+                    "response_excerpt": raw[:500].decode("utf-8", errors="replace")}
+        if isinstance(value, dict) and isinstance(value.get("body"), str):
+            try:
+                nested = json.loads(value["body"])
+                if isinstance(nested, dict):
+                    value = {**value, **nested}
+            except (TypeError, ValueError):
+                pass
+        elif isinstance(value, dict) and isinstance(value.get("body"), dict):
+            value = {**value, **value["body"]}
+        return value if isinstance(value, dict) else {
+            "status": "error", "reason": "invalid_response_shape"
+        }
+
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            result = json.loads(response.read(2_000_000).decode("utf-8", errors="replace"))
+        with urllib.request.urlopen(request, timeout=90) as response:
+            result = parse_response(response.read(2_000_000))
+            result.setdefault("http_status", int(getattr(response, "status", 200)))
+            return result
     except urllib.error.HTTPError as exc:
         try:
-            result = json.loads(exc.read(1_000_000).decode("utf-8", errors="replace"))
+            result = parse_response(exc.read(1_000_000))
         except Exception:
-            result = {"status": "error", "reason": f"http_{exc.code}"}
-    if isinstance(result, dict) and isinstance(result.get("body"), str):
-        try:
-            result = json.loads(result["body"])
-        except (TypeError, ValueError):
-            pass
-    return result if isinstance(result, dict) else {"status": "error", "reason": "invalid_response"}
-
+            result = {"status": "error", "reason": "unreadable_http_error"}
+        result.setdefault("http_status", int(exc.code))
+        result.setdefault("gateway_reason", str(exc.reason))
+        return result
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return {
+            "status": "error",
+            "reason": "network_error",
+            "details": str(reason)[:300],
+        }
 
 
 def _parse_article_text(text: str) -> dict[str, Any]:
@@ -407,42 +436,79 @@ SLUG: latin-kebab-case
         except (TypeError, ValueError) as exc:
             draft = None
             st.warning(str(exc) + " Исправьте текст и маркеры перед загрузкой изображений или публикацией.")
+        # Uploaded image URLs belong to one draft slug only. Prevent an image from
+        # a previous article being silently attached to a different article.
+        if draft_slug:
+            previous_slug = str(st.session_state.get("zmeelov_news_uploaded_images_slug") or "")
+            if previous_slug != draft_slug:
+                st.session_state["zmeelov_news_uploaded_images"] = []
+                st.session_state["zmeelov_news_uploaded_images_slug"] = draft_slug
+
         uploaded_files = st.file_uploader(
             "Изображения статьи (JPG, PNG или WebP; до 5 МБ каждое)",
             type=["jpg", "jpeg", "png", "webp"],
             accept_multiple_files=True,
             key="zmeelov_news_image_uploads",
         )
-        if uploaded_files and draft and st.button("Загрузить изображения в медиатеку сайта", key="zmeelov_news_upload_images"):
-            uploaded_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
+        if uploaded_files and draft and st.button(
+            "Загрузить изображения в медиатеку сайта",
+            disabled=not (endpoint and invoke_key and draft_slug),
+            key="zmeelov_news_upload_images",
+        ):
             import base64
+
+            uploaded_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
             for uploaded in uploaded_files:
                 try:
                     upload_name, optimized_data, original_size = _prepare_news_image_upload(uploaded)
-                except ValueError as exc:
-                    st.error(f"{uploaded.name}: {exc}")
+                except (ValueError, OSError) as exc:
+                    st.error(f"{uploaded.name}: ошибка подготовки изображения: {exc}")
                     continue
+
                 optimized_size = len(optimized_data)
+                output_format = "PNG" if upload_name.lower().endswith(".png") else "JPEG"
                 st.caption(
-                    f"{uploaded.name}: подготовлено автоматически "
-                    f"({original_size / 1024:.0f} КБ → {optimized_size / 1024:.0f} КБ, WebP)."
+                    f"{uploaded.name}: подготовлено как {output_format} "
+                    f"({original_size / 1024:.0f} КБ → {optimized_size / 1024:.0f} КБ)."
                 )
-                result = _news_editor_request(endpoint, invoke_key, {
-                    "action": "news_upload_image",
-                    "slug": draft_slug,
-                    "filename": upload_name,
-                    "data_base64": base64.b64encode(optimized_data).decode("ascii"),
-                })
-                if result.get("status") in {"uploaded", "verification_pending"} and result.get("url"):
-                    uploaded_urls.append(result["url"])
-                    if result.get("status") == "verification_pending":
-                        st.warning(f"{uploaded.name}: файл записан, но публичная проверка не завершилась. URL сохранён в черновике, не загружайте его повторно.")
+                try:
+                    result = _news_editor_request(endpoint, invoke_key, {
+                        "action": "news_upload_image",
+                        "slug": draft_slug,
+                        "filename": upload_name,
+                        "data_base64": base64.b64encode(optimized_data).decode("ascii"),
+                    })
+                except Exception as exc:
+                    st.error(f"{uploaded.name}: ошибка обращения к серверу: {type(exc).__name__}: {exc}")
+                    continue
+
+                status = str(result.get("status") or "").strip().lower()
+                image_url = str(result.get("url") or "").strip()
+                if status in {"uploaded", "verification_pending"} and image_url.startswith(
+                    "https://armavirteleremont.github.io/remontledtv/news/images/"
+                ):
+                    if image_url not in uploaded_urls:
+                        uploaded_urls.append(image_url)
+                    # Persist after every successful server response, not after the
+                    # entire multi-file loop: a later failure must not lose prior URLs.
+                    st.session_state["zmeelov_news_uploaded_images"] = uploaded_urls
+                    st.session_state["zmeelov_news_uploaded_images_slug"] = draft_slug
+                    if status == "verification_pending":
+                        st.warning(
+                            f"{uploaded.name}: сервер записал файл, но публичная проверка ещё не завершилась. "
+                            "URL сохранён; повторно загружать этот файл не нужно."
+                        )
+                    else:
+                        st.success(f"{uploaded.name}: файл загружен и проверен.")
                 else:
-                    st.error(f"Не удалось загрузить {uploaded.name}: {result.get('reason') or result.get('status')}")
-            st.session_state["zmeelov_news_uploaded_images"] = uploaded_urls
+                    details = result.get("reason") or result.get("details") or result.get("gateway_reason") or status or "нет статуса"
+                    http_status = result.get("http_status")
+                    suffix = f" (HTTP {http_status})" if http_status else ""
+                    st.error(f"Не удалось загрузить {uploaded.name}{suffix}: {details}")
+
         image_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
         if image_urls:
-            st.write("Загруженные изображения:")
+            st.write("Изображения, привязанные к текущему URL статьи:")
             for image_url in image_urls:
                 st.code(image_url)
         if draft:
@@ -453,7 +519,7 @@ SLUG: latin-kebab-case
             if st.button(
                 "Опубликовать новую статью вручную",
                 type="primary",
-                disabled=not confirm_create,
+                disabled=not (confirm_create and endpoint and invoke_key),
                 key="zmeelov_news_create",
             ):
                 # Add the agreed permanent topic tags to every new article.
