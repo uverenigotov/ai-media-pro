@@ -752,6 +752,56 @@ def _load_direct_rows(
     return direct_rows, search_query_rows, errors
 
 
+def _load_external_analytics_snapshots(
+    db_path: str | Path,
+    *,
+    business_id: int | None,
+    site_id: int | None,
+) -> dict[str, dict[str, Any]]:
+    """Load the newest persisted Metrica and Webmaster snapshots for one project."""
+    if business_id is None:
+        return {}
+    snapshots: dict[str, dict[str, Any]] = {}
+    try:
+        with _report_connection(db_path) as conn:
+            if conn is None:
+                return snapshots
+            where = ["business_id = ?"]
+            params: list[Any] = [int(business_id)]
+            if site_id is not None:
+                where.append("(site_id = ? OR site_id IS NULL)")
+                params.append(int(site_id))
+            rows = conn.execute(
+                f"""
+                SELECT source, business_id, site_id, date_from, date_to,
+                       payload_json, created_at
+                FROM serp_external_analytics_snapshots
+                WHERE {" AND ".join(where)}
+                ORDER BY created_at DESC
+                """,
+                params,
+            ).fetchall()
+            for raw in rows:
+                row = dict(raw)
+                source = str(row.get("source") or "")
+                if source not in {"metrika", "webmaster"} or source in snapshots:
+                    continue
+                payload = _json_object(row.get("payload_json"))
+                payload.update({
+                    "business_id": int(row.get("business_id") or business_id),
+                    "site_id": row.get("site_id"),
+                    "date_from": row.get("date_from") or "",
+                    "date_to": row.get("date_to") or "",
+                    "snapshot_id": row.get("snapshot_id"),
+                    "created_at": row.get("created_at"),
+                })
+                snapshots[source] = payload
+    except Exception:
+        # Older installations may not have the optional external snapshot table yet.
+        return {}
+    return snapshots
+
+
 def _build_saved_serp_event_sources(sources: dict[str, Any], options: dict[str, Any]) -> None:
     """Build facts and collection issues from already-loaded snapshot rows; read-only."""
     from .serp_analytics import _classify_event_stream, _compare_pair
@@ -883,6 +933,9 @@ def collect_analytics_sources(
         db_path, campaign_ids=data["campaign_ids"], business_id=business_id,
         keyword=keyword, date_from=date_from, date_to=date_to, limit=limit,
     )
+    data["external_snapshots"] = _load_external_analytics_snapshots(
+        db_path, business_id=business_id, site_id=site_id
+    )
     data["direct_rows"] = direct_rows if not keyword else search_query_rows
     data["search_query_rows"] = search_query_rows
     data["source_errors"].extend(report_errors)
@@ -908,6 +961,8 @@ def collect_analytics_sources(
             or "unverified_assistant" in str(row.get("rank_reliability") or "").lower()
         ),
         "search_queries": len(search_query_rows),
+        "metrika": len((data.get("external_snapshots", {}).get("metrika") or {}).get("report", {}).get("data") or []),
+        "webmaster_queries": len((data.get("external_snapshots", {}).get("webmaster") or {}).get("queries", {}).get("text_indicator_to_statistics") or []),
         "weak_owned_pages": len(data["owned_page_rows"]),
         "competitor_page_audits": len(data["competitor_page_rows"]),
         "query_suggestions": len(data["query_suggestion_rows"]),
@@ -964,6 +1019,12 @@ def analyze_from_stores(
         query_suggestion_rows=sources["query_suggestion_rows"],
         collection_issue_rows=sources["collection_issue_rows"],
     )
+    from .external_search_sources import attach_external_source_insights
+    external_counts = attach_external_source_insights(
+        result, sources.get("external_snapshots") or {}, business_id
+    )
+    sources["source_counts"]["metrika"] = external_counts["metrika"]
+    sources["source_counts"]["webmaster_queries"] = external_counts["webmaster_queries"]
     query_insights = _build_search_query_insights(sources.get("search_query_rows") or [])
     result.dispatcher["direct_search_query_insights"] = query_insights
     result.metrics["search_queries_analyzed"] = len(query_insights)
