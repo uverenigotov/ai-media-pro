@@ -262,7 +262,9 @@ def test_keyword_report_filter_does_not_mix_campaign_totals(tmp_path, monkeypatc
         registry, campaign_ids=["123"], business_id=1, keyword=None,
         date_from="2026-12-01", date_to="2026-12-31", limit=100,
     )
-    assert len(campaign) == 1 and query == [] and not errors
+    assert len(campaign) == 1 and len(query) == 1 and not errors
+    assert query[0]["Query"] == "ремонт телевизоров"
+    assert query[0]["matches_target_keyword"] is False
     campaign, query, errors = analytics_adapter._load_direct_rows(
         registry, campaign_ids=["123"], business_id=1, keyword="ремонт телевизоров",
         date_from="2026-12-01", date_to="2026-12-31", limit=100,
