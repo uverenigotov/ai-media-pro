@@ -456,8 +456,8 @@ def render_external_search_sources(
         webmaster_business_id = (
             int((matching_site or {}).get("business_id"))
             if (matching_site or {}).get("business_id") is not None
-            else int((selected_business or {}).get("business_id") or business_id)
-            if (selected_business or {}).get("business_id") is not None or business_id is not None
+            else int(selected_business.get("business_id"))
+            if selected_business and selected_business.get("business_id") is not None
             else None
         )
         webmaster_site_id = (
@@ -477,7 +477,12 @@ def render_external_search_sources(
         ):
             try:
                 if not domain:
-                    st.warning("Выберите сайт в реестре Змеелова.")
+                    st.warning("У выбранного сайта не определён домен.")
+                elif webmaster_business_id is None:
+                    st.error(
+                        "Не удалось сопоставить выбранный сайт с отдельным проектом в реестре "
+                        "Змеелова. Снимок не сохранён, чтобы не смешать данные двух сайтов."
+                    )
                 else:
                     client = YandexWebmasterClient(config)
                     with st.spinner("Проверяю доступ к сайту и читаю органические запросы…"):
@@ -505,7 +510,7 @@ def render_external_search_sources(
                     snapshot_id = save_external_analytics_snapshot(
                         db_path,
                         source="webmaster",
-                        business_id=int(webmaster_business_id) if webmaster_business_id is not None else int(business_id),
+                        business_id=int(webmaster_business_id),
                         site_id=webmaster_site_id,
                         date_from="",
                         date_to="",
