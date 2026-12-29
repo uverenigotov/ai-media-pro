@@ -196,8 +196,10 @@ def attach_external_source_insights(
 def render_external_search_sources(
     st: Any,
     *,
+    db_path: str,
     businesses: list[dict[str, Any]],
     business_id: int | None,
+    site_id: int | None,
     project_sites: list[dict[str, Any]],
     selected_site: dict[str, Any] | None,
     date_from: Any,
@@ -275,6 +277,24 @@ def render_external_search_sources(
                             dimensions=["ym:s:trafficSource"],
                             limit=1000,
                         )
+                    from .external_analytics_store import save_external_analytics_snapshot
+                    snapshot_payload = {
+                        "counter_id": str(counter_id),
+                        "goals": goals,
+                        "metrics": metrics,
+                        "report": report,
+                    }
+                    snapshot_id = save_external_analytics_snapshot(
+                        db_path,
+                        source="metrika",
+                        business_id=int(business_id),
+                        site_id=int(site_id) if site_id is not None else (
+                            int((site or {}).get("site_id")) if (site or {}).get("site_id") else None
+                        ),
+                        date_from=date_from.isoformat(),
+                        date_to=date_to.isoformat(),
+                        payload=snapshot_payload,
+                    )
                     st.session_state["zmeelov_metrika_snapshot"] = {
                         "business_id": business_id,
                         "counter_id": str(counter_id),
@@ -283,6 +303,7 @@ def render_external_search_sources(
                         "goals": goals,
                         "metrics": metrics,
                         "report": report,
+                        "snapshot_id": snapshot_id,
                     }
                     st.success(
                         f"Метрика ответила: найдено целей — {len(goals)}, "
@@ -348,12 +369,31 @@ def render_external_search_sources(
                             text_indicator="QUERY",
                             search_location="WEB_LOCATION",
                         )
+                    from .external_analytics_store import save_external_analytics_snapshot
+                    snapshot_payload = {
+                        "site_url": site_url,
+                        "host_id": host_id,
+                        "summary": summary,
+                        "queries": query_data,
+                    }
+                    snapshot_id = save_external_analytics_snapshot(
+                        db_path,
+                        source="webmaster",
+                        business_id=int(business_id),
+                        site_id=int(site_id) if site_id is not None else (
+                            int((site or {}).get("site_id")) if (site or {}).get("site_id") else None
+                        ),
+                        date_from="",
+                        date_to="",
+                        payload=snapshot_payload,
+                    )
                     st.session_state["zmeelov_webmaster_snapshot"] = {
                         "business_id": business_id,
                         "site_url": site_url,
                         "host_id": host_id,
                         "summary": summary,
                         "queries": query_data,
+                        "snapshot_id": snapshot_id,
                     }
                     st.success(
                         f"Вебмастер ответил: получено строк поисковой аналитики — "
