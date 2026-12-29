@@ -12,6 +12,12 @@ def _safe_number(value: Any) -> float:
         return 0.0
 
 
+
+def _is_webmaster_host_unverified_error(exc: Exception) -> bool:
+    """Recognize Yandex's host-verification denial in either API error format."""
+    message = str(exc).casefold().replace("-", "_").replace(" ", "_")
+    return "host_not_verified" in message or "host_is_not_verified" in message
+
 def _metric_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in report.get("data") or []:
@@ -393,6 +399,10 @@ def render_external_search_sources(
 
     with st.expander("Яндекс Вебмастер — органические запросы и индексация", expanded=False):
         from .webmaster_api import YandexWebmasterClient, YandexWebmasterConfig
+        from .external_analytics_store import (
+            load_webmaster_api_block,
+            save_webmaster_api_block,
+        )
 
         config = YandexWebmasterConfig.from_env(st.secrets)
 
@@ -467,6 +477,25 @@ def render_external_search_sources(
             else None
         )
         st.caption(f"Сайт для проверки: {site_url}")
+        webmaster_api_block = None
+        if webmaster_business_id is not None:
+            try:
+                webmaster_api_block = load_webmaster_api_block(
+                    db_path,
+                    business_id=webmaster_business_id,
+                    site_id=webmaster_site_id,
+                    domain=domain,
+                )
+            except Exception:
+                # A status-store problem must not prevent the rest of Zmeelov from working.
+                webmaster_api_block = None
+        if webmaster_api_block:
+            st.info(
+                "Аналитика Яндекс Вебмастера для этого хоста временно не запрашивается: "
+                "API ранее сообщил, что права на управление хостом не подтверждены. "
+                "Повторная попытка будет доступна после окончания паузы; сайт при этом "
+                "может индексироваться. Метрика и SERP продолжают работать."
+            )
         if not config:
             st.warning(
                 "Для подключения добавьте YANDEX_WEBMASTER_TOKEN в Secrets. "
@@ -475,6 +504,7 @@ def render_external_search_sources(
         elif st.button(
             "Получить органические запросы и состояние индексации",
             key="zmeelov_webmaster_refresh",
+            disabled=bool(webmaster_api_block),
         ):
             try:
                 if not domain:
@@ -550,11 +580,25 @@ def render_external_search_sources(
                             f"{query_data.get('count', len(query_data.get('text_indicator_to_statistics') or []))}."
                         )
             except Exception as exc:
-                if "HOST_NOT_VERIFIED" in str(exc).upper():
-                    st.warning(
-                        "Яндекс Вебмастер отказал в доступе к закрытой статистике этого хоста "
-                        "(HOST_NOT_VERIFIED). Проверка прав не запускается повторно автоматически. "
-                        "Сам сайт может индексироваться; данные Метрики и SERP продолжают работать."
+                if _is_webmaster_host_unverified_error(exc):
+                    try:
+                        save_webmaster_api_block(
+                            db_path,
+                            business_id=int(webmaster_business_id),
+                            site_id=webmaster_site_id,
+                            domain=domain,
+                            host_id=str(locals().get("host_id") or ""),
+                            reason=str(exc),
+                            cooldown_days=30,
+                        )
+                    except Exception:
+                        # Keep the UI non-fatal even if persistent status storage is unavailable.
+                        pass
+                    st.info(
+                        "Аналитика Яндекс Вебмастера для этого хоста сейчас недоступна через API: "
+                        "Яндекс сообщил, что права на управление хостом не подтверждены. "
+                        "Повторные запросы приостановлены на 30 дней. Сам сайт может индексироваться; "
+                        "Метрика и SERP продолжают работать."
                     )
                 else:
                     st.error(f"Не удалось получить данные Вебмастера: {type(exc).__name__}: {exc}")
