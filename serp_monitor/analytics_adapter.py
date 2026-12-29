@@ -1352,6 +1352,35 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         for column, (label, value) in zip(columns, items):
             column.metric(label, value)
 
+    metrika_insight = result.dispatcher.get("metrika_read_only")
+    if metrika_insight:
+        st.markdown("#### Яндекс Метрика — подтверждение трафика и целей")
+        st.caption(
+            f"Счётчик {metrika_insight.get('counter_id')} · "
+            f"{metrika_insight.get('date_from')} — {metrika_insight.get('date_to')}"
+        )
+        goal_totals = metrika_insight.get("goal_totals") or {}
+        if goal_totals:
+            st.dataframe(
+                [{"Цель": name, "Достижения": value} for name, value in goal_totals.items()],
+                use_container_width=True, hide_index=True,
+            )
+        traffic_rows = metrika_insight.get("traffic_source_rows") or []
+        if traffic_rows:
+            st.dataframe(traffic_rows, use_container_width=True, hide_index=True)
+
+    webmaster_insight = result.dispatcher.get("webmaster_read_only")
+    if webmaster_insight:
+        st.markdown("#### Яндекс Вебмастер — органическая видимость")
+        summary = webmaster_insight.get("summary") or {}
+        webmaster_columns = st.columns(3)
+        webmaster_columns[0].metric("Страниц в поиске", summary.get("searchable_pages_count", "—"))
+        webmaster_columns[1].metric("Исключено страниц", summary.get("excluded_pages_count", "—"))
+        webmaster_columns[2].metric("ИКС", summary.get("sqi", "—"))
+        organic_rows = webmaster_insight.get("organic_queries") or []
+        if organic_rows:
+            st.dataframe(organic_rows, use_container_width=True, hide_index=True)
+
     st.markdown("#### Видимость собственных сайтов")
     own_columns = st.columns(2)
     own_columns[0].metric("Наблюдений собственных сайтов", metrics.get("owned_site_position_count", 0))
