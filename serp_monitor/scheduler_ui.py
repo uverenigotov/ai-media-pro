@@ -206,6 +206,56 @@ def _parse_article_text(text: str) -> dict[str, Any]:
     return parsed
 
 
+def _prepare_news_image_upload(uploaded: Any) -> tuple[str, bytes, int]:
+    """Convert uploaded artwork to compact WebP before Base64/API transport."""
+    import io
+    from PIL import Image, ImageOps
+
+    original = uploaded.getvalue()
+    if not original or len(original) > 5 * 1024 * 1024:
+        raise ValueError("Исходный файл должен быть не больше 5 МБ.")
+    try:
+        with Image.open(io.BytesIO(original)) as opened:
+            image = ImageOps.exif_transpose(opened)
+            image.load()
+    except Exception as exc:
+        raise ValueError("Не удалось открыть изображение. Проверьте файл.") from exc
+
+    is_graphic = str(getattr(uploaded, "name", "")).lower().endswith(".png")
+    has_alpha = "A" in image.getbands() or "transparency" in image.info
+    image = image.convert("RGBA" if has_alpha else "RGB")
+    image.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
+
+    def encode_webp(source: Any, *, quality: int = 90, lossless: bool = False) -> bytes:
+        output = io.BytesIO()
+        source.save(output, format="WEBP", quality=quality, method=6, lossless=lossless, exact=True)
+        return output.getvalue()
+
+    if is_graphic:
+        data = encode_webp(image, lossless=True)
+        if len(data) > 1_600_000:
+            for quality in (94, 90, 86, 82):
+                data = encode_webp(image, quality=quality)
+                if len(data) <= 1_600_000:
+                    break
+    else:
+        data = b""
+        for quality in (90, 86, 82, 78, 74):
+            data = encode_webp(image, quality=quality)
+            if len(data) <= 1_600_000:
+                break
+
+    if len(data) > 1_600_000:
+        image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+        data = encode_webp(image, quality=82)
+    if len(data) > 1_600_000:
+        image.thumbnail((1500, 1500), Image.Resampling.LANCZOS)
+        data = encode_webp(image, quality=76)
+    if not data or len(data) > 1_600_000:
+        raise ValueError("Не удалось подготовить изображение для безопасной передачи. Уменьшите разрешение исходника.")
+    return uploaded.name.rsplit(".", 1)[0] + ".webp", data, len(original)
+
+
 def render_news_management(st: Any) -> None:
     """Manual editor for existing published news; intentionally has no publishing queue."""
     st.markdown("#### Ручное управление существующими новостями")
@@ -366,14 +416,21 @@ SLUG: latin-kebab-case
             uploaded_urls = list(st.session_state.get("zmeelov_news_uploaded_images") or [])
             import base64
             for uploaded in uploaded_files:
-                if uploaded.size > 5 * 1024 * 1024:
-                    st.error(f"{uploaded.name}: размер больше 5 МБ.")
+                try:
+                    upload_name, optimized_data, original_size = _prepare_news_image_upload(uploaded)
+                except ValueError as exc:
+                    st.error(f"{uploaded.name}: {exc}")
                     continue
+                optimized_size = len(optimized_data)
+                st.caption(
+                    f"{uploaded.name}: подготовлено автоматически "
+                    f"({original_size / 1024:.0f} КБ → {optimized_size / 1024:.0f} КБ, WebP)."
+                )
                 result = _news_editor_request(endpoint, invoke_key, {
                     "action": "news_upload_image",
                     "slug": draft_slug,
-                    "filename": uploaded.name,
-                    "data_base64": base64.b64encode(uploaded.getvalue()).decode("ascii"),
+                    "filename": upload_name,
+                    "data_base64": base64.b64encode(optimized_data).decode("ascii"),
                 })
                 if result.get("status") in {"uploaded", "verification_pending"} and result.get("url"):
                     uploaded_urls.append(result["url"])

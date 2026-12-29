@@ -217,9 +217,9 @@ def delete_news(token: str, slug: str) -> dict[str, Any]:
 
 MAX_NEWS_IMAGE_BYTES = 5 * 1024 * 1024
 _IMAGE_SIGNATURES = {
-    ".jpg": (b"\\xff\\xd8\\xff",),
-    ".jpeg": (b"\\xff\\xd8\\xff",),
-    ".png": (b"\\x89PNG\\r\\n\\x1a\\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".png": (b"\x89PNG\r\n\x1a\n",),
     ".webp": (b"RIFF",),
 }
 
