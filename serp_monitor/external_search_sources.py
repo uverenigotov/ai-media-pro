@@ -505,16 +505,14 @@ def render_external_search_sources(
                     snapshot_id = save_external_analytics_snapshot(
                         db_path,
                         source="webmaster",
-                        business_id=int(business_id),
-                        site_id=int(site_id) if site_id is not None else (
-                            int((site or {}).get("site_id")) if (site or {}).get("site_id") else None
-                        ),
+                        business_id=int(webmaster_business_id) if webmaster_business_id is not None else int(business_id),
+                        site_id=webmaster_site_id,
                         date_from="",
                         date_to="",
                         payload=snapshot_payload,
                     )
                     st.session_state["zmeelov_webmaster_snapshot"] = {
-                        "business_id": business_id,
+                        "business_id": webmaster_business_id,
                         "site_url": site_url,
                         "host_id": host_id,
                         "summary": summary,
@@ -529,7 +527,8 @@ def render_external_search_sources(
                 st.error(f"Не удалось получить данные Вебмастера: {type(exc).__name__}: {exc}")
 
         webmaster_data = st.session_state.get("zmeelov_webmaster_snapshot")
-        if webmaster_data and webmaster_data.get("business_id") == business_id:
+        if (webmaster_data and webmaster_data.get("business_id") == webmaster_business_id
+                and webmaster_data.get("site_url") == site_url):
             summary = webmaster_data.get("summary") or {}
             st.caption(
                 f"Хост: {webmaster_data.get('host_id')} · "
