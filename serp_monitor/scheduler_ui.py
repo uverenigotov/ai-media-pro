@@ -455,9 +455,25 @@ SLUG: latin-kebab-case
                 disabled=not confirm_create,
                 key="zmeelov_news_create",
             ):
+                # Add the agreed permanent topic tags to every new article.
+                hashtags = (
+                    "#Армавиртелеремонт #РемонтТелевизоров "
+                    "#ПодсветкаТелевизора #НеисправностиТелевизоров "
+                    "#РемонтТВАрмавир"
+                )
+                sections = list(draft.get("sections") or [])
+                if not any(
+                    hashtags in " ".join(str(p) for p in (section.get("paragraphs") or []))
+                    for section in sections
+                ):
+                    sections.append({
+                        "heading": "Тематические метки",
+                        "paragraphs": [hashtags],
+                    })
+                draft["sections"] = sections
                 body = "\n\n".join(
                     [str(draft.get("lead") or "")] +
-                    [str(paragraph) for section in (draft.get("sections") or [])
+                    [str(paragraph) for section in sections
                      for paragraph in (section.get("paragraphs") or [])]
                 )
                 article_payload = {
