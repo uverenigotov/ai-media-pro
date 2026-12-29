@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -111,3 +111,119 @@ def load_external_analytics_status(
             "detail": detail,
         }
     return result
+
+
+
+def _webmaster_api_block_key(
+    business_id: int,
+    site_id: int | None,
+    domain: str,
+) -> str:
+    clean_domain = str(domain or "").strip().lower().removeprefix("www.")
+    return f"{int(business_id)}:{int(site_id) if site_id is not None else 0}:{clean_domain}"
+
+
+def save_webmaster_api_block(
+    db_path: str | Path,
+    *,
+    business_id: int,
+    site_id: int | None,
+    domain: str,
+    host_id: str = "",
+    reason: str = "",
+    cooldown_days: int = 30,
+) -> None:
+    """Persist a cooldown after Yandex denies analytics for an unverified host."""
+    if int(business_id) <= 0 or not str(domain or "").strip():
+        raise ValueError("Для блокировки запросов Вебмастера нужны проект и домен.")
+    if not 1 <= int(cooldown_days) <= 365:
+        raise ValueError("Пауза запросов Вебмастера должна составлять от 1 до 365 дней.")
+    now = datetime.now(timezone.utc)
+    created_at = now.isoformat(timespec="seconds")
+    blocked_until = (now + timedelta(days=int(cooldown_days))).isoformat(timespec="seconds")
+    block_key = _webmaster_api_block_key(business_id, site_id, domain)
+    with _report_connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS serp_webmaster_api_blocks (
+                block_key TEXT PRIMARY KEY,
+                business_id INTEGER NOT NULL,
+                site_id INTEGER,
+                domain TEXT NOT NULL,
+                host_id TEXT NOT NULL DEFAULT '',
+                reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                blocked_until TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO serp_webmaster_api_blocks
+                (block_key, business_id, site_id, domain, host_id, reason, created_at, blocked_until)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(block_key) DO UPDATE SET
+                host_id = excluded.host_id,
+                reason = excluded.reason,
+                created_at = excluded.created_at,
+                blocked_until = excluded.blocked_until
+            """,
+            (
+                block_key, int(business_id),
+                int(site_id) if site_id is not None else None,
+                str(domain).strip().lower(), str(host_id or ""),
+                str(reason or "")[:500], created_at, blocked_until,
+            ),
+        )
+
+
+def load_webmaster_api_block(
+    db_path: str | Path,
+    *,
+    business_id: int,
+    site_id: int | None,
+    domain: str,
+) -> dict[str, Any] | None:
+    """Return an active Webmaster API cooldown for one project/site/domain."""
+    if int(business_id) <= 0 or not str(domain or "").strip():
+        return None
+    block_key = _webmaster_api_block_key(business_id, site_id, domain)
+    with _report_connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS serp_webmaster_api_blocks (
+                block_key TEXT PRIMARY KEY,
+                business_id INTEGER NOT NULL,
+                site_id INTEGER,
+                domain TEXT NOT NULL,
+                host_id TEXT NOT NULL DEFAULT '',
+                reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                blocked_until TEXT NOT NULL
+            )
+            """
+        )
+        row = conn.execute(
+            """
+            SELECT host_id, reason, created_at, blocked_until
+            FROM serp_webmaster_api_blocks
+            WHERE block_key = ?
+            """,
+            (block_key,),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        blocked_until = datetime.fromisoformat(str(row["blocked_until"]))
+        if blocked_until.tzinfo is None:
+            blocked_until = blocked_until.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    if datetime.now(timezone.utc) >= blocked_until:
+        return None
+    return {
+        "host_id": row["host_id"],
+        "reason": row["reason"],
+        "created_at": row["created_at"],
+        "blocked_until": row["blocked_until"],
+    }
