@@ -936,7 +936,9 @@ def collect_analytics_sources(
     data["external_snapshots"] = _load_external_analytics_snapshots(
         db_path, business_id=business_id, site_id=site_id
     )
-    data["direct_rows"] = direct_rows if not keyword else search_query_rows
+    data["direct_rows"] = (
+        search_query_rows if keyword and search_query_rows else direct_rows
+    )
     data["search_query_rows"] = search_query_rows
     data["source_errors"].extend(report_errors)
     _build_saved_serp_event_sources(data, _read_registry_options(db_path))
@@ -1056,7 +1058,10 @@ def analyze_from_stores(
     result.data_quality["event_classification_note"] = sources.get("event_classification_note", "")
     result.data_quality["serp_storage"] = sources.get("serp_storage", "sqlite_local")
     result.data_quality["source_errors"] = list(sources["source_errors"])
-    result.data_quality["direct_report_type"] = "search_query_detail" if keyword else "campaign_summary"
+    result.data_quality["direct_report_type"] = (
+        "search_query_detail" if keyword and sources.get("search_query_rows")
+        else "campaign_summary"
+    )
     result.data_quality["read_only"] = True
     return result, sources
 
