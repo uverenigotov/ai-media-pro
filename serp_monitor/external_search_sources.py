@@ -144,8 +144,13 @@ def attach_external_source_insights(
         result.metrics["webmaster_indexed_pages"] = summary.get("searchable_pages_count")
         result.metrics["webmaster_excluded_pages"] = summary.get("excluded_pages_count")
         problems = summary.get("site_problems") or {}
+        problem_items = (
+            list(problems.items()) if isinstance(problems, dict)
+            else [(str(item), 1) for item in problems] if isinstance(problems, list)
+            else []
+        )
         if any(str(key).upper() in {"FATAL", "CRITICAL"} and _safe_number(value) > 0
-               for key, value in problems.items()):
+               for key, value in problem_items):
             result.findings.append({
                 "code": "webmaster_indexing_critical",
                 "severity": "high",
@@ -427,10 +432,12 @@ def render_external_search_sources(
             summary_columns[1].metric("Исключено страниц", summary.get("excluded_pages_count", "—"))
             summary_columns[2].metric("ИКС", summary.get("sqi", "—"))
             problems = summary.get("site_problems") or {}
-            if problems:
+            if isinstance(problems, dict) and problems:
                 st.caption("Проблемы сайта по категориям: " + "; ".join(
                     f"{key}: {value}" for key, value in problems.items()
                 ))
+            elif isinstance(problems, list) and problems:
+                st.caption("Проблемы сайта: " + "; ".join(str(item) for item in problems[:10]))
             query_rows = _webmaster_query_rows(webmaster_data.get("queries") or {})
             if query_rows:
                 st.dataframe(query_rows, use_container_width=True, hide_index=True)
