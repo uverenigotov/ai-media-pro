@@ -145,6 +145,7 @@ def render_external_search_sources(
                         "date_from": date_from.isoformat(),
                         "date_to": date_to.isoformat(),
                         "goals": goals,
+                        "metrics": metrics,
                         "report": report,
                     }
                     st.success(
