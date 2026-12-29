@@ -69,11 +69,10 @@ def attach_external_source_insights(
     session_state: Any,
     business_id: int | None,
 ) -> dict[str, int]:
-    """Attach current-session read-only external snapshots to AI findings."""
+    """Attach persisted or current-session read-only external snapshots to AI findings."""
     counts = {"metrika": 0, "webmaster_queries": 0}
     metrika = (
         session_state.get("metrika")
-        or session_state.get("metrika_snapshot")
         or session_state.get("metrika_snapshot")
         or session_state.get("zmeelov_metrika_snapshot")
     )
