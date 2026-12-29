@@ -10,6 +10,13 @@ from serp_monitor.external_search_sources import (
 
 
 class ExternalSearchSourcesTests(unittest.TestCase):
+    def test_safe_number_handles_yandex_numeric_strings(self):
+        from serp_monitor.external_search_sources import _safe_number
+
+        self.assertEqual(_safe_number("12,5"), 12.5)
+        self.assertEqual(_safe_number("—"), 0.0)
+        self.assertEqual(_safe_number(None), 0.0)
+
     def test_webmaster_query_rows_aggregate_daily_values_and_average_position(self):
         payload = {
             "text_indicator_to_statistics": [{
