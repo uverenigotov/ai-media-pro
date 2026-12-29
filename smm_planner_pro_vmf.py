@@ -2044,7 +2044,8 @@ elif menu == "🐍 Змеелов — Мониторинг конкуренто�
                         "goal_ids": clean_goal_ids or None,
                         "report_name": (
                             f"AI_MEDIA_PRO_Zmeelov_SearchQueries_{report_start.isoformat()}_"
-                            f"{report_end.isoformat()}_{selected_ids[0] if selected_ids else 'all'}"
+                            f"{report_end.isoformat()}_"
+                            f"{'_'.join(str(item) for item in selected_ids) if selected_ids else 'all'}"
                         ),
                     }
                     try:
