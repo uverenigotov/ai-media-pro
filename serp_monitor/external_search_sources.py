@@ -64,7 +64,10 @@ def attach_external_source_insights(
 ) -> dict[str, int]:
     """Attach current-session read-only external snapshots to AI findings."""
     counts = {"metrika": 0, "webmaster_queries": 0}
-    metrika = session_state.get("zmeelov_metrika_snapshot")
+    metrika = (
+        session_state.get("metrika_snapshot")
+        or session_state.get("zmeelov_metrika_snapshot")
+    )
     if metrika and metrika.get("business_id") == business_id:
         report = metrika.get("report") or {}
         metrics = metrika.get("metrics") or []
@@ -117,7 +120,10 @@ def attach_external_source_insights(
         })
         counts["metrika"] = len(report.get("data") or [])
 
-    webmaster = session_state.get("zmeelov_webmaster_snapshot")
+    webmaster = (
+        session_state.get("webmaster_snapshot")
+        or session_state.get("zmeelov_webmaster_snapshot")
+    )
     if webmaster and webmaster.get("business_id") == business_id:
         summary = webmaster.get("summary") or {}
         query_rows = _webmaster_query_rows(webmaster.get("queries") or {})
