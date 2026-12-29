@@ -586,63 +586,92 @@ def _load_direct_rows(
     date_to: str | None,
     limit: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
-    """Return campaign totals or keyword-level search-query rows, never both."""
+    """Load campaign summaries and search-query details as separate datasets.
+
+    Search-query rows are always loaded independently of the selected organic
+    target keyword. Real search terms often differ from the tracked keyword;
+    filtering them by literal substring hid useful demand and conversion data.
+    For repeated report names and periods, only the newest immutable snapshot
+    is used so refreshes do not double-count historical rows.
+    """
     direct_rows: list[dict[str, Any]] = []
     search_query_rows: list[dict[str, Any]] = []
     errors: list[str] = []
     if business_id is not None and not campaign_ids:
         return direct_rows, search_query_rows, errors
+
     try:
         with _report_connection(db_path) as conn:
             if conn is None:
                 return direct_rows, search_query_rows, errors
-            where = ["s.date_from <= ?", "s.date_to >= ?"]
-            params: list[Any] = [date_to or "9999-12-31", date_from or "0001-01-01"]
+
+            base_where = ["s.date_from <= ?", "s.date_to >= ?"]
+            base_params: list[Any] = [
+                date_to or "9999-12-31",
+                date_from or "0001-01-01",
+            ]
             if campaign_ids:
                 placeholders = ",".join("?" for _ in campaign_ids)
-                where.append(f"r.campaign_id IN ({placeholders})")
-                params.extend(campaign_ids)
-            if keyword:
-                # Bind the LIKE pattern instead of embedding '%' in a parameterized
-                # query. Psycopg treats '%' as a placeholder marker when parameters
-                # are supplied, while SQLite accepts the literal form.
-                where.append("s.report_name LIKE ?")
-                params.append("%SearchQueries%")
-                where.append("LOWER(COALESCE(r.raw_json, '')) LIKE ?")
-                params.append(f"%{str(keyword).lower()}%")
-            else:
-                where.append("s.report_name NOT LIKE ?")
-                params.append("%SearchQueries%")
-            rows = conn.execute(
-                f"""
-                SELECT s.snapshot_id, s.report_name, s.date_from, s.date_to,
-                       s.created_at, r.report_date, r.campaign_id, r.campaign_name,
-                       r.impressions, r.clicks, r.cost, r.ctr, r.avg_cpc, r.raw_json
-                FROM serp_report_snapshots s
-                JOIN serp_report_rows r ON r.snapshot_id=s.snapshot_id
-                WHERE {' AND '.join(where)}
-                ORDER BY s.created_at DESC, r.report_date DESC
-                LIMIT ?
-                """,
-                params + [max(1, min(int(limit), 10000))],
-            ).fetchall()
-            for raw in rows:
-                row = dict(raw)
-                raw_data = _json_object(row.pop("raw_json", "{}"))
-                row.update(raw_data)
-                row["raw_data"] = raw_data
-                if keyword:
-                    query_text = str(raw_data.get("Query") or "").lower()
-                    if str(keyword).lower() not in query_text:
-                        continue
-                    search_query_rows.append(row)
+                base_where.append(f"r.campaign_id IN ({placeholders})")
+                base_params.extend(campaign_ids)
+
+            latest_snapshot = """
+                s.snapshot_id = (
+                    SELECT s2.snapshot_id
+                    FROM serp_report_snapshots s2
+                    WHERE s2.report_name = s.report_name
+                      AND s2.date_from = s.date_from
+                      AND s2.date_to = s.date_to
+                    ORDER BY s2.created_at DESC, s2.snapshot_id DESC
+                    LIMIT 1
+                )
+            """
+
+            def read_report_rows(*, query_report: bool) -> list[dict[str, Any]]:
+                where = [*base_where, latest_snapshot]
+                params = list(base_params)
+                if query_report:
+                    where.append("s.report_name LIKE ?")
+                    params.append("%SearchQueries%")
                 else:
-                    direct_rows.append(row)
+                    where.append("s.report_name NOT LIKE ?")
+                    params.append("%SearchQueries%")
+
+                rows = conn.execute(
+                    f"""
+                    SELECT s.snapshot_id, s.report_name, s.date_from, s.date_to,
+                           s.created_at, r.report_date, r.campaign_id, r.campaign_name,
+                           r.impressions, r.clicks, r.cost, r.ctr, r.avg_cpc, r.raw_json
+                    FROM serp_report_snapshots s
+                    JOIN serp_report_rows r ON r.snapshot_id = s.snapshot_id
+                    WHERE {" AND ".join(where)}
+                    ORDER BY s.created_at DESC, r.report_date DESC, r.clicks DESC
+                    LIMIT ?
+                    """,
+                    params + [max(1, min(int(limit), 10000))],
+                ).fetchall()
+
+                output: list[dict[str, Any]] = []
+                for raw in rows:
+                    row = dict(raw)
+                    raw_data = _json_object(row.pop("raw_json", "{}"))
+                    row.update(raw_data)
+                    row["raw_data"] = raw_data
+                    if query_report:
+                        query_text = str(raw_data.get("Query") or "").strip()
+                        row["query_text"] = query_text
+                        row["matches_target_keyword"] = bool(
+                            keyword
+                            and str(keyword).casefold() in query_text.casefold()
+                        )
+                    output.append(row)
+                return output
+
+            direct_rows = read_report_rows(query_report=False)
+            search_query_rows = read_report_rows(query_report=True)
     except Exception as exc:
         errors.append(f"Отчёты Директа: {type(exc).__name__}")
     return direct_rows, search_query_rows, errors
-
-
 
 
 def _build_saved_serp_event_sources(sources: dict[str, Any], options: dict[str, Any]) -> None:
