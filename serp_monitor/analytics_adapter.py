@@ -1060,10 +1060,12 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
     })
     selected_site_label = st.selectbox("Сайт для проверки аудита и SERP URL", list(site_options), key="zmeelov_ai_site")
     site_id = site_options[selected_site_label]
-    if site_id is not None:
-        selected_site = next((x for x in project_sites if int(x["site_id"]) == site_id), None)
-        if selected_site:
-            business_id = int(selected_site["business_id"])
+    selected_site = next(
+        (x for x in project_sites if site_id is not None and int(x["site_id"]) == int(site_id)),
+        None,
+    )
+    if selected_site:
+        business_id = int(selected_site["business_id"])
 
     today = datetime.date.today()
     period = st.date_input(
@@ -1080,6 +1082,20 @@ def render_ai_dispatcher_analytics(st: Any, db_path: str | Path) -> None:
         period_from.isoformat() if period_from else None,
         period_to.isoformat() if period_to else None,
     )
+
+    if business_id is not None:
+        from .external_search_sources import render_external_search_sources
+        render_external_search_sources(
+            st,
+            businesses=businesses,
+            business_id=business_id,
+            project_sites=project_sites,
+            selected_site=selected_site,
+            date_from=period_from,
+            date_to=period_to,
+        )
+    else:
+        st.info("Выберите отдельный проект, чтобы подключить Метрику и Вебмастер без смешивания данных.")
 
     # Direct reports are refreshed only after an explicit click. The request is
     # scoped to campaigns assigned to the selected business; never fall back to
