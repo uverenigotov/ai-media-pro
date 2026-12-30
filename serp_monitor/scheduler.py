@@ -903,11 +903,13 @@ def run_scheduled_cycle(
                 )
                 return None
 
-        if run_id.endswith("-21"):
+        # Send a daily progress report after each scheduled cycle (09:00 and 21:00).
+        # The weekly summary remains an additional Monday evening report.
+        if run_id.endswith(("-09", "-21")):
             daily = try_build_periodic_report("daily")
             if daily:
                 periodic_reports.append(daily)
-            if local_now.weekday() == 0:
+            if run_id.endswith("-21") and local_now.weekday() == 0:
                 weekly = try_build_periodic_report("weekly")
                 if weekly:
                     periodic_reports.append(weekly)
@@ -948,12 +950,12 @@ def run_scheduled_cycle(
             }
 
         # Refresh report payloads after email/Telegram delivery status has been updated.
-        if run_id.endswith("-21"):
+        if run_id.endswith(("-09", "-21")):
             daily = try_build_periodic_report("daily")
             if daily:
                 periodic_reports = [item for item in periodic_reports if item.get("report_type") != "daily"]
                 periodic_reports.append(daily)
-            if local_now.weekday() == 0:
+            if run_id.endswith("-21") and local_now.weekday() == 0:
                 weekly = try_build_periodic_report("weekly")
                 if weekly:
                     periodic_reports = [item for item in periodic_reports if item.get("report_type") != "weekly"]
