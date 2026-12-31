@@ -336,48 +336,66 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
         conn.execute("DELETE FROM serp_site_monitor_settings")
         conn.execute("DELETE FROM serp_project_common_queries")
 
+        # Restore businesses by their stable slug, not by remote numeric IDs.
+        # Local SQLite may already contain the same business with a different ID.
+        restored_business_ids: dict[str, int] = {}
         for row in payload.get("businesses", []):
+            slug = str(row["slug"])
             conn.execute("""
                 INSERT INTO serp_businesses
-                    (business_id, slug, name, website, category, region, is_active, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(business_id) DO UPDATE SET
-                    slug=excluded.slug, name=excluded.name, website=excluded.website,
+                    (slug, name, website, category, region, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(slug) DO UPDATE SET
+                    name=excluded.name, website=excluded.website,
                     category=excluded.category, region=excluded.region,
-                    is_active=excluded.is_active, created_at=excluded.created_at,
-                    updated_at=excluded.updated_at
+                    is_active=excluded.is_active, updated_at=excluded.updated_at
             """, (
-                int(row["business_id"]), str(row["slug"]), str(row["name"]),
-                str(row.get("website") or ""), str(row.get("category") or ""),
-                str(row.get("region") or ""), int(row.get("is_active", 1)),
-                str(row.get("created_at") or _now()), str(row.get("updated_at") or _now()),
-            ))
-        for row in payload.get("sites", []):
-            conn.execute("""
-                INSERT INTO serp_business_sites
-                    (site_id, business_id, url, label, site_type, priority, is_primary,
-                     is_active, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(site_id) DO UPDATE SET
-                    business_id=excluded.business_id, url=excluded.url,
-                    label=excluded.label, site_type=excluded.site_type,
-                    priority=excluded.priority, is_primary=excluded.is_primary,
-                    is_active=excluded.is_active, created_at=excluded.created_at,
-                    updated_at=excluded.updated_at
-            """, (
-                int(row["site_id"]), int(row["business_id"]), str(row["url"]),
-                str(row.get("label") or ""), str(row.get("site_type") or "website"),
-                int(row.get("priority") or 100), int(row.get("is_primary") or 0),
-                int(row.get("is_active", 1)), str(row.get("created_at") or _now()),
+                slug, str(row["name"]), str(row.get("website") or ""),
+                str(row.get("category") or ""), str(row.get("region") or ""),
+                int(row.get("is_active", 1)),
+                str(row.get("created_at") or _now()),
                 str(row.get("updated_at") or _now()),
             ))
+            local_business = conn.execute(
+                "SELECT business_id FROM serp_businesses WHERE slug=?", (slug,)
+            ).fetchone()
+            restored_business_ids[slug] = int(local_business["business_id"])
+
+        # Site IDs are local implementation details. Restore by the unique
+        # (business_id, url) key and translate every remote site reference.
+        remote_site_id_map: dict[int, int] = {}
+        for row in payload.get("sites", []):
+            remote_slug = remote_business_slugs.get(int(row["business_id"]), "")
+            local_business_id = restored_business_ids.get(remote_slug)
+            if local_business_id is None:
+                continue
+            url = str(row["url"])
+            conn.execute("""
+                INSERT INTO serp_business_sites
+                    (business_id, url, label, site_type, priority, is_primary,
+                     is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(business_id, url) DO UPDATE SET
+                    label=excluded.label, site_type=excluded.site_type,
+                    priority=excluded.priority, is_primary=excluded.is_primary,
+                    is_active=excluded.is_active, updated_at=excluded.updated_at
+            """, (
+                local_business_id, url, str(row.get("label") or ""),
+                str(row.get("site_type") or "website"),
+                int(row.get("priority") or 100), int(row.get("is_primary") or 0),
+                int(row.get("is_active", 1)),
+                str(row.get("created_at") or _now()),
+                str(row.get("updated_at") or _now()),
+            ))
+            local_site = conn.execute(
+                "SELECT site_id FROM serp_business_sites WHERE business_id=? AND url=?",
+                (local_business_id, url),
+            ).fetchone()
+            remote_site_id_map[int(row["site_id"])] = int(local_site["site_id"])
+
         # Neon and local SQLite may assign different numeric IDs to the same
         # natural target key. Restore by the UNIQUE key, then translate every
         # remote target reference to the local ID actually stored in SQLite.
-        restored_business_ids = {
-            str(row["slug"]): int(row["business_id"])
-            for row in conn.execute("SELECT business_id, slug FROM serp_businesses")
-        }
         remote_target_id_map: dict[int, int] = {}
         for row in payload.get("targets", []):
             remote_target_id = int(row["target_id"])
@@ -429,12 +447,18 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                 (local_target_id, str(row.get("created_at") or _now())),
             )
         for row in payload.get("site_settings", []):
+            local_site_id = remote_site_id_map.get(int(row["site_id"]))
+            if local_site_id is None:
+                continue
             conn.execute("""
                 INSERT INTO serp_site_monitor_settings
                     (site_id, include_project_common, created_at, updated_at)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(site_id) DO UPDATE SET
+                    include_project_common=excluded.include_project_common,
+                    updated_at=excluded.updated_at
             """, (
-                int(row["site_id"]), int(row.get("include_project_common", 1)),
+                local_site_id, int(row.get("include_project_common", 1)),
                 str(row.get("created_at") or _now()), str(row.get("updated_at") or _now()),
             ))
         # Re-add local-only targets by their natural key, never by a stale
@@ -483,15 +507,16 @@ def restore_scheduler_registry(payload: dict[str, Any], db_path: str | Path) -> 
                     )
 
         for row in payload.get("assignments", []):
+            local_site_id = remote_site_id_map.get(int(row["site_id"]))
             local_target_id = remote_target_id_map.get(int(row["target_id"]))
-            if local_target_id is None:
+            if local_site_id is None or local_target_id is None:
                 continue
             conn.execute("""
                 INSERT OR IGNORE INTO serp_site_query_assignments
                     (site_id, target_id, assignment_scope, created_at)
                 VALUES (?, ?, ?, ?)
             """, (
-                int(row["site_id"]), local_target_id,
+                local_site_id, local_target_id,
                 str(row["assignment_scope"]), str(row.get("created_at") or _now()),
             ))
 
