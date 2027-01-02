@@ -21,7 +21,7 @@ Streamlit хранит редактируемый реестр проектов,
 
 ## Создание отдельной функции
 
-Создайте новую функцию в Yandex Cloud. Не заменяйте и не редактируйте существующие функции.
+Создайте отдельную функцию в Yandex Cloud. Не заменяйте и не редактируйте существующие функции.
 
 Рекомендуемые параметры:
 - Runtime: Python 3.14 (`python314`).
@@ -44,7 +44,14 @@ Streamlit хранит редактируемый реестр проектов,
 - `DATABASE_URL` — строка подключения к той же Neon PostgreSQL, которую использует AI MEDIA PRO.
 - `XMLSTOCK_USER_ID`
 - `XMLSTOCK_API_KEY`
-- `SERPER_API_KEY` — если для Google выбран Serper; либо `SERPAPI_API_KEY`, если выбран SerpAPI.
+- `SERPER_API_KEY` — если для Google выбран Serper; либо `SERPAPI_API_KEY`, если выбран SerpApi.
+
+Для HTTP-вызовов из Streamlit и ручного редактора новостей:
+- `ZMELOV_YC_INVOKE_API_KEY` — общий ключ HTTP-вызова. Streamlit отправляет его как `Authorization: Api-Key <значение>`.
+- `ZMELOV_MANUAL_PUBLISH_KEY` — дополнительный ключ только для ручных действий с новостями; Streamlit отправляет его в `X-Zmeelov-Manual-Key`.
+- `ZMELOV_NEWS_GITHUB_TOKEN` — GitHub token, которым worker читает и изменяет файлы новостей сайта.
+
+Эти три значения должны быть добавлены в защищённые переменные окружения Cloud Function отдельно от Streamlit Secrets. В Streamlit должны быть настроены соответствующие секреты `ZMELOV_YC_INVOKE_API_KEY`, `ZMELOV_MANUAL_PUBLISH_KEY` и URL `ZMELOV_MANUAL_PUBLISH_URL`. Значения ключей не должны попадать в ZIP, GitHub, сообщения об ошибках или логи. Проверка `health` показывает только факт наличия этих секретов, не их содержимое.
 
 Необязательные настройки:
 - `XMLSTOCK_YANDEX_LIVE_COST_PER_1000_RUB=25` — оценочная цена для отчётов; не является лимитом запросов.
