@@ -119,16 +119,17 @@ def _news_editor_secret(st: Any, key: str) -> str:
     return str(value or os.environ.get(key) or "").strip()
 
 
-def _news_editor_request(url: str, invoke_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _news_editor_request(url: str, invoke_key: str, manual_key: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Call the manual news endpoint and preserve useful gateway/worker diagnostics."""
-    if not str(url or "").strip() or not str(invoke_key or "").strip():
-        return {"status": "error", "reason": "missing_endpoint_or_invoke_key"}
+    if not all(str(value or "").strip() for value in (url, invoke_key, manual_key)):
+        return {"status": "error", "reason": "missing_endpoint_or_authorization_key"}
     request = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "Authorization": "Api-Key " + invoke_key,
+            "Authorization": "Api-Key " + invoke_key.strip(),
+            "X-Zmeelov-Manual-Key": manual_key.strip(),
             "Accept": "application/json",
         },
         method="POST",
@@ -295,6 +296,7 @@ def render_news_management(st: Any) -> None:
     )
     endpoint = _news_editor_secret(st, "ZMELOV_MANUAL_PUBLISH_URL")
     invoke_key = _news_editor_secret(st, "ZMELOV_YC_INVOKE_API_KEY")
+    manual_key = _news_editor_secret(st, "ZMELOV_MANUAL_PUBLISH_KEY")
     # New article workflow: the user explicitly chooses the AI provider; publication remains manual.
     st.markdown("#### Создать новую полезную статью")
     st.caption(
@@ -452,7 +454,7 @@ SLUG: latin-kebab-case
         )
         if uploaded_files and draft and st.button(
             "Загрузить изображения в медиатеку сайта",
-            disabled=not (endpoint and invoke_key and draft_slug),
+            disabled=not (endpoint and invoke_key and manual_key and draft_slug),
             key="zmeelov_news_upload_images",
         ):
             import base64
@@ -472,7 +474,7 @@ SLUG: latin-kebab-case
                     f"({original_size / 1024:.0f} КБ → {optimized_size / 1024:.0f} КБ)."
                 )
                 try:
-                    result = _news_editor_request(endpoint, invoke_key, {
+                    result = _news_editor_request(endpoint, invoke_key, manual_key, {
                         "action": "news_upload_image",
                         "slug": draft_slug,
                         "filename": upload_name,
@@ -519,7 +521,7 @@ SLUG: latin-kebab-case
             if st.button(
                 "Опубликовать новую статью вручную",
                 type="primary",
-                disabled=not (confirm_create and endpoint and invoke_key),
+                disabled=not (confirm_create and endpoint and invoke_key and manual_key),
                 key="zmeelov_news_create",
             ):
                 # Add the agreed permanent topic tags to every new article.
@@ -548,7 +550,7 @@ SLUG: latin-kebab-case
                     "body": body,
                     "lead": draft.get("lead") or "",
                 }
-                result = _news_editor_request(endpoint, invoke_key, {
+                result = _news_editor_request(endpoint, invoke_key, manual_key, {
                     "action": "news_create",
                     "article": article_payload,
                     "image_url": image_urls[0] if image_urls else "",
@@ -568,10 +570,10 @@ SLUG: latin-kebab-case
                     st.error("Публикация не подтверждена: " + str(result.get("reason") or result.get("status")))
 
     st.markdown("---")
-    if not endpoint or not invoke_key:
+    if not endpoint or not invoke_key or not manual_key:
         st.warning(
-            "Не настроен вызов облачной функции. Проверьте ZMELOV_MANUAL_PUBLISH_URL "
-            "и ZMELOV_YC_INVOKE_API_KEY в Streamlit Secrets."
+            "Не настроен защищённый вызов редактора. Проверьте ZMELOV_MANUAL_PUBLISH_URL, "
+            "ZMELOV_YC_INVOKE_API_KEY и ZMELOV_MANUAL_PUBLISH_KEY в Streamlit Secrets."
         )
         return
 
@@ -585,7 +587,7 @@ SLUG: latin-kebab-case
         ):
             st.session_state.pop(state_key, None)
     if "zmeelov_news_items" not in st.session_state or st.session_state.get("zmeelov_news_refresh_requested"):
-        result = _news_editor_request(endpoint, invoke_key, {"action": "news_list"})
+        result = _news_editor_request(endpoint, invoke_key, manual_key, {"action": "news_list"})
         if result.get("status") != "ok":
             st.error("Не удалось получить список новостей: " + str(result.get("reason") or result.get("status")))
             return
@@ -610,7 +612,7 @@ SLUG: latin-kebab-case
     )
     slug = str(selected_url).removesuffix(".html")
     if st.button("Открыть новость для редактирования", key="zmeelov_news_open"):
-        result = _news_editor_request(endpoint, invoke_key, {"action": "news_read", "slug": slug})
+        result = _news_editor_request(endpoint, invoke_key, manual_key, {"action": "news_read", "slug": slug})
         if result.get("status") != "ok":
             st.error("Не удалось открыть новость: " + str(result.get("reason") or result.get("status")))
         else:
@@ -641,7 +643,7 @@ SLUG: latin-kebab-case
         key="zmeelov_news_confirm_save",
     )
     if st.button("Сохранить изменения", type="primary", disabled=not confirm_save, key="zmeelov_news_save"):
-        result = _news_editor_request(endpoint, invoke_key, {
+        result = _news_editor_request(endpoint, invoke_key, manual_key, {
             "action": "news_save", "slug": slug, "html": source_html,
             "title": title, "seo_title": seo_title, "excerpt": excerpt,
         })
@@ -664,7 +666,7 @@ SLUG: latin-kebab-case
         key="zmeelov_news_confirm_delete",
     )
     if st.button("Удалить новость", disabled=not confirm_delete, key="zmeelov_news_delete"):
-        result = _news_editor_request(endpoint, invoke_key, {"action": "news_delete", "slug": slug})
+        result = _news_editor_request(endpoint, invoke_key, manual_key, {"action": "news_delete", "slug": slug})
         if result.get("status") == "deleted":
             st.success("Новость удалена; ленты и карта сайта обновлены и проверены.")
             st.session_state.pop("zmeelov_news_current", None)
