@@ -141,6 +141,42 @@ class ZmeelovWorkerAuthTests(unittest.TestCase):
         })
         self.assertEqual(response["statusCode"], 401)
 
+    def test_streamlit_editor_request_normalizes_both_keys_and_json(self):
+        import io
+        from serp_monitor.scheduler_ui import _news_editor_request
+
+        captured = {}
+        class FakeResponse:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit=-1):
+                return b'{"status":"ok"}'
+
+        def fake_urlopen(request, timeout):
+            captured["request"] = request
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        payload = {"action": "news_list", "label": "Проверка кавычек"}
+        with patch("serp_monitor.scheduler_ui.urllib.request.urlopen", side_effect=fake_urlopen):
+            result = _news_editor_request(
+                "https://example.test/worker",
+                f"Api-Key {INVOKE_KEY}",
+                f"Api-Key {MANUAL_KEY}",
+                payload,
+            )
+
+        request = captured["request"]
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(headers["authorization"], f"Api-Key {INVOKE_KEY}")
+        self.assertEqual(headers["x-zmeelov-manual-key"], MANUAL_KEY)
+        self.assertEqual(json.loads(request.data.decode("utf-8")), payload)
+        self.assertEqual(captured["timeout"], 90)
+
     def test_direct_health_is_safe_and_does_not_require_http_key(self):
         response = index.handler({"action": "health"})
         self.assertEqual(response["statusCode"], 200)
