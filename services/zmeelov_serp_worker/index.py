@@ -39,12 +39,17 @@ def _header(event: dict[str, Any], name: str) -> str:
     return ""
 
 
+def _normalize_key_header(value: Any) -> str:
+    """Accept a raw secret or the canonical 'Api-Key <secret>' form."""
+    supplied = str(value or "").strip()
+    parts = supplied.split(None, 1)
+    if len(parts) == 2 and parts[0].lower() == "api-key":
+        return parts[1].strip()
+    return supplied
+
+
 def _provided_key(event: dict[str, Any], header_name: str) -> str:
-    supplied = _header(event, header_name)
-    prefix = "Api-Key "
-    if supplied[:len(prefix)].lower() != prefix.lower():
-        return ""
-    return supplied[len(prefix):].strip()
+    return _normalize_key_header(_header(event, header_name))
 
 
 def _secret_matches(provided: str, secret_name: str) -> bool:
@@ -53,14 +58,16 @@ def _secret_matches(provided: str, secret_name: str) -> bool:
 
 
 def _decode_http_event(event: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
-    """Decode an HTTP-trigger wrapper while retaining headers for authorization."""
-    if "body" not in event or "action" in event:
+    """Decode HTTP wrappers with either a JSON-string or object body."""
+    if "body" not in event:
         return event, False
-    body = event.get("body") or ""
+    body = event.get("body")
     try:
         if event.get("isBase64Encoded"):
+            if not isinstance(body, (str, bytes, bytearray)):
+                return None, True
             body = base64.b64decode(body).decode("utf-8")
-        payload = json.loads(body)
+        payload = body if isinstance(body, dict) else json.loads(body or "")
     except (TypeError, ValueError, UnicodeDecodeError):
         return None, True
     if not isinstance(payload, dict):
@@ -92,7 +99,7 @@ def _authorize_news_action(event: dict[str, Any]) -> dict[str, Any] | None:
     invoke_key = _provided_key(event, "Authorization")
     if not _secret_matches(invoke_key, "ZMELOV_YC_INVOKE_API_KEY"):
         return _json_response({"status": "error", "reason": "unauthorized"}, 401)
-    manual_key = _header(event, "X-Zmeelov-Manual-Key")
+    manual_key = _normalize_key_header(_header(event, "X-Zmeelov-Manual-Key"))
     if not _secret_matches(manual_key, "ZMELOV_MANUAL_PUBLISH_KEY"):
         return _json_response(
             {"status": "error", "reason": "manual_authorization_required"}, 403
