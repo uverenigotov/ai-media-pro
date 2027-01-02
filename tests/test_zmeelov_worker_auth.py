@@ -142,7 +142,6 @@ class ZmeelovWorkerAuthTests(unittest.TestCase):
         self.assertEqual(response["statusCode"], 401)
 
     def test_streamlit_editor_request_normalizes_both_keys_and_json(self):
-        import io
         from serp_monitor.scheduler_ui import _news_editor_request
 
         captured = {}
