@@ -104,6 +104,43 @@ class ZmeelovWorkerAuthTests(unittest.TestCase):
             ))
         self.assertEqual(response["statusCode"], 200)
 
+    def test_http_health_accepts_raw_invoke_key_without_scheme(self):
+        response = index.handler(http_event(
+            {"action": "health"}, {"Authorization": INVOKE_KEY}
+        ))
+        self.assertEqual(response["statusCode"], 200)
+
+    def test_news_list_accepts_both_keys_in_raw_or_prefixed_form(self):
+        from serp_monitor import news_management
+        with patch.object(news_management, "list_news", return_value={"status": "ok", "items": []}):
+            response = index.handler(http_event(
+                {"action": "news_list"}, {
+                    "Authorization": INVOKE_KEY,
+                    "X-Zmeelov-Manual-Key": f"Api-Key {MANUAL_KEY}",
+                }
+            ))
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(response_body(response), {"status": "ok", "items": []})
+
+    def test_http_wrapper_accepts_object_body_and_still_authorizes(self):
+        response = index.handler({
+            "httpMethod": "POST",
+            "headers": {"Authorization": INVOKE_KEY},
+            "body": {"action": "health"},
+            "isBase64Encoded": False,
+        })
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(response_body(response)["status"], "ok")
+
+    def test_http_wrapper_with_object_body_without_key_is_401(self):
+        response = index.handler({
+            "httpMethod": "POST",
+            "headers": {},
+            "body": {"action": "health"},
+            "isBase64Encoded": False,
+        })
+        self.assertEqual(response["statusCode"], 401)
+
     def test_direct_health_is_safe_and_does_not_require_http_key(self):
         response = index.handler({"action": "health"})
         self.assertEqual(response["statusCode"], 200)
