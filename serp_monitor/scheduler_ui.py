@@ -119,17 +119,35 @@ def _news_editor_secret(st: Any, key: str) -> str:
     return str(value or os.environ.get(key) or "").strip()
 
 
+def _normalize_news_key(value: Any) -> str:
+    """Normalize secrets whether entered raw or with an optional Api-Key prefix."""
+    supplied = str(value or "").strip()
+    parts = supplied.split(None, 1)
+    if len(parts) == 2 and parts[0].lower() == "api-key":
+        return parts[1].strip()
+    return supplied
+
+
 def _news_editor_request(url: str, invoke_key: str, manual_key: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Call the manual news endpoint and preserve useful gateway/worker diagnostics."""
-    if not all(str(value or "").strip() for value in (url, invoke_key, manual_key)):
+    """Send every editor action through one canonical JSON and authorization contract."""
+    endpoint = str(url or "").strip()
+    invoke_secret = _normalize_news_key(invoke_key)
+    manual_secret = _normalize_news_key(manual_key)
+    if not endpoint or not invoke_secret or not manual_secret:
         return {"status": "error", "reason": "missing_endpoint_or_authorization_key"}
+    if not isinstance(payload, dict):
+        return {"status": "error", "reason": "invalid_payload"}
+    try:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return {"status": "error", "reason": "invalid_payload"}
     request = urllib.request.Request(
-        url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        endpoint,
+        data=body,
         headers={
-            "Content-Type": "application/json",
-            "Authorization": "Api-Key " + invoke_key.strip(),
-            "X-Zmeelov-Manual-Key": manual_key.strip(),
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": "Api-Key " + invoke_secret,
+            "X-Zmeelov-Manual-Key": manual_secret,
             "Accept": "application/json",
         },
         method="POST",
